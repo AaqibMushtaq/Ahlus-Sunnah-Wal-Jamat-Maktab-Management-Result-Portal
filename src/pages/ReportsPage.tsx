@@ -147,6 +147,7 @@ export const ReportsPage: React.FC = () => {
       <div className="card overflow-hidden">
         <div className="bg-navy-900 text-white px-6 py-4 border-b-2 border-gold-500 flex items-center justify-between">
           <div>
+            <p className="text-[10px] uppercase tracking-[0.2em] text-gold-300 font-bold">Ihya-ul-Makatib Khrew</p>
             <p className="text-xs uppercase tracking-widest text-gold-400 font-bold">{db.settings.organizationName}</p>
             <h3 className="text-lg font-extrabold">
               {reportTabs.find((t) => t.id === reportType)?.label}

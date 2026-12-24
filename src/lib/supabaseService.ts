@@ -147,13 +147,15 @@ export function validatePhotoFile(file: File): string | null {
 }
 
 /**
- * Uploads a student photo to the PRIVATE `student-photos` bucket.
+ * Uploads a student photo to the PRIVATE `student-photos` bucket using
+ * folder isolation `{maktabId}/{studentId}/profile-<ts>.<ext>` matching RLS.
  * Never generates a public URL — callers must request a short-lived signed URL.
  */
 export async function uploadStudentPhotoToSupabase(
   studentId: string,
   file: File,
-  clientOverride?: SupabaseClient
+  clientOverride?: SupabaseClient,
+  maktabId?: string
 ): Promise<{ ok: boolean; storagePath?: string; error?: string }> {
   const validationError = validatePhotoFile(file);
   if (validationError) return { ok: false, error: validationError };
@@ -162,7 +164,8 @@ export async function uploadStudentPhotoToSupabase(
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
 
   const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
-  const storagePath = `students/${studentId}/profile-${Date.now()}.${ext}`;
+  const prefix = maktabId ? `${maktabId}/${studentId}` : `students/${studentId}`;
+  const storagePath = `${prefix}/profile-${Date.now()}.${ext}`;
 
   const { error: uploadError } = await client.storage
     .from(STUDENT_PHOTOS_BUCKET)
@@ -822,6 +825,64 @@ export async function revokeFeeWaiverSupabase(
     .update({ status: 'revoked' })
     .eq('id', waiverId);
   return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+// -----------------------------------------------------------------------------
+// SUPER ADMIN MULTI-MAKTAB HELPERS (Ihya-ul-Makatib Khrew)
+// -----------------------------------------------------------------------------
+
+export async function approveSignupRequestSupabase(
+  profileId: string,
+  maktabId: string,
+  role: 'maktab_admin' | 'staff' = 'maktab_admin',
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const { error } = await client.rpc('approve_signup_request', {
+    p_profile_id: profileId,
+    p_maktab_id: maktabId,
+    p_role: role,
+  });
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export async function createMaktabSupabase(
+  input: { name: string; slug: string; area?: string; headName?: string; contactPhone?: string },
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const { error } = await client.from('maktabs').insert({
+    name: input.name.trim(),
+    slug: input.slug.trim().toLowerCase(),
+    area: input.area?.trim() || 'Khrew',
+    head_name: input.headName?.trim() || null,
+    contact_phone: input.contactPhone?.trim() || null,
+    status: 'active',
+  });
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export async function updateMaktabStatusSupabase(
+  maktabId: string,
+  status: 'pending' | 'active' | 'suspended',
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const { error } = await client.from('maktabs').update({ status }).eq('id', maktabId);
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export async function fetchMaktabOverviewStatsSupabase(
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; rows: Record<string, unknown>[]; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, rows: [], error: 'Supabase is not configured.' };
+  const { data, error } = await client.from('v_maktab_overview_stats').select('*');
+  if (error) return { ok: false, rows: [], error: error.message };
+  return { ok: true, rows: (data ?? []) as Record<string, unknown>[] };
 }
 
 export interface MigrationPreview {

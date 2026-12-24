@@ -64,7 +64,10 @@ export const StudentResultPage: React.FC = () => {
       <article className="card overflow-hidden border-2 border-navy-800/15 bg-white">
         {/* Institutional Banner */}
         <div className="bg-navy-900 text-white px-6 sm:px-8 py-6 border-b-4 border-gold-500 text-center">
-          <p className="text-xs font-bold uppercase tracking-[0.2em] text-gold-400">
+          <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-gold-300">
+            Ihya-ul-Makatib Khrew
+          </p>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-cream-200/80 mt-0.5">
             Official Academic Result Card
           </p>
           <h1 className="mt-1 text-2xl sm:text-3xl font-extrabold tracking-tight">

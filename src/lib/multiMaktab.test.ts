@@ -1,7 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { DEFAULT_KHREW_MAKTABS, UMBRELLA_NAME, createInitialDatabase } from './seedData';
-import { evaluateProfileAccess, listActiveMaktabsForSignup } from './supabaseService';
+import { buildBackupBundle } from './backup';
+import {
+  approveSignupRequestSupabase,
+  createMaktabSupabase,
+  evaluateProfileAccess,
+  listActiveMaktabsForSignup,
+  updateMaktabStatusSupabase,
+  uploadStudentPhotoToSupabase,
+} from './supabaseService';
 
 describe('Ihya-ul-Makatib Khrew Multi-Maktab Platform', () => {
   it('seeds the exact 3 Khrew Maktabs under the umbrella brand', () => {
@@ -64,5 +72,60 @@ describe('Ihya-ul-Makatib Khrew Multi-Maktab Platform', () => {
     expect(res.ok).toBe(true);
     expect(res.maktabs).toHaveLength(3);
     expect(rpc).toHaveBeenCalledWith('list_active_maktabs_for_signup');
+  });
+
+  it('scopes uploaded student photos strictly to {maktabId}/{studentId}/...', async () => {
+    const upload = vi.fn(async () => ({ error: null }));
+    const client = { storage: { from: vi.fn(() => ({ upload })) } } as unknown as SupabaseClient;
+    const file = new File(['img'], 'photo.jpg', { type: 'image/jpeg' });
+
+    const res = await uploadStudentPhotoToSupabase('st-123', file, client, 'maktab-lone-masjid');
+    expect(res.ok).toBe(true);
+    expect(res.storagePath?.startsWith('maktab-lone-masjid/st-123/')).toBe(true);
+  });
+
+  it('invokes atomic approve_signup_request RPC and surfaces errors on rejection', async () => {
+    const okRpc = vi.fn(async () => ({ error: null }));
+    const okClient = { rpc: okRpc } as unknown as SupabaseClient;
+    const okRes = await approveSignupRequestSupabase('prof-1', 'maktab-bilal-ra', 'maktab_admin', okClient);
+    expect(okRes.ok).toBe(true);
+    expect(okRpc).toHaveBeenCalledWith('approve_signup_request', {
+      p_profile_id: 'prof-1',
+      p_maktab_id: 'maktab-bilal-ra',
+      p_role: 'maktab_admin',
+    });
+
+    const errClient = { rpc: vi.fn(async () => ({ error: { message: 'Unauthorized' } })) } as unknown as SupabaseClient;
+    const errRes = await approveSignupRequestSupabase('prof-1', 'maktab-bilal-ra', 'maktab_admin', errClient);
+    expect(errRes.ok).toBe(false);
+    expect(errRes.error).toContain('Unauthorized');
+  });
+
+  it('supports Super Admin create and status updates on maktabs table', async () => {
+    const insert = vi.fn(async () => ({ error: null }));
+    const update = vi.fn(() => ({ eq: vi.fn(async () => ({ error: null })) }));
+    const client = { from: vi.fn(() => ({ insert, update })) } as unknown as SupabaseClient;
+
+    const created = await createMaktabSupabase({ name: 'Maktab e Noor', slug: 'maktab-e-noor' }, client);
+    expect(created.ok).toBe(true);
+    expect(insert).toHaveBeenCalled();
+
+    const updated = await updateMaktabStatusSupabase('maktab-1', 'suspended', client);
+    expect(updated.ok).toBe(true);
+    expect(update).toHaveBeenCalledWith({ status: 'suspended' });
+  });
+
+  it('tags single-Maktab vs all-Maktabs backup bundles with scope and maktabId', () => {
+    const db = createInitialDatabase();
+    const single = buildBackupBundle(db, '2026-12-24T12:00:00Z', {
+      scope: 'single_maktab',
+      maktabId: 'maktab-lone-masjid',
+    });
+    expect(single.manifest.scope).toBe('single_maktab');
+    expect(single.manifest.maktabId).toBe('maktab-lone-masjid');
+
+    const all = buildBackupBundle(db, '2026-12-24T12:00:00Z');
+    expect(all.manifest.scope).toBe('all_maktabs');
+    expect(all.manifest.maktabId).toBeNull();
   });
 });

@@ -80,6 +80,7 @@ export const MeritListPage: React.FC = () => {
 
       {/* Print Header */}
       <div className="hidden print-only text-center mb-4 border-b-2 border-navy-800 pb-3">
+        <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-gold-700">Ihya-ul-Makatib Khrew</p>
         <h1 className="text-xl font-extrabold text-navy-900">{db.settings.organizationName}</h1>
         <p className="text-sm font-semibold text-navy-700">
           Official Class Merit List — {selectedClass?.name} • {currentSession?.name}

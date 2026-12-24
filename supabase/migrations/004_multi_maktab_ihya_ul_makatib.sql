@@ -538,3 +538,375 @@ LEFT JOIN (
 ) pu ON pu.maktab_id = m.id;
 
 GRANT SELECT ON public.v_maktab_overview_stats TO authenticated;
+
+-- -----------------------------------------------------------------------------
+-- 9. CROSS-MAKTAB FOREIGN KEY INTEGRITY TRIGGERS
+-- Prevents a student in Maktab A from ever being attached to a class,
+-- attendance record, mark, fee account, payment, or waiver in Maktab B.
+-- -----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.enforce_same_maktab_student_class()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_class_maktab UUID;
+BEGIN
+  SELECT maktab_id INTO v_class_maktab FROM public.classes WHERE id = NEW.class_id;
+  IF v_class_maktab IS NULL OR v_class_maktab <> NEW.maktab_id THEN
+    RAISE EXCEPTION 'Cross-Maktab integrity violation: student and class must belong to the same Maktab.';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_students_same_maktab_class ON public.students;
+CREATE TRIGGER trg_students_same_maktab_class
+  BEFORE INSERT OR UPDATE OF class_id, maktab_id ON public.students
+  FOR EACH ROW EXECUTE FUNCTION public.enforce_same_maktab_student_class();
+
+CREATE OR REPLACE FUNCTION public.enforce_same_maktab_child()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_student_maktab UUID;
+BEGIN
+  SELECT maktab_id INTO v_student_maktab FROM public.students WHERE id = NEW.student_id;
+  IF v_student_maktab IS NULL OR v_student_maktab <> NEW.maktab_id THEN
+    RAISE EXCEPTION 'Cross-Maktab integrity violation on "%": student belongs to a different Maktab.', TG_TABLE_NAME;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_attendance_same_maktab ON public.attendance_records;
+CREATE TRIGGER trg_attendance_same_maktab
+  BEFORE INSERT OR UPDATE OF student_id, maktab_id ON public.attendance_records
+  FOR EACH ROW EXECUTE FUNCTION public.enforce_same_maktab_child();
+
+DROP TRIGGER IF EXISTS trg_marks_same_maktab ON public.student_marks;
+CREATE TRIGGER trg_marks_same_maktab
+  BEFORE INSERT OR UPDATE OF student_id, maktab_id ON public.student_marks
+  FOR EACH ROW EXECUTE FUNCTION public.enforce_same_maktab_child();
+
+DROP TRIGGER IF EXISTS trg_fee_accounts_same_maktab ON public.fee_accounts;
+CREATE TRIGGER trg_fee_accounts_same_maktab
+  BEFORE INSERT OR UPDATE OF student_id, maktab_id ON public.fee_accounts
+  FOR EACH ROW EXECUTE FUNCTION public.enforce_same_maktab_child();
+
+DROP TRIGGER IF EXISTS trg_fee_payments_same_maktab ON public.fee_payments;
+CREATE TRIGGER trg_fee_payments_same_maktab
+  BEFORE INSERT ON public.fee_payments
+  FOR EACH ROW EXECUTE FUNCTION public.enforce_same_maktab_child();
+
+DROP TRIGGER IF EXISTS trg_fee_waivers_same_maktab ON public.fee_waivers;
+CREATE TRIGGER trg_fee_waivers_same_maktab
+  BEFORE INSERT OR UPDATE OF student_id, maktab_id ON public.fee_waivers
+  FOR EACH ROW EXECUTE FUNCTION public.enforce_same_maktab_child();
+
+-- -----------------------------------------------------------------------------
+-- 10. MULTI-MAKTAB FEE BALANCE & MERIT RANKING VIEWS (security_invoker = true)
+-- Ranks strictly partitioned by (maktab_id, session_id, class_id, is_ranking_eligible).
+-- -----------------------------------------------------------------------------
+CREATE OR REPLACE VIEW public.v_student_fee_balances
+WITH (security_invoker = true)
+AS
+SELECT
+  s.maktab_id,
+  s.session_id,
+  s.class_id,
+  s.id AS student_id,
+  COALESCE(fa.id, NULL) AS fee_account_id,
+  COALESCE(fa.total_applicable_fee, c.default_fee, sess.default_annual_fee, 0)::NUMERIC(12,2) AS total_applicable_fee,
+  COALESCE(pay.total_paid, 0)::NUMERIC(12,2) AS total_paid,
+  COALESCE(w.total_waived, 0)::NUMERIC(12,2) AS total_waived,
+  GREATEST(
+    0,
+    COALESCE(fa.total_applicable_fee, c.default_fee, sess.default_annual_fee, 0)
+      - COALESCE(pay.total_paid, 0)
+      - COALESCE(w.total_waived, 0)
+  )::NUMERIC(12,2) AS outstanding_fee,
+  CASE
+    WHEN GREATEST(
+      0,
+      COALESCE(fa.total_applicable_fee, c.default_fee, sess.default_annual_fee, 0)
+        - COALESCE(pay.total_paid, 0)
+        - COALESCE(w.total_waived, 0)
+    ) <= 0
+      AND COALESCE(w.total_waived, 0) > 0
+      AND COALESCE(pay.total_paid, 0) < COALESCE(fa.total_applicable_fee, c.default_fee, sess.default_annual_fee, 0)
+      THEN 'WAIVED'
+    WHEN GREATEST(
+      0,
+      COALESCE(fa.total_applicable_fee, c.default_fee, sess.default_annual_fee, 0)
+        - COALESCE(pay.total_paid, 0)
+        - COALESCE(w.total_waived, 0)
+    ) <= 0
+      THEN 'CLEARED'
+    WHEN COALESCE(pay.total_paid, 0) > 0 OR COALESCE(w.total_waived, 0) > 0
+      THEN 'PARTIALLY_PAID'
+    ELSE 'DUE'
+  END AS fee_status
+FROM public.students s
+JOIN public.classes c ON c.id = s.class_id AND c.maktab_id = s.maktab_id
+JOIN public.academic_sessions sess ON sess.id = s.session_id AND sess.maktab_id = s.maktab_id
+LEFT JOIN public.fee_accounts fa
+  ON fa.maktab_id = s.maktab_id AND fa.session_id = s.session_id AND fa.student_id = s.id
+LEFT JOIN (
+  SELECT fee_account_id, SUM(amount) AS total_paid
+  FROM public.fee_payments
+  GROUP BY fee_account_id
+) pay ON pay.fee_account_id = fa.id
+LEFT JOIN (
+  SELECT fee_account_id, SUM(amount) AS total_waived
+  FROM public.fee_waivers
+  WHERE status = 'approved'
+  GROUP BY fee_account_id
+) w ON w.fee_account_id = fa.id;
+
+CREATE OR REPLACE VIEW public.v_class_merit_rankings
+WITH (security_invoker = true)
+AS
+WITH period_totals AS (
+  SELECT
+    maktab_id,
+    session_id,
+    COUNT(*) AS total_periods,
+    SUM(COALESCE(manual_working_days, calculated_working_days))::NUMERIC(8,2) AS total_working_days
+  FROM public.attendance_periods
+  GROUP BY maktab_id, session_id
+),
+student_att AS (
+  SELECT
+    ar.maktab_id,
+    ar.session_id,
+    ar.student_id,
+    COUNT(*) FILTER (WHERE ar.present_days IS NOT NULL) AS entered_periods,
+    COALESCE(SUM(ar.present_days), 0)::NUMERIC(8,2) AS total_present_days
+  FROM public.attendance_records ar
+  GROUP BY ar.maktab_id, ar.session_id, ar.student_id
+),
+subject_totals AS (
+  SELECT
+    s.maktab_id,
+    s.id AS session_id,
+    c.id AS class_id,
+    COUNT(sub.id) AS total_subjects,
+    COALESCE(SUM(sub.max_marks), 0)::NUMERIC(8,2) AS exam_max_marks
+  FROM public.classes c
+  JOIN public.academic_sessions s ON s.maktab_id = c.maktab_id
+  LEFT JOIN public.subjects sub
+    ON sub.maktab_id = s.maktab_id
+   AND sub.session_id = s.id
+   AND sub.is_active = TRUE
+   AND (sub.class_id IS NULL OR sub.class_id = c.id)
+  GROUP BY s.maktab_id, s.id, c.id
+),
+student_exam AS (
+  SELECT
+    sm.maktab_id,
+    sm.session_id,
+    sm.student_id,
+    COUNT(*) FILTER (WHERE sm.is_absent = TRUE OR sm.obtained_marks IS NOT NULL) AS entered_subjects,
+    COALESCE(SUM(CASE WHEN sm.is_absent THEN 0 ELSE COALESCE(sm.obtained_marks, 0) END), 0)::NUMERIC(8,2) AS exam_obtained
+  FROM public.student_marks sm
+  JOIN public.subjects sub ON sub.id = sm.subject_id AND sub.is_active = TRUE
+  GROUP BY sm.maktab_id, sm.session_id, sm.student_id
+),
+base AS (
+  SELECT
+    s.maktab_id,
+    s.session_id,
+    s.class_id,
+    s.id AS student_id,
+    s.roll_number,
+    s.full_name,
+    COALESCE(pt.total_working_days, 0) AS total_working_days,
+    COALESCE(sa.total_present_days, 0) AS total_present_days,
+    CASE
+      WHEN COALESCE(pt.total_working_days, 0) > 0
+        THEN ROUND((COALESCE(sa.total_present_days, 0) / pt.total_working_days) * sess.attendance_max_marks, 2)
+      ELSE 0
+    END::NUMERIC(8,2) AS attendance_marks,
+    sess.attendance_max_marks,
+    COALESCE(se.exam_obtained, 0) AS exam_obtained,
+    CASE
+      WHEN COALESCE(st.exam_max_marks, 0) > 0 THEN st.exam_max_marks
+      ELSE sess.exam_max_marks
+    END AS exam_max_marks,
+    ROUND(
+      COALESCE(se.exam_obtained, 0) +
+      CASE
+        WHEN COALESCE(pt.total_working_days, 0) > 0
+          THEN (COALESCE(sa.total_present_days, 0) / pt.total_working_days) * sess.attendance_max_marks
+        ELSE 0
+      END,
+      2
+    )::NUMERIC(8,2) AS grand_total,
+    ROUND(
+      (CASE WHEN COALESCE(st.exam_max_marks, 0) > 0 THEN st.exam_max_marks ELSE sess.exam_max_marks END)
+      + sess.attendance_max_marks,
+      2
+    )::NUMERIC(8,2) AS grand_max_marks,
+    fb.fee_status,
+    fb.outstanding_fee,
+    (
+      COALESCE(st.total_subjects, 0) > 0
+      AND COALESCE(se.entered_subjects, 0) >= COALESCE(st.total_subjects, 0)
+      AND (COALESCE(pt.total_periods, 0) = 0 OR COALESCE(sa.entered_periods, 0) >= COALESCE(pt.total_periods, 0))
+    ) AS is_complete,
+    (
+      fb.fee_status IN ('CLEARED', 'WAIVED')
+      AND COALESCE(st.total_subjects, 0) > 0
+      AND COALESCE(se.entered_subjects, 0) >= COALESCE(st.total_subjects, 0)
+      AND (COALESCE(pt.total_periods, 0) = 0 OR COALESCE(sa.entered_periods, 0) >= COALESCE(pt.total_periods, 0))
+    ) AS is_ranking_eligible,
+    COALESCE(aset.ranking_tie_strategy, 'competition') AS tie_strategy,
+    COALESCE(aset.ranking_basis, 'grand_total') AS ranking_basis
+  FROM public.students s
+  JOIN public.academic_sessions sess ON sess.id = s.session_id AND sess.maktab_id = s.maktab_id
+  JOIN public.v_student_fee_balances fb
+    ON fb.maktab_id = s.maktab_id AND fb.session_id = s.session_id AND fb.student_id = s.id
+  LEFT JOIN public.application_settings aset ON aset.maktab_id = s.maktab_id
+  LEFT JOIN period_totals pt ON pt.maktab_id = s.maktab_id AND pt.session_id = s.session_id
+  LEFT JOIN student_att sa ON sa.maktab_id = s.maktab_id AND sa.session_id = s.session_id AND sa.student_id = s.id
+  LEFT JOIN subject_totals st ON st.maktab_id = s.maktab_id AND st.session_id = s.session_id AND st.class_id = s.class_id
+  LEFT JOIN student_exam se ON se.maktab_id = s.maktab_id AND se.session_id = s.session_id AND se.student_id = s.id
+  WHERE s.status NOT IN ('archived', 'transferred')
+)
+SELECT
+  b.maktab_id,
+  b.session_id,
+  b.class_id,
+  b.student_id,
+  b.roll_number,
+  b.full_name,
+  b.total_working_days,
+  b.total_present_days,
+  b.attendance_marks,
+  b.attendance_max_marks,
+  b.exam_obtained,
+  b.exam_max_marks,
+  b.grand_total,
+  b.grand_max_marks,
+  CASE
+    WHEN b.grand_max_marks > 0 THEN ROUND((b.grand_total / b.grand_max_marks) * 100, 2)
+    ELSE 0
+  END::NUMERIC(6,2) AS percentage,
+  b.fee_status,
+  b.outstanding_fee,
+  b.is_complete,
+  b.is_ranking_eligible,
+  CASE
+    WHEN NOT b.fee_status IN ('CLEARED', 'WAIVED') AND NOT b.is_complete
+      THEN 'Outstanding fee & incomplete marks/attendance'
+    WHEN NOT b.fee_status IN ('CLEARED', 'WAIVED')
+      THEN 'Not eligible for official class ranking due to outstanding fees.'
+    WHEN NOT b.is_complete
+      THEN 'Incomplete examination marks or attendance entries.'
+    ELSE NULL
+  END AS ineligibility_reason,
+  CASE
+    WHEN b.is_ranking_eligible THEN
+      CASE b.tie_strategy
+        WHEN 'dense' THEN DENSE_RANK() OVER (
+          PARTITION BY b.maktab_id, b.session_id, b.class_id, b.is_ranking_eligible
+          ORDER BY (
+            CASE b.ranking_basis
+              WHEN 'exam_total' THEN b.exam_obtained
+              WHEN 'percentage' THEN CASE WHEN b.grand_max_marks > 0 THEN (b.grand_total / b.grand_max_marks) * 100 ELSE 0 END
+              ELSE b.grand_total
+            END
+          ) DESC
+        )
+        WHEN 'ordinal' THEN ROW_NUMBER() OVER (
+          PARTITION BY b.maktab_id, b.session_id, b.class_id, b.is_ranking_eligible
+          ORDER BY (
+            CASE b.ranking_basis
+              WHEN 'exam_total' THEN b.exam_obtained
+              WHEN 'percentage' THEN CASE WHEN b.grand_max_marks > 0 THEN (b.grand_total / b.grand_max_marks) * 100 ELSE 0 END
+              ELSE b.grand_total
+            END
+          ) DESC, b.roll_number ASC
+        )
+        ELSE RANK() OVER (
+          PARTITION BY b.maktab_id, b.session_id, b.class_id, b.is_ranking_eligible
+          ORDER BY (
+            CASE b.ranking_basis
+              WHEN 'exam_total' THEN b.exam_obtained
+              WHEN 'percentage' THEN CASE WHEN b.grand_max_marks > 0 THEN (b.grand_total / b.grand_max_marks) * 100 ELSE 0 END
+              ELSE b.grand_total
+            END
+          ) DESC
+        )
+      END
+    ELSE NULL
+  END::INTEGER AS official_rank
+FROM base b;
+
+-- -----------------------------------------------------------------------------
+-- 11. ATOMIC SUPER ADMIN APPROVAL RPC
+-- Approves a pending signup profile AND activates their requested Maktab
+-- inside a single Postgres transaction, recording an audit log entry.
+-- -----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.approve_signup_request(
+  p_profile_id UUID,
+  p_maktab_id UUID,
+  p_role TEXT DEFAULT 'maktab_admin'
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF NOT public.is_super_admin() THEN
+    RAISE EXCEPTION 'Unauthorized: only a super_admin may approve signup requests.';
+  END IF;
+
+  IF p_role NOT IN ('maktab_admin', 'staff') THEN
+    RAISE EXCEPTION 'Invalid target role: %. Allowed: maktab_admin, staff.', p_role;
+  END IF;
+
+  -- Activate Maktab if it was pending
+  UPDATE public.maktabs
+  SET
+    status = 'active',
+    approved_by = (SELECT auth.uid()),
+    approved_at = NOW(),
+    updated_at = NOW()
+  WHERE id = p_maktab_id
+    AND status = 'pending';
+
+  -- Activate profile and bind to the approved Maktab
+  UPDATE public.profiles
+  SET
+    maktab_id = p_maktab_id,
+    role = p_role,
+    status = 'active',
+    is_active = TRUE,
+    updated_at = NOW()
+  WHERE id = p_profile_id;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Profile % not found.', p_profile_id;
+  END IF;
+
+  INSERT INTO public.audit_logs (actor_id, maktab_id, action, entity_type, entity_id, details)
+  VALUES (
+    (SELECT auth.uid()),
+    p_maktab_id,
+    'APPROVE_SIGNUP_REQUEST',
+    'profile',
+    p_profile_id::TEXT,
+    jsonb_build_object('role', p_role, 'maktab_id', p_maktab_id)
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.approve_signup_request(UUID, UUID, TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.approve_signup_request(UUID, UUID, TEXT) TO authenticated;

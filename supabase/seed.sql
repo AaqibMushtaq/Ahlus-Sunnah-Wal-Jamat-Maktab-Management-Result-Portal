@@ -1,4 +1,10 @@
 -- =============================================================================
+-- NOTE FOR MULTI-MAKTAB DEPLOYMENTS (Migration 004):
+--   DO NOT run this legacy single-tenant seed.sql AFTER running
+--   004_multi_maktab_ihya_ul_makatib.sql! Migration 004 sets `maktab_id NOT NULL`
+--   on application_settings, classes, and academic_sessions, AND already seeds
+--   the 3 active Khrew Maktabs cleanly. Skip seed.sql when running 001 -> 004.
+-- =============================================================================
 -- AHLUS SUNNAH WAL JAMAT — MAKTAB MANAGEMENT & RESULT PORTAL
 -- Seed Data: Initial Institutional Configuration & Three Starter Classes
 -- Run only once after migrations on a fresh database.

@@ -11,6 +11,8 @@ export interface BackupPhotoEntry {
 export interface BackupManifest {
   format: 'ASWJ_MAKTAB_BACKUP_V2';
   version: '2.0';
+  scope?: 'single_maktab' | 'all_maktabs';
+  maktabId?: string | null;
   exportedAt: string;
   organization: string;
   counts: {
@@ -76,7 +78,11 @@ function estimateBase64Bytes(dataUrl: string): number {
   return Math.max(0, Math.floor((b64Len * 3) / 4));
 }
 
-export function buildBackupBundle(db: PortalDatabase, exportedAt = new Date().toISOString()): BackupBundle {
+export function buildBackupBundle(
+  db: PortalDatabase,
+  exportedAt = new Date().toISOString(),
+  options: { scope?: 'single_maktab' | 'all_maktabs'; maktabId?: string | null } = {}
+): BackupBundle {
   const photoManifest: BackupPhotoEntry[] = db.students
     .filter((s) => Boolean(s.photoDataUrl && s.photoDataUrl.startsWith('data:image/')))
     .map((s) => ({
@@ -103,6 +109,8 @@ export function buildBackupBundle(db: PortalDatabase, exportedAt = new Date().to
   const manifest: BackupManifest = {
     format: 'ASWJ_MAKTAB_BACKUP_V2',
     version: '2.0',
+    scope: options.scope ?? 'all_maktabs',
+    maktabId: options.maktabId ?? null,
     exportedAt,
     organization: db.settings.organizationName,
     counts: {

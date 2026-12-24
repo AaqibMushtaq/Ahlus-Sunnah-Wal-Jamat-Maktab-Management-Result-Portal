@@ -1,9 +1,18 @@
 import React, { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Award, Printer, Save, Wallet } from 'lucide-react';
+import { ArrowLeft, Award, Plus, Printer, Save, Trash2, Wallet } from 'lucide-react';
 import { usePortal } from '@/context/PortalContext';
 import { Badge, FeeStatusBadge } from '@/components/ui/Badge';
-import { calculateStandardizedTotals, validateStandardizedMarks } from '@/lib/maktabModel';
+import {
+  calculateMultiMonthAttendance,
+  calculateStandardizedTotals,
+  enumerateExamMonths,
+  getMonthDateBounds,
+  getNextMonthKey,
+  validateStandardizedMarks,
+  type ExamAttendanceMonth,
+  type ExamStatus,
+} from '@/lib/maktabModel';
 import {
   calculateMonthlyPendingPreview,
   enumerateMonthsInclusive,
@@ -21,17 +30,26 @@ export const StudentProfilePage: React.FC = () => {
   const student = db.students.find((s) => s.id === studentId);
   const [tab, setTab] = useState<'exams' | 'fees'>('exams');
   const [examType, setExamType] = useState<'monthly' | 'six_month' | 'yearly'>('monthly');
-  const [examMonth, setExamMonth] = useState(new Date().toISOString().slice(0, 7));
+  const [examDate, setExamDate] = useState(new Date().toISOString().slice(0, 10));
+  const [examStatus, setExamStatus] = useState<ExamStatus>('draft');
+  const [periodFrom, setPeriodFrom] = useState('2026-10-01');
+  const [periodTill, setPeriodTill] = useState('2026-12-31');
 
   // Standardized 300-Mark Exam form
   const [adayegi, setAdayegi] = useState('0');
   const [rawanee, setRawanee] = useState('0');
   const [lehja, setLehja] = useState('0');
   const [deeniyaat, setDeeniyaat] = useState('0');
-  const [attendance, setAttendance] = useState('0');
   const [quranSyllabus, setQuranSyllabus] = useState('');
   const [deeniyaatSyllabus, setDeeniyaatSyllabus] = useState('');
   const [formErrors, setFormErrors] = useState<string[]>([]);
+
+  // Multi-month Attendance Calculator (incl. Sundays)
+  const [attMonths, setAttMonths] = useState<ExamAttendanceMonth[]>([
+    { monthKey: '2026-10', workingDays: getMonthDateBounds('2026-10').daysInMonth, presentDays: 0 },
+    { monthKey: '2026-11', workingDays: getMonthDateBounds('2026-11').daysInMonth, presentDays: 0 },
+    { monthKey: '2026-12', workingDays: getMonthDateBounds('2026-12').daysInMonth, presentDays: 0 },
+  ]);
 
   // 006 Fee Plan fields (synced to student record)
   const [feeMode, setFeeMode] = useState<FeePaymentMode>(student?.feePaymentMode === 'auto' ? 'auto' : 'monthly');
@@ -57,27 +75,47 @@ export const StudentProfilePage: React.FC = () => {
   const classResults = getClassResults(student.classId, student.sessionId);
   const result = classResults.find((r) => r.student.id === student.id);
 
+  const attCalc = calculateMultiMonthAttendance(attMonths);
+  const periodInvalid = Boolean(periodFrom && periodTill && periodTill < periodFrom);
+
   const numericMarks = {
     quranAdayegi: Number(adayegi) || 0,
     quranRawanee: Number(rawanee) || 0,
     quranLehja: Number(lehja) || 0,
     deeniyaatMarks: Number(deeniyaat) || 0,
-    attendanceMarks: Number(attendance) || 0,
+    attendanceMarks: attCalc.attendanceMarks,
   };
   const liveTotals = calculateStandardizedTotals(numericMarks);
+  const hasAnyError = attCalc.errors.length > 0 || periodInvalid;
+
+  const handleAddAttendanceMonth = () => {
+    const lastKey = attMonths[attMonths.length - 1]?.monthKey || '2026-12';
+    const nextKey = getNextMonthKey(lastKey);
+    const bounds = getMonthDateBounds(nextKey);
+    setAttMonths((prev) => [...prev, { monthKey: nextKey, workingDays: bounds.daysInMonth, presentDays: 0 }]);
+  };
+
+  const handlePopulateFromPeriod = () => {
+    const keys = enumerateExamMonths(periodFrom, periodTill);
+    if (keys.length === 0) return;
+    setAttMonths(keys.map((k) => ({ monthKey: k, workingDays: getMonthDateBounds(k).daysInMonth, presentDays: 0 })));
+  };
 
   const handleSaveExam = (e: React.FormEvent) => {
     e.preventDefault();
+    const errs: string[] = [...attCalc.errors];
+    if (periodInvalid) errs.push('Period Till date cannot be earlier than Period From date.');
     const validation = validateStandardizedMarks(numericMarks);
-    if (!validation.ok) {
-      setFormErrors(validation.errors);
+    if (!validation.ok) errs.push(...validation.errors);
+    if (errs.length > 0) {
+      setFormErrors(errs);
       return;
     }
     setFormErrors([]);
     notify(
       'success',
-      '300-Mark Exam Saved',
-      `${student.fullName} — Quran: ${liveTotals.quranTotal}/100, Total: ${liveTotals.grandTotal}/300 (${liveTotals.percentage}%)`
+      `300-Mark Exam Saved (${examStatus.toUpperCase()})`,
+      `${student.fullName} — Date: ${examDate} • Attendance: ${attCalc.totalPresentDays}/${attCalc.totalWorkingDays} (${attCalc.attendanceMarks}/100) • Total: ${liveTotals.grandTotal}/300 (${liveTotals.percentage}%)`
     );
   };
 
@@ -143,19 +181,64 @@ export const StudentProfilePage: React.FC = () => {
 
       {tab === 'exams' && (
         <form onSubmit={handleSaveExam} className="card p-6 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
             <h3 className="text-base font-extrabold text-navy-900">Enter / Edit Standardized Exam Marks (/300)</h3>
-            <div className="flex gap-2">
-              <select value={examType} onChange={(e) => setExamType(e.target.value as typeof examType)} className="input py-1.5 w-36">
+            <p className="text-xs text-navy-500 mt-0.5">
+              Set exam basis, manual exam date, publication status, period range, and multi-month attendance (including Sundays).
+            </p>
+          </div>
+
+          {/* 4-Column Exam Header Row (zero clipped text) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 rounded-xl bg-cream-50 border border-cream-200 p-4">
+            <div>
+              <label className="label">Exam Basis</label>
+              <select value={examType} onChange={(e) => setExamType(e.target.value as typeof examType)} className="input py-2">
                 <option value="monthly">Monthly Exam</option>
                 <option value="six_month">6-Month Exam</option>
                 <option value="yearly">Yearly Exam</option>
               </select>
-              {examType === 'monthly' && (
-                <input type="month" value={examMonth} onChange={(e) => setExamMonth(e.target.value)} className="input py-1.5 w-40" />
-              )}
+            </div>
+            <div>
+              <label className="label">Exam Date (Manual)</label>
+              <input type="date" value={examDate} onChange={(e) => setExamDate(e.target.value)} className="input py-2" required />
+            </div>
+            <div>
+              <label className="label">Exam Status</label>
+              <div className="relative">
+                <span
+                  className={`absolute left-3 top-1/2 -translate-y-1/2 h-2.5 w-2.5 rounded-full pointer-events-none ${
+                    examStatus === 'published'
+                      ? 'bg-emerald-500'
+                      : examStatus === 'pending'
+                        ? 'bg-amber-500'
+                        : 'bg-slate-400'
+                  }`}
+                />
+                <select
+                  value={examStatus}
+                  onChange={(e) => setExamStatus(e.target.value as ExamStatus)}
+                  className="input py-2 pl-7"
+                >
+                  <option value="draft">Draft</option>
+                  <option value="published">Published</option>
+                  <option value="pending">Pending</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="label">Period (From → Till)</label>
+              <div className="grid grid-cols-2 gap-1.5">
+                <input type="date" value={periodFrom} onChange={(e) => setPeriodFrom(e.target.value)} className="input py-2 px-2 text-xs" />
+                <input type="date" value={periodTill} onChange={(e) => setPeriodTill(e.target.value)} className="input py-2 px-2 text-xs" />
+              </div>
             </div>
           </div>
+
+          {periodInvalid && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-xs font-semibold text-red-700">
+              Period Till date cannot be earlier than Period From date.
+            </div>
+          )}
 
           {formErrors.length > 0 && (
             <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-700 space-y-1">
@@ -185,29 +268,12 @@ export const StudentProfilePage: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {/* Deeniyaat + Syllabus */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label className="label">Deeniyaat (0–100)</label>
               <input type="number" min="0" max="100" step="0.5" value={deeniyaat} onChange={(e) => setDeeniyaat(e.target.value)} className="input" />
             </div>
-            <div>
-              <div className="flex items-center justify-between">
-                <label className="label">Attendance Marks (0–100)</label>
-                {result && (
-                  <button
-                    type="button"
-                    onClick={() => setAttendance(String(formatNumber(result.attendance.attendanceMarks)))}
-                    className="text-[11px] font-bold text-gold-700 hover:underline mb-1"
-                  >
-                    Pull ({formatNumber(result.attendance.attendanceMarks)})
-                  </button>
-                )}
-              </div>
-              <input type="number" min="0" max="100" step="0.5" value={attendance} onChange={(e) => setAttendance(e.target.value)} className="input" />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="label">Quran / Qaida Syllabus Covered</label>
               <input value={quranSyllabus} onChange={(e) => setQuranSyllabus(e.target.value)} className="input" placeholder="e.g. Para 1 completed" />
@@ -218,12 +284,143 @@ export const StudentProfilePage: React.FC = () => {
             </div>
           </div>
 
+          {/* Multi-Month Attendance Calculator (Out of 100 • Incl. Sundays) */}
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-emerald-200 bg-emerald-50">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-xs font-extrabold uppercase tracking-wide text-navy-900">
+                  Attendance Calculator (Out of 100 • Incl. Sundays)
+                </p>
+                <Badge variant="green">Attendance Marks: {attCalc.attendanceMarks.toFixed(2)} / 100</Badge>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handlePopulateFromPeriod}
+                  className="text-[11px] font-bold text-navy-700 hover:text-emerald-800 underline"
+                >
+                  Fill from Period
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAddAttendanceMonth}
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-600 bg-white px-2.5 py-1 text-xs font-bold text-emerald-700 hover:bg-emerald-50"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add Month
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-white border-b border-emerald-200 text-navy-600 font-bold uppercase">
+                  <tr>
+                    <th className="px-3 py-2 text-left">Month</th>
+                    <th className="px-3 py-2 text-left">Date Range</th>
+                    <th className="px-3 py-2 text-center">Working Days (Incl. Sundays)</th>
+                    <th className="px-3 py-2 text-center">Present Days</th>
+                    <th className="px-3 py-2 text-center">Month %</th>
+                    <th className="px-3 py-2 text-center">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-emerald-100 bg-white">
+                  {attCalc.rows.map((row, idx) => (
+                    <tr key={`${row.monthKey}-${idx}`}>
+                      <td className="px-3 py-2">
+                        <input
+                          type="month"
+                          value={row.monthKey}
+                          onChange={(e) => {
+                            const nextKey = e.target.value;
+                            if (!nextKey) return;
+                            const bounds = getMonthDateBounds(nextKey);
+                            setAttMonths((prev) =>
+                              prev.map((m, i) =>
+                                i === idx ? { ...m, monthKey: nextKey, workingDays: bounds.daysInMonth } : m
+                              )
+                            );
+                          }}
+                          className="input py-1 px-2 text-xs w-36"
+                        />
+                      </td>
+                      <td className="px-3 py-2 text-navy-500 whitespace-nowrap">
+                        {formatDate(row.fromDate)} → {formatDate(row.tillDate)}
+                      </td>
+                      <td className="px-3 py-2 text-center">
+                        <input
+                          type="number"
+                          min="0"
+                          max="31"
+                          value={row.workingDays}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            setAttMonths((prev) =>
+                              prev.map((m, i) => (i === idx ? { ...m, workingDays: Number.isFinite(val) ? val : 0 } : m))
+                            );
+                          }}
+                          className="input py-1 px-2 text-xs text-center w-20 mx-auto"
+                        />
+                      </td>
+                      <td className="px-3 py-2 text-center">
+                        <input
+                          type="number"
+                          min="0"
+                          max={row.workingDays}
+                          value={row.presentDays}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            setAttMonths((prev) =>
+                              prev.map((m, i) => (i === idx ? { ...m, presentDays: Number.isFinite(val) ? val : 0 } : m))
+                            );
+                          }}
+                          className={`input py-1 px-2 text-xs text-center w-20 mx-auto ${row.error ? 'border-red-500 bg-red-50' : ''}`}
+                        />
+                        {row.error && <p className="text-[10px] text-red-600 mt-0.5">{row.error}</p>}
+                      </td>
+                      <td className="px-3 py-2 text-center font-bold text-navy-800">{row.monthPercent.toFixed(1)}%</td>
+                      <td className="px-3 py-2 text-center">
+                        <button
+                          type="button"
+                          onClick={() => setAttMonths((prev) => prev.filter((_, i) => i !== idx))}
+                          className="text-navy-400 hover:text-red-600 p-1"
+                          title="Remove month"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="px-4 py-3 border-t border-emerald-200 bg-emerald-50/70 space-y-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-navy-900">
+                <span>
+                  Total Present Days: {attCalc.totalPresentDays} / {attCalc.totalWorkingDays} working days (incl. {attCalc.totalSundays} Sundays)
+                </span>
+                <span className="text-emerald-800">
+                  {attCalc.totalPresentDays} ÷ {attCalc.totalWorkingDays || 1} × 100 = {attCalc.attendanceMarks.toFixed(2)} / 100 Marks
+                </span>
+              </div>
+              <p className="text-[11px] text-navy-600">
+                All calendar days including Sundays are counted ({attCalc.perMonthSundaysLabel} = {attCalc.totalSundays} Sundays). Working days stay editable for holidays.
+              </p>
+            </div>
+          </div>
+
+          {/* Dark Navy Live Grand Total Bar */}
           <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl bg-navy-900 text-white px-5 py-4">
             <div>
               <p className="text-[11px] uppercase tracking-wider text-gold-400 font-bold">Live Grand Total</p>
-              <p className="text-2xl font-extrabold">{liveTotals.grandTotal} / 300 ({liveTotals.percentage}%)</p>
+              <p className="text-2xl font-extrabold">
+                {liveTotals.grandTotal.toFixed(2)} / 300 ({liveTotals.percentage.toFixed(2)}%)
+              </p>
+              <p className="text-xs text-cream-200/80 mt-0.5">
+                Quran {liveTotals.quranTotal} • Deeniyaat {numericMarks.deeniyaatMarks} • Attendance {attCalc.attendanceMarks.toFixed(2)}
+              </p>
             </div>
-            <button type="submit" className="btn-gold">
+            <button type="submit" disabled={hasAnyError} className="btn-gold">
               <Save className="h-4 w-4" /> Save Exam Marks
             </button>
           </div>

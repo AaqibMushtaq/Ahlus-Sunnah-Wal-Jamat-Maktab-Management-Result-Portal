@@ -6,6 +6,7 @@
 import { round2 } from '@/lib/calculations';
 
 export type ExamType = 'monthly' | 'six_month' | 'yearly';
+export type ExamStatus = 'draft' | 'published' | 'pending';
 export type ExpenseCategory =
   | 'salary'
   | 'electricity'
@@ -215,4 +216,162 @@ export function calculateMonthlyFinanceSummary(params: {
   );
   const netBalance = round2(feeCollectedTotal - expenseTotal);
   return { feeCollectedManual, feeCollectedAuto, feeCollectedTotal, expenseTotal, netBalance };
+}
+
+// -----------------------------------------------------------------------------
+// MIGRATION 007: MULTI-MONTH ATTENDANCE CALCULATOR (INCL. SUNDAYS, UTC-SAFE)
+// -----------------------------------------------------------------------------
+
+const MONTH_SHORT_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+export interface ExamAttendanceMonth {
+  monthKey: string; // 'YYYY-MM'
+  workingDays: number; // default = full calendar days incl. Sundays; editable for holidays
+  presentDays: number;
+}
+
+export interface ComputedAttendanceMonth extends ExamAttendanceMonth {
+  fromDate: string;
+  tillDate: string;
+  daysInMonth: number;
+  sundaysCount: number;
+  monthPercent: number;
+  error?: string;
+}
+
+export interface AttendanceCalculationResult {
+  rows: ComputedAttendanceMonth[];
+  totalPresentDays: number;
+  totalWorkingDays: number;
+  totalSundays: number;
+  perMonthSundaysLabel: string;
+  attendanceMarks: number; // 0..100 rounded to 2 decimals
+  errors: string[];
+}
+
+export function getDaysInMonth(year: number, month1To12: number): number {
+  return new Date(Date.UTC(year, month1To12, 0)).getUTCDate();
+}
+
+export function countSundaysInMonth(year: number, month1To12: number): number {
+  const days = getDaysInMonth(year, month1To12);
+  let count = 0;
+  for (let d = 1; d <= days; d++) {
+    if (new Date(Date.UTC(year, month1To12 - 1, d)).getUTCDay() === 0) {
+      count++;
+    }
+  }
+  return count;
+}
+
+export function getMonthDateBounds(monthKey: string): {
+  fromDate: string;
+  tillDate: string;
+  daysInMonth: number;
+  sundaysCount: number;
+} {
+  const [y, m] = monthKey.split('-').map(Number);
+  const daysInMonth = getDaysInMonth(y, m);
+  const sundaysCount = countSundaysInMonth(y, m);
+  const mm = String(m).padStart(2, '0');
+  return {
+    fromDate: `${y}-${mm}-01`,
+    tillDate: `${y}-${mm}-${String(daysInMonth).padStart(2, '0')}`,
+    daysInMonth,
+    sundaysCount,
+  };
+}
+
+export function getNextMonthKey(monthKey: string): string {
+  const [y, m] = monthKey.split('-').map(Number);
+  if (m >= 12) return `${y + 1}-01`;
+  return `${y}-${String(m + 1).padStart(2, '0')}`;
+}
+
+export function enumerateExamMonths(fromDate: string, tillDate: string): string[] {
+  if (!fromDate || !tillDate || tillDate < fromDate) return [];
+  const start = fromDate.slice(0, 7);
+  const end = tillDate.slice(0, 7);
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(start) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(end)) return [];
+  const out: string[] = [];
+  let curr = start;
+  while (curr <= end && out.length < 48) {
+    out.push(curr);
+    curr = getNextMonthKey(curr);
+  }
+  return out;
+}
+
+export function calculateMultiMonthAttendance(rows: ExamAttendanceMonth[]): AttendanceCalculationResult {
+  const seen = new Set<string>();
+  const errors: string[] = [];
+  let totalPresentDays = 0;
+  let totalWorkingDays = 0;
+  let totalSundays = 0;
+  const sundayParts: string[] = [];
+
+  const computedRows: ComputedAttendanceMonth[] = rows.map((row) => {
+    const validKey = /^\d{4}-(0[1-9]|1[0-2])$/.test(row.monthKey);
+    let rowError: string | undefined;
+
+    if (!validKey) {
+      rowError = `Invalid month "${row.monthKey}".`;
+    } else if (seen.has(row.monthKey)) {
+      rowError = `Duplicate month "${row.monthKey}".`;
+    } else {
+      seen.add(row.monthKey);
+    }
+
+    const bounds = validKey
+      ? getMonthDateBounds(row.monthKey)
+      : { fromDate: '', tillDate: '', daysInMonth: 0, sundaysCount: 0 };
+
+    if (!rowError) {
+      if (!Number.isFinite(row.workingDays) || row.workingDays < 0) {
+        rowError = 'Working days cannot be negative.';
+      } else if (!Number.isFinite(row.presentDays) || row.presentDays < 0) {
+        rowError = 'Present days cannot be negative.';
+      } else if (row.presentDays > row.workingDays) {
+        rowError = `Present (${row.presentDays}) cannot exceed working (${row.workingDays}).`;
+      }
+    }
+
+    if (rowError) errors.push(`${row.monthKey}: ${rowError}`);
+
+    const safeWorking = Math.max(0, Number.isFinite(row.workingDays) ? row.workingDays : 0);
+    const safePresent = Math.max(0, Number.isFinite(row.presentDays) ? row.presentDays : 0);
+    const monthPercent = safeWorking > 0 ? Math.round((safePresent / safeWorking) * 1000) / 10 : 0;
+
+    totalWorkingDays += safeWorking;
+    totalPresentDays += safePresent;
+    totalSundays += bounds.sundaysCount;
+
+    if (validKey) {
+      const mIdx = Number(row.monthKey.split('-')[1]) - 1;
+      sundayParts.push(`${MONTH_SHORT_NAMES[mIdx]}: ${bounds.sundaysCount}`);
+    }
+
+    return {
+      ...row,
+      fromDate: bounds.fromDate,
+      tillDate: bounds.tillDate,
+      daysInMonth: bounds.daysInMonth,
+      sundaysCount: bounds.sundaysCount,
+      monthPercent,
+      error: rowError,
+    };
+  });
+
+  const attendanceMarks =
+    totalWorkingDays > 0 ? Math.round((totalPresentDays / totalWorkingDays) * 10000) / 100 : 0;
+
+  return {
+    rows: computedRows,
+    totalPresentDays,
+    totalWorkingDays,
+    totalSundays,
+    perMonthSundaysLabel: sundayParts.join(', '),
+    attendanceMarks,
+    errors,
+  };
 }

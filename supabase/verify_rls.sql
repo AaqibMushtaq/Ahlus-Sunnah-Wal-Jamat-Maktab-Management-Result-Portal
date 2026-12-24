@@ -100,3 +100,15 @@ WHERE table_schema = 'public'
     OR (table_name = 'fee_payments' AND column_name IN ('covered_from_date', 'covered_till_date', 'fee_month', 'entry_source'))
   )
 ORDER BY table_name, column_name;
+
+-- 11. Confirm 007 columns & server trigger exist on exam_results
+SELECT column_name, data_type, is_nullable
+FROM information_schema.columns
+WHERE table_schema = 'public'
+  AND table_name = 'exam_results'
+  AND column_name IN (
+    'exam_date', 'exam_status', 'period_from_date', 'period_till_date',
+    'attendance_present_days', 'attendance_working_days',
+    'attendance_sundays_count', 'attendance_months_breakdown'
+  )
+ORDER BY column_name;

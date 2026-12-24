@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   calculateCombinedExamTotals,
   calculateMonthlyFinanceSummary,
+  calculateMultiMonthAttendance,
   calculateStandardizedTotals,
+  countSundaysInMonth,
+  getDaysInMonth,
+  getNextMonthKey,
   rankStandardizedExamResults,
   simulateMonthlyAutoDeduct,
   validateStandardizedMarks,
@@ -98,5 +102,67 @@ describe('Standardized 300-Mark Maktab Model (005)', () => {
     expect(summary.feeCollectedTotal).toBe(15000);
     expect(summary.expenseTotal).toBe(10000); // Voided 1500 excluded!
     expect(summary.netBalance).toBe(5000);
+  });
+});
+
+describe('Multi-Month Attendance Calculator Incl. Sundays (007)', () => {
+  it('counts calendar days and Sundays accurately including leap year Feb', () => {
+    expect(getDaysInMonth(2026, 10)).toBe(31);
+    expect(countSundaysInMonth(2026, 10)).toBe(4);
+    expect(getDaysInMonth(2026, 11)).toBe(30);
+    expect(countSundaysInMonth(2026, 11)).toBe(5);
+    expect(getDaysInMonth(2026, 12)).toBe(31);
+    expect(countSundaysInMonth(2026, 12)).toBe(4);
+    expect(getDaysInMonth(2024, 2)).toBe(29);
+    expect(getDaysInMonth(2026, 2)).toBe(28);
+    expect(getNextMonthKey('2026-12')).toBe('2027-01');
+  });
+
+  it('matches exact approved example: Oct 28/31 + Nov 27/30 + Dec 25/31 = 80/92 -> 86.96 -> 256.96/300 (85.65%)', () => {
+    const att = calculateMultiMonthAttendance([
+      { monthKey: '2026-10', workingDays: 31, presentDays: 28 },
+      { monthKey: '2026-11', workingDays: 30, presentDays: 27 },
+      { monthKey: '2026-12', workingDays: 31, presentDays: 25 },
+    ]);
+    expect(att.errors).toHaveLength(0);
+    expect(att.totalPresentDays).toBe(80);
+    expect(att.totalWorkingDays).toBe(92);
+    expect(att.totalSundays).toBe(13);
+    expect(att.perMonthSundaysLabel).toBe('Oct: 4, Nov: 5, Dec: 4');
+    expect(att.rows[0].monthPercent).toBe(90.3);
+    expect(att.rows[1].monthPercent).toBe(90.0);
+    expect(att.rows[2].monthPercent).toBe(80.6);
+    expect(att.attendanceMarks).toBe(86.96);
+
+    const grand = calculateStandardizedTotals({
+      quranAdayegi: 45,
+      quranRawanee: 26,
+      quranLehja: 17,
+      deeniyaatMarks: 82,
+      attendanceMarks: att.attendanceMarks,
+    });
+    expect(grand.quranTotal).toBe(88);
+    expect(grand.grandTotal).toBe(256.96);
+    expect(grand.percentage).toBe(85.65);
+  });
+
+  it('handles holiday edits, duplicate months, present > working, and zero working days cleanly', () => {
+    const dup = calculateMultiMonthAttendance([
+      { monthKey: '2026-10', workingDays: 31, presentDays: 28 },
+      { monthKey: '2026-10', workingDays: 31, presentDays: 25 },
+    ]);
+    expect(dup.errors.some((e) => e.includes('Duplicate'))).toBe(true);
+
+    const exceeded = calculateMultiMonthAttendance([
+      { monthKey: '2026-10', workingDays: 26, presentDays: 28 },
+    ]);
+    expect(exceeded.errors.some((e) => e.includes('cannot exceed'))).toBe(true);
+
+    const zero = calculateMultiMonthAttendance([
+      { monthKey: '2026-10', workingDays: 0, presentDays: 0 },
+    ]);
+    expect(zero.attendanceMarks).toBe(0);
+    expect(Number.isNaN(zero.attendanceMarks)).toBe(false);
+    expect(zero.errors).toHaveLength(0);
   });
 });

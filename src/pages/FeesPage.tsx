@@ -37,7 +37,7 @@ export const FeesPage: React.FC = () => {
     revokeFeeWaiver,
     updateApplicableFee,
     updateStudent,
-    notify,
+    syncIncomingAutoCollections,
   } = usePortal();
 
   const [searchParams] = useSearchParams();
@@ -113,34 +113,7 @@ export const FeesPage: React.FC = () => {
   );
 
   const handleSyncAutoMonths = () => {
-    const currentMonth = getCurrentKolkataMonthKey();
-    const existingAutoKeys = new Set(
-      db.feePayments
-        .filter((p) => p.entrySource === 'auto_deduct' && p.feeMonth)
-        .map((p) => `${p.studentId}:${p.feeMonth}`)
-    );
-    const res = computeIncomingAutoCollections({
-      students: allResults.map((r) => ({
-        id: r.student.id,
-        studentCode: r.student.studentCode,
-        feePaymentMode: r.student.feePaymentMode === 'auto' ? 'auto' : 'monthly',
-        autoStartMonth: r.student.autoStartMonth ?? currentMonth,
-        autoDeductDay: r.student.autoDeductDay ?? 1,
-        monthlyFeeAmount: r.student.monthlyFeeAmount ?? r.fee.totalApplicableFee,
-        isActive: r.student.status === 'active',
-      })),
-      existingAutoKeys,
-      upToMonth: currentMonth,
-    });
-    if (!res.ok) {
-      notify('error', 'Auto-collect sync failed', res.error);
-      return;
-    }
-    notify(
-      res.paymentsPosted.length > 0 ? 'success' : 'info',
-      `Auto-Collect Check (${res.upToMonth})`,
-      `${res.paymentsPosted.length} month(s) ready (${formatCurrency(res.amountPosted)}), ${res.skippedExisting} already posted.`
-    );
+    syncIncomingAutoCollections(getCurrentKolkataMonthKey());
   };
 
   const handleSaveFeePlan = (e: React.FormEvent) => {

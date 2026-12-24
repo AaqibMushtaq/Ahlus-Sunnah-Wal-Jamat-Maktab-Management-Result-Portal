@@ -106,4 +106,39 @@ describe('Fee Payment Mode (monthly vs auto) & Asia/Kolkata Month Engine (006)',
     expect(future.ok).toBe(false);
     expect(future.error).toContain('Cannot auto-collect future month');
   });
+
+  it('matches Ikhlas Riyaz scenario: ₹200 due in 2026-12 -> switch to auto -> immediate ₹200 post -> 0 duplicates on resync', () => {
+    const ikhlas = {
+      id: 'st-ikhlas-riyaz',
+      studentCode: 'ASWJ-2026-0001',
+      feePaymentMode: 'auto' as const,
+      autoStartMonth: '2026-12',
+      autoDeductDay: 1,
+      monthlyFeeAmount: 200,
+      isActive: true,
+    };
+
+    const immediate = computeIncomingAutoCollections({
+      students: [ikhlas],
+      existingAutoKeys: new Set(),
+      upToMonth: '2026-12',
+      now: new Date('2026-12-24T14:00:00Z'),
+    });
+    expect(immediate.ok).toBe(true);
+    expect(immediate.paymentsPosted).toHaveLength(1);
+    expect(immediate.paymentsPosted[0].receiptNumber).toBe('AUTO-202612-ASWJ-2026-0001');
+    expect(immediate.amountPosted).toBe(200);
+
+    // Re-sync adds 0 duplicates
+    const resync = computeIncomingAutoCollections({
+      students: [ikhlas],
+      existingAutoKeys: new Set(['st-ikhlas-riyaz:2026-12']),
+      upToMonth: '2026-12',
+      now: new Date('2026-12-24T14:00:00Z'),
+    });
+    expect(resync.ok).toBe(true);
+    expect(resync.paymentsPosted).toHaveLength(0);
+    expect(resync.amountPosted).toBe(0);
+    expect(resync.skippedExisting).toBe(1);
+  });
 });

@@ -27,6 +27,7 @@ import {
 } from '@/lib/calculations';
 import { buildAttendancePeriod, createInitialDatabase } from '@/lib/seedData';
 import { buildBackupBundle, validateBackupJson } from '@/lib/backup';
+import { computeIncomingAutoCollections, getCurrentKolkataMonthKey } from '@/lib/feeMode';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import {
   fetchServerMeritRankings,
@@ -119,6 +120,7 @@ interface PortalContextValue {
   recordPaymentCorrection: (originalPaymentId: string, reason: string) => { ok: boolean; error?: string };
   addFeeWaiver: (input: { studentId: string; amount: number; reason: string; approvedDate: string; notes?: string }) => { ok: boolean; error?: string };
   revokeFeeWaiver: (waiverId: string) => void;
+  syncIncomingAutoCollections: (upToMonth?: string) => { ok: boolean; posted: number; amount: number; skipped: number; error?: string };
 
   // Backup & Restore
   exportBackupJson: () => string;
@@ -571,19 +573,102 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       const prevSnapshot = db;
       const updated: Student = { ...target, ...patch, updatedAt: new Date().toISOString() };
+
+      // Immediate idempotent auto-collection post when switching/saving a student in 'auto' mode
+      const currentIstMonth = getCurrentKolkataMonthKey();
+      const cls = db.classes.find((c) => c.id === updated.classId);
+      const existingFeeAcc = db.feeAccounts.find(
+        (f) => f.sessionId === updated.sessionId && f.studentId === updated.id
+      );
+      const effectiveMonthlyFee =
+        updated.monthlyFeeAmount ??
+        existingFeeAcc?.totalApplicableFee ??
+        cls?.defaultFee ??
+        currentSession.defaultAnnualFee;
+
+      const nextAutoPayments: FeePayment[] = [];
+      let autoAccountToCreate: FeeAccount | undefined;
+
+      if (updated.feePaymentMode === 'auto' && updated.status === 'active' && !isSupabaseConfigured) {
+        const existingAutoKeys = new Set(
+          db.feePayments
+            .filter((p) => p.entrySource === 'auto_deduct' && p.feeMonth)
+            .map((p) => `${p.studentId}:${p.feeMonth}`)
+        );
+        const autoRes = computeIncomingAutoCollections({
+          students: [
+            {
+              id: updated.id,
+              studentCode: updated.studentCode,
+              feePaymentMode: 'auto',
+              autoStartMonth: updated.autoStartMonth || currentIstMonth,
+              autoDeductDay: updated.autoDeductDay ?? 1,
+              monthlyFeeAmount: effectiveMonthlyFee,
+              isActive: true,
+            },
+          ],
+          existingAutoKeys,
+          upToMonth: currentIstMonth,
+        });
+
+        if (autoRes.ok && autoRes.paymentsPosted.length > 0) {
+          const accountId = existingFeeAcc?.id ?? generateId();
+          if (!existingFeeAcc) {
+            autoAccountToCreate = {
+              id: accountId,
+              sessionId: updated.sessionId,
+              studentId: updated.id,
+              totalApplicableFee: effectiveMonthlyFee,
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+            };
+          }
+          for (const post of autoRes.paymentsPosted) {
+            const [y, m] = post.feeMonth.split('-').map(Number);
+            const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+            const payDay = Math.min(updated.autoDeductDay ?? 1, lastDay);
+            nextAutoPayments.push({
+              id: generateId(),
+              feeAccountId: accountId,
+              sessionId: updated.sessionId,
+              studentId: updated.id,
+              receiptNumber: post.receiptNumber,
+              amount: post.amount,
+              paymentDate: `${post.feeMonth}-${String(payDay).padStart(2, '0')}`,
+              paymentMethod: 'other',
+              entryType: 'payment',
+              entrySource: 'auto_deduct',
+              feeMonth: post.feeMonth,
+              coveredFromDate: `${post.feeMonth}-01`,
+              coveredTillDate: `${post.feeMonth}-${String(lastDay).padStart(2, '0')}`,
+              notes: `Standing monthly auto-collection for ${post.feeMonth}`,
+              createdAt: new Date().toISOString(),
+            });
+          }
+        }
+      }
+
       setDb((prev) => ({
         ...prev,
         students: prev.students.map((s) => (s.id === id ? updated : s)),
-        auditLogs: appendAudit(prev.auditLogs, 'UPDATE_STUDENT', 'student', id),
+        feeAccounts: autoAccountToCreate ? [...prev.feeAccounts, autoAccountToCreate] : prev.feeAccounts,
+        feePayments: nextAutoPayments.length > 0 ? [...nextAutoPayments, ...prev.feePayments] : prev.feePayments,
+        auditLogs: appendAudit(prev.auditLogs, 'UPDATE_STUDENT', 'student', id, {
+          feePaymentMode: updated.feePaymentMode,
+          autoPostedCount: nextAutoPayments.length,
+        }),
       }));
       if (isSupabaseConfigured) {
         runLiveSync(prevSnapshot, () => liveSync.upsertStudent(updated, 'UPDATE_STUDENT'), 'Update student');
+      } else if (nextAutoPayments.length > 0) {
+        const total = nextAutoPayments.reduce((s, p) => s + p.amount, 0);
+        notify('success', 'Auto-Collect Active & Posted', `${updated.fullName} — posted ₹${total} for ${nextAutoPayments.length} month(s).`);
       } else {
         notify('success', 'Student updated');
       }
       return { ok: true };
     },
-    [db, notify, runLiveSync]
+    [db, currentSession, notify, runLiveSync]
   );
 
   const transferStudent = useCallback(
@@ -1219,6 +1304,114 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [db, notify, runLiveSync]
   );
 
+  const syncIncomingAutoCollections = useCallback(
+    (upToMonth?: string) => {
+      const targetMonth = upToMonth?.trim() || getCurrentKolkataMonthKey();
+      const existingAutoKeys = new Set(
+        db.feePayments
+          .filter((p) => p.entrySource === 'auto_deduct' && p.feeMonth)
+          .map((p) => `${p.studentId}:${p.feeMonth}`)
+      );
+
+      const candidates = db.students
+        .filter((s) => s.sessionId === currentSession?.id)
+        .map((s) => {
+          const cls = db.classes.find((c) => c.id === s.classId);
+          const acc = db.feeAccounts.find((f) => f.sessionId === s.sessionId && f.studentId === s.id);
+          return {
+            id: s.id,
+            studentCode: s.studentCode,
+            feePaymentMode: (s.feePaymentMode === 'auto' ? 'auto' : 'monthly') as 'auto' | 'monthly',
+            autoStartMonth: s.autoStartMonth || targetMonth,
+            autoDeductDay: s.autoDeductDay ?? 1,
+            monthlyFeeAmount: s.monthlyFeeAmount ?? acc?.totalApplicableFee ?? cls?.defaultFee ?? currentSession.defaultAnnualFee,
+            isActive: s.status === 'active',
+          };
+        });
+
+      const res = computeIncomingAutoCollections({
+        students: candidates,
+        existingAutoKeys,
+        upToMonth: targetMonth,
+      });
+
+      if (!res.ok) {
+        notify('error', 'Auto-Collect sync failed', res.error);
+        return { ok: false, posted: 0, amount: 0, skipped: 0, error: res.error };
+      }
+
+      if (res.paymentsPosted.length > 0) {
+        const now = new Date().toISOString();
+        const newAccounts: FeeAccount[] = [];
+        const newPayments: FeePayment[] = [];
+        const accountMap = new Map(
+          db.feeAccounts.filter((f) => f.sessionId === currentSession.id).map((f) => [f.studentId, f.id])
+        );
+
+        for (const post of res.paymentsPosted) {
+          const st = db.students.find((s) => s.id === post.studentId);
+          let accId = accountMap.get(post.studentId);
+          if (!accId) {
+            accId = generateId();
+            accountMap.set(post.studentId, accId);
+            newAccounts.push({
+              id: accId,
+              sessionId: currentSession.id,
+              studentId: post.studentId,
+              totalApplicableFee: post.amount,
+              createdAt: now,
+              updatedAt: now,
+            });
+          }
+          const [y, m] = post.feeMonth.split('-').map(Number);
+          const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+          const payDay = Math.min(st?.autoDeductDay ?? 1, lastDay);
+          newPayments.push({
+            id: generateId(),
+            feeAccountId: accId,
+            sessionId: currentSession.id,
+            studentId: post.studentId,
+            receiptNumber: post.receiptNumber,
+            amount: post.amount,
+            paymentDate: `${post.feeMonth}-${String(payDay).padStart(2, '0')}`,
+            paymentMethod: 'other',
+            entryType: 'payment',
+            entrySource: 'auto_deduct',
+            feeMonth: post.feeMonth,
+            coveredFromDate: `${post.feeMonth}-01`,
+            coveredTillDate: `${post.feeMonth}-${String(lastDay).padStart(2, '0')}`,
+            notes: `Standing monthly auto-collection for ${post.feeMonth}`,
+            createdAt: now,
+          });
+        }
+
+        setDb((prev) => ({
+          ...prev,
+          feeAccounts: newAccounts.length > 0 ? [...prev.feeAccounts, ...newAccounts] : prev.feeAccounts,
+          feePayments: [...newPayments, ...prev.feePayments],
+          auditLogs: appendAudit(prev.auditLogs, 'RUN_INCOMING_AUTO_COLLECTIONS', 'fee_payments', targetMonth, {
+            posted: newPayments.length,
+            amount: res.amountPosted,
+            skipped: res.skippedExisting,
+          }),
+        }));
+      }
+
+      notify(
+        res.paymentsPosted.length > 0 ? 'success' : 'info',
+        `Auto-Collect Synced (${res.upToMonth})`,
+        `${res.paymentsPosted.length} payment(s) posted (₹${res.amountPosted}), ${res.skippedExisting} already existed.`
+      );
+      return {
+        ok: true,
+        posted: res.paymentsPosted.length,
+        amount: res.amountPosted,
+        skipped: res.skippedExisting,
+      };
+    },
+    [db, currentSession, notify]
+  );
+
   const exportBackupJson = useCallback(() => {
     const now = new Date().toISOString();
     const bundle = buildBackupBundle(db, now);
@@ -1337,6 +1530,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       recordPaymentCorrection,
       addFeeWaiver,
       revokeFeeWaiver,
+      syncIncomingAutoCollections,
       exportBackupJson,
       restoreBackupJson,
       resetPortalData,
@@ -1380,6 +1574,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       recordPaymentCorrection,
       addFeeWaiver,
       revokeFeeWaiver,
+      syncIncomingAutoCollections,
       exportBackupJson,
       restoreBackupJson,
       resetPortalData,

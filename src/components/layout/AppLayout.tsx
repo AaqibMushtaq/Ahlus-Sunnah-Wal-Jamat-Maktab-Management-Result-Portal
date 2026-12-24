@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { usePortal } from '@/context/PortalContext';
+import { supabaseConfigError } from '@/lib/supabase';
 import { cn } from '@/lib/utils';
 import { ToastContainer } from '@/components/ui/StatCard';
 
@@ -134,7 +135,9 @@ export const AppLayout: React.FC = () => {
             <p className="mt-1 text-[11px] text-navy-300 leading-relaxed">
               {storageMode === 'supabase'
                 ? 'Authenticated via Supabase Auth; reads load from PostgreSQL.'
-                : 'Add VITE_SUPABASE_URL & KEY in .env to enable Supabase Live Mode.'}
+                : supabaseConfigError
+                  ? supabaseConfigError
+                  : 'Add VITE_SUPABASE_URL & KEY in .env to enable Supabase Live Mode.'}
             </p>
           </div>
         </div>

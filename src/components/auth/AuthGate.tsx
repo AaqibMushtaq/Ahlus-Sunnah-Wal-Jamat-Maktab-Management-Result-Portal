@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { Award, CheckCircle2, Clock, Loader2, Lock, LogOut, RefreshCw, ShieldAlert, UserPlus } from 'lucide-react';
-import { getSupabaseClient, isSupabaseConfigured } from '@/lib/supabase';
+import { getSupabaseClient, isSupabaseConfigured, supabaseConfigError } from '@/lib/supabase';
 import {
   listActiveMaktabsForSignup,
   verifyAuthorizedStaffProfile,
@@ -99,6 +99,31 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
     setAuthError(null);
     setSignupSuccess(null);
   };
+
+  // Partial or unsafe Supabase env configuration -> block silent demo fallback
+  if (!isSupabaseConfigured && supabaseConfigError) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-navy-950 via-navy-900 to-navy-800 p-4">
+        <div className="w-full max-w-md rounded-2xl bg-white border border-amber-300 shadow-2xl overflow-hidden">
+          <div className="bg-amber-600 px-6 py-6 text-center text-white">
+            <ShieldAlert className="h-10 w-10 mx-auto mb-2" />
+            <h1 className="text-lg font-extrabold">Supabase Configuration Issue</h1>
+            <p className="text-xs text-amber-100 mt-1">{UMBRELLA_NAME}</p>
+          </div>
+          <div className="p-6 space-y-4">
+            <p className="text-sm font-semibold text-navy-900">{supabaseConfigError}</p>
+            <p className="text-xs text-navy-600">
+              Update your <code className="font-mono bg-cream-100 px-1 rounded">.env</code> file with{' '}
+              <code className="font-mono bg-cream-100 px-1 rounded">VITE_SUPABASE_URL</code> and{' '}
+              <code className="font-mono bg-cream-100 px-1 rounded">VITE_SUPABASE_ANON_KEY</code> (or{' '}
+              <code className="font-mono bg-cream-100 px-1 rounded">VITE_SUPABASE_PUBLISHABLE_KEY</code>), then restart{' '}
+              <code className="font-mono bg-cream-100 px-1 rounded">npm run dev</code>.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   // Local Demo Mode (no Supabase env vars configured)
   if (!isSupabaseConfigured) {

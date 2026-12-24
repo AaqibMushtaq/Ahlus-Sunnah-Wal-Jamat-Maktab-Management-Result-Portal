@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { usePortal } from '@/context/PortalContext';
 import { Badge } from '@/components/ui/Badge';
+import { supabaseEnvStatus } from '@/lib/supabase';
 import { downloadFile, formatDate } from '@/lib/utils';
 import type { RankingBasis, TieStrategy } from '@/types/database';
 
@@ -150,7 +151,40 @@ export const SettingsPage: React.FC = () => {
       </div>
 
       {tab === 'general' && (
-        <form onSubmit={handleSaveGeneral} className="card p-6 space-y-5">
+        <div className="space-y-5">
+          {/* Compact Supabase Connection Diagnostics (booleans only, never secrets) */}
+          <div className="card p-5 space-y-3 border-gold-300/70">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-extrabold text-navy-900">Supabase Connection Diagnostics</h3>
+                <p className="text-xs text-navy-500">
+                  Restart <code className="font-mono bg-cream-100 px-1 rounded">npm run dev</code> after updating <code className="font-mono bg-cream-100 px-1 rounded">.env</code>.
+                </p>
+              </div>
+              <Badge variant={supabaseEnvStatus.isConfigured ? 'green' : supabaseEnvStatus.configError ? 'red' : 'gold'}>
+                {supabaseEnvStatus.isConfigured ? 'Supabase Live Mode' : supabaseEnvStatus.configError ? 'Config Error' : 'Local Demo Mode'}
+              </Badge>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+              <div className="rounded-lg border border-cream-200 bg-cream-50 px-3 py-2 flex items-center justify-between">
+                <span className="font-mono text-navy-700">VITE_SUPABASE_URL</span>
+                <Badge variant={supabaseEnvStatus.hasUrl ? 'green' : 'slate'}>{supabaseEnvStatus.hasUrl ? 'Set' : 'Missing'}</Badge>
+              </div>
+              <div className="rounded-lg border border-cream-200 bg-cream-50 px-3 py-2 flex items-center justify-between">
+                <span className="font-mono text-navy-700">VITE_SUPABASE_ANON_KEY</span>
+                <Badge variant={supabaseEnvStatus.hasAnonKeyVar ? 'green' : 'slate'}>{supabaseEnvStatus.hasAnonKeyVar ? 'Set' : 'Missing'}</Badge>
+              </div>
+              <div className="rounded-lg border border-cream-200 bg-cream-50 px-3 py-2 flex items-center justify-between">
+                <span className="font-mono text-navy-700">VITE_SUPABASE_PUBLISHABLE_KEY</span>
+                <Badge variant={supabaseEnvStatus.hasPublishableKeyVar ? 'green' : 'slate'}>{supabaseEnvStatus.hasPublishableKeyVar ? 'Set' : 'Missing'}</Badge>
+              </div>
+            </div>
+            {supabaseEnvStatus.configError && (
+              <p className="text-xs font-semibold text-red-700">{supabaseEnvStatus.configError}</p>
+            )}
+          </div>
+
+          <form onSubmit={handleSaveGeneral} className="card p-6 space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="label">Organization Name</label>
@@ -214,6 +248,7 @@ export const SettingsPage: React.FC = () => {
             </button>
           </div>
         </form>
+        </div>
       )}
 
       {tab === 'sessions' && (

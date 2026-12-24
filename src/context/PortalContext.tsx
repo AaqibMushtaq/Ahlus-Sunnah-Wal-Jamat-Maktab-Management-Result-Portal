@@ -32,6 +32,7 @@ import {
   fetchServerMeritRankings,
   loadPortalDatabaseFromSupabase,
 } from '@/lib/supabaseService';
+import { liveSync, type SyncResult } from '@/lib/liveSync';
 import { generateId, generateReceiptNumber, generateStudentCode } from '@/lib/utils';
 
 const STORAGE_KEY = 'aswj_maktab_portal_db_v1';
@@ -205,6 +206,35 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }, 4500);
   }, []);
 
+  /**
+   * Executes a Supabase write in Live Mode and rolls back React state if the DB write rejects.
+   * Surfaces audit warnings and ranking refresh errors clearly.
+   * Does nothing when in Local Demo Mode (localStorage).
+   */
+  const runLiveSync = useCallback(
+    (previousDb: PortalDatabase, task: () => Promise<SyncResult<unknown>>, successLabel: string) => {
+      if (!isSupabaseConfigured) return;
+      task()
+        .then((res) => {
+          if (!res.ok) {
+            setDb(previousDb);
+            notify('error', `${successLabel} failed (rolled back)`, res.error || 'Supabase write rejected.');
+          } else if (res.auditWarning) {
+            notify('warning', `${successLabel} saved with warning`, res.auditWarning);
+          }
+        })
+        .catch((err: unknown) => {
+          setDb(previousDb);
+          notify(
+            'error',
+            `${successLabel} failed (rolled back)`,
+            err instanceof Error ? err.message : 'Unexpected network/database error.'
+          );
+        });
+    },
+    [notify]
+  );
+
   useEffect(() => {
     if (!isSupabaseConfigured) return;
     let active = true;
@@ -276,14 +306,24 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const updateSettings = useCallback(
     (patch: Partial<ApplicationSettings>) => {
+      const prevSnapshot = db;
+      const nextSettings: ApplicationSettings = {
+        ...db.settings,
+        ...patch,
+        updatedAt: new Date().toISOString(),
+      };
       setDb((prev) => ({
         ...prev,
-        settings: { ...prev.settings, ...patch, updatedAt: new Date().toISOString() },
+        settings: nextSettings,
         auditLogs: appendAudit(prev.auditLogs, 'UPDATE_SETTINGS', 'settings', prev.settings.id, patch),
       }));
-      notify('success', 'Settings saved', 'Institutional configuration updated successfully.');
+      if (isSupabaseConfigured) {
+        runLiveSync(prevSnapshot, () => liveSync.saveSettings(nextSettings), 'Settings save');
+      } else {
+        notify('success', 'Settings saved', 'Institutional configuration updated successfully.');
+      }
     },
-    [notify]
+    [db, notify, runLiveSync]
   );
 
   const createSession = useCallback(
@@ -368,15 +408,20 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         createdAt: now,
         updatedAt: now,
       };
+      const prevSnapshot = db;
       setDb((prev) => ({
         ...prev,
         classes: [...prev.classes, newClass],
         auditLogs: appendAudit(prev.auditLogs, 'CREATE_CLASS', 'class', newClass.id, { name: newClass.name }),
       }));
-      notify('success', 'Class added', `${newClass.name} created successfully.`);
+      if (isSupabaseConfigured) {
+        runLiveSync(prevSnapshot, () => liveSync.upsertClass(newClass, 'CREATE_CLASS'), 'Add class');
+      } else {
+        notify('success', 'Class added', `${newClass.name} created successfully.`);
+      }
       return { ok: true };
     },
-    [db.classes, notify]
+    [db, notify, runLiveSync]
   );
 
   const updateClass = useCallback(
@@ -385,31 +430,47 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const dup = db.classes.find((c) => c.id !== id && c.code.toUpperCase() === patch.code!.trim().toUpperCase());
         if (dup) return { ok: false, error: `Class code "${patch.code}" is already in use.` };
       }
+      const existing = db.classes.find((c) => c.id === id);
+      if (!existing) return { ok: false, error: 'Class not found.' };
+      const prevSnapshot = db;
+      const updated: MaktabClass = { ...existing, ...patch, updatedAt: new Date().toISOString() };
       setDb((prev) => ({
         ...prev,
-        classes: prev.classes.map((c) =>
-          c.id === id ? { ...c, ...patch, updatedAt: new Date().toISOString() } : c
-        ),
+        classes: prev.classes.map((c) => (c.id === id ? updated : c)),
         auditLogs: appendAudit(prev.auditLogs, 'UPDATE_CLASS', 'class', id, patch),
       }));
-      notify('success', 'Class updated');
+      if (isSupabaseConfigured) {
+        runLiveSync(prevSnapshot, () => liveSync.upsertClass(updated, 'UPDATE_CLASS'), 'Update class');
+      } else {
+        notify('success', 'Class updated');
+      }
       return { ok: true };
     },
-    [db.classes, notify]
+    [db, notify, runLiveSync]
   );
 
   const toggleArchiveClass = useCallback(
     (id: string) => {
+      const existing = db.classes.find((c) => c.id === id);
+      if (!existing) return;
+      const prevSnapshot = db;
+      const updated: MaktabClass = {
+        ...existing,
+        isArchived: !existing.isArchived,
+        updatedAt: new Date().toISOString(),
+      };
       setDb((prev) => ({
         ...prev,
-        classes: prev.classes.map((c) =>
-          c.id === id ? { ...c, isArchived: !c.isArchived, updatedAt: new Date().toISOString() } : c
-        ),
+        classes: prev.classes.map((c) => (c.id === id ? updated : c)),
         auditLogs: appendAudit(prev.auditLogs, 'TOGGLE_ARCHIVE_CLASS', 'class', id),
       }));
-      notify('info', 'Class status updated');
+      if (isSupabaseConfigured) {
+        runLiveSync(prevSnapshot, () => liveSync.upsertClass(updated, 'TOGGLE_ARCHIVE_CLASS'), 'Archive class');
+      } else {
+        notify('info', 'Class status updated');
+      }
     },
-    [notify]
+    [db, notify, runLiveSync]
   );
 
   const addStudent = useCallback(
@@ -467,6 +528,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         createdAt: now,
         updatedAt: now,
       };
+      const prevSnapshot = db;
       setDb((prev) => ({
         ...prev,
         students: [...prev.students, student],
@@ -476,10 +538,18 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           code: student.studentCode,
         }),
       }));
-      notify('success', 'Student enrolled', `${student.fullName} (${student.studentCode}) added.`);
+      if (isSupabaseConfigured) {
+        runLiveSync(
+          prevSnapshot,
+          () => liveSync.upsertStudent(student, 'CREATE_STUDENT', feeAccount),
+          'Enroll student'
+        );
+      } else {
+        notify('success', 'Student enrolled', `${student.fullName} (${student.studentCode}) added.`);
+      }
       return { ok: true, student };
     },
-    [db.students, db.classes, currentSession, notify]
+    [db, currentSession, notify, runLiveSync]
   );
 
   const updateStudent = useCallback(
@@ -499,17 +569,21 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           return { ok: false, error: `Roll number "${patch.rollNumber}" is already assigned in this class.` };
         }
       }
+      const prevSnapshot = db;
+      const updated: Student = { ...target, ...patch, updatedAt: new Date().toISOString() };
       setDb((prev) => ({
         ...prev,
-        students: prev.students.map((s) =>
-          s.id === id ? { ...s, ...patch, updatedAt: new Date().toISOString() } : s
-        ),
+        students: prev.students.map((s) => (s.id === id ? updated : s)),
         auditLogs: appendAudit(prev.auditLogs, 'UPDATE_STUDENT', 'student', id),
       }));
-      notify('success', 'Student updated');
+      if (isSupabaseConfigured) {
+        runLiveSync(prevSnapshot, () => liveSync.upsertStudent(updated, 'UPDATE_STUDENT'), 'Update student');
+      } else {
+        notify('success', 'Student updated');
+      }
       return { ok: true };
     },
-    [db.students, notify]
+    [db, notify, runLiveSync]
   );
 
   const transferStudent = useCallback(
@@ -978,21 +1052,21 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         createdAt: now,
       };
 
+      const prevSnapshot = db;
+      const createdAccount: FeeAccount | undefined = existingAccount
+        ? undefined
+        : {
+            id: accountId,
+            sessionId: currentSession.id,
+            studentId: input.studentId,
+            totalApplicableFee: totalApplicable,
+            createdAt: now,
+            updatedAt: now,
+          };
+
       setDb((prev) => ({
         ...prev,
-        feeAccounts: existingAccount
-          ? prev.feeAccounts
-          : [
-              ...prev.feeAccounts,
-              {
-                id: accountId,
-                sessionId: currentSession.id,
-                studentId: input.studentId,
-                totalApplicableFee: totalApplicable,
-                createdAt: now,
-                updatedAt: now,
-              },
-            ],
+        feeAccounts: existingAccount ? prev.feeAccounts : [...prev.feeAccounts, createdAccount!],
         feePayments: [payment, ...prev.feePayments],
         auditLogs: appendAudit(prev.auditLogs, 'RECORD_FEE_PAYMENT', 'fee_payment', payment.id, {
           receiptNumber: payment.receiptNumber,
@@ -1000,10 +1074,18 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           amount: input.amount,
         }),
       }));
-      notify('success', 'Payment recorded', `Receipt ${payment.receiptNumber} generated. Class rankings updated automatically.`);
+      if (isSupabaseConfigured) {
+        runLiveSync(
+          prevSnapshot,
+          () => liveSync.insertFeePayment(payment, createdAccount),
+          'Fee payment'
+        );
+      } else {
+        notify('success', 'Payment recorded', `Receipt ${payment.receiptNumber} generated. Class rankings updated automatically.`);
+      }
       return { ok: true, payment };
     },
-    [db.students, db.classes, db.feeAccounts, db.feePayments, db.feeWaivers, currentSession, notify]
+    [db, currentSession, notify, runLiveSync]
   );
 
   const recordPaymentCorrection = useCallback(
@@ -1014,6 +1096,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const alreadyReversed = db.feePayments.some((p) => p.correctsPaymentId === originalPaymentId);
       if (alreadyReversed) return { ok: false, error: 'This payment has already been reversed.' };
 
+      const prevSnapshot = db;
       const reversal: FeePayment = {
         id: generateId(),
         feeAccountId: original.feeAccountId,
@@ -1037,10 +1120,18 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           reason,
         }),
       }));
-      notify('warning', 'Payment reversed', 'Original entry preserved in audit history. Rankings recalculated.');
+      if (isSupabaseConfigured) {
+        runLiveSync(
+          prevSnapshot,
+          () => liveSync.insertFeePayment(reversal),
+          'Payment reversal'
+        );
+      } else {
+        notify('warning', 'Payment reversed', 'Original entry preserved in audit history. Rankings recalculated.');
+      }
       return { ok: true };
     },
-    [db.feePayments, notify]
+    [db, notify, runLiveSync]
   );
 
   const addFeeWaiver = useCallback(
@@ -1070,21 +1161,21 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         createdAt: now,
       };
 
+      const prevSnapshot = db;
+      const createdAccount: FeeAccount | undefined = existingAccount
+        ? undefined
+        : {
+            id: accountId,
+            sessionId: currentSession.id,
+            studentId: input.studentId,
+            totalApplicableFee: cls?.defaultFee ?? currentSession.defaultAnnualFee,
+            createdAt: now,
+            updatedAt: now,
+          };
+
       setDb((prev) => ({
         ...prev,
-        feeAccounts: existingAccount
-          ? prev.feeAccounts
-          : [
-              ...prev.feeAccounts,
-              {
-                id: accountId,
-                sessionId: currentSession.id,
-                studentId: input.studentId,
-                totalApplicableFee: cls?.defaultFee ?? currentSession.defaultAnnualFee,
-                createdAt: now,
-                updatedAt: now,
-              },
-            ],
+        feeAccounts: existingAccount ? prev.feeAccounts : [...prev.feeAccounts, createdAccount!],
         feeWaivers: [waiver, ...prev.feeWaivers],
         auditLogs: appendAudit(prev.auditLogs, 'APPROVE_FEE_WAIVER', 'fee_waiver', waiver.id, {
           studentId: input.studentId,
@@ -1092,22 +1183,40 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           reason: input.reason,
         }),
       }));
-      notify('success', 'Fee waiver approved', 'Fee balance and official class rankings updated.');
+      if (isSupabaseConfigured) {
+        runLiveSync(
+          prevSnapshot,
+          () => liveSync.insertFeeWaiver(waiver, createdAccount),
+          'Fee waiver'
+        );
+      } else {
+        notify('success', 'Fee waiver approved', 'Fee balance and official class rankings updated.');
+      }
       return { ok: true };
     },
-    [db.feeAccounts, db.students, db.classes, currentSession, notify]
+    [db, currentSession, notify, runLiveSync]
   );
 
   const revokeFeeWaiver = useCallback(
     (waiverId: string) => {
+      const prevSnapshot = db;
+      const target = db.feeWaivers.find((w) => w.id === waiverId);
       setDb((prev) => ({
         ...prev,
         feeWaivers: prev.feeWaivers.map((w) => (w.id === waiverId ? { ...w, status: 'revoked' } : w)),
         auditLogs: appendAudit(prev.auditLogs, 'REVOKE_FEE_WAIVER', 'fee_waiver', waiverId),
       }));
-      notify('info', 'Fee waiver revoked', 'Rankings recalculated.');
+      if (isSupabaseConfigured && target) {
+        runLiveSync(
+          prevSnapshot,
+          () => liveSync.revokeFeeWaiver(waiverId, target.sessionId),
+          'Revoke fee waiver'
+        );
+      } else {
+        notify('info', 'Fee waiver revoked', 'Rankings recalculated.');
+      }
     },
-    [notify]
+    [db, notify, runLiveSync]
   );
 
   const exportBackupJson = useCallback(() => {
@@ -1133,14 +1242,36 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ok: false, error: validation.error || 'Backup validation failed.' };
       }
       const { data: candidate, counts } = validation.bundle;
+      const prevSnapshot = db;
       setDb(candidate);
       const targetSession = candidate.sessions.find((s) => s.isCurrent)?.id ?? candidate.sessions[0]?.id;
       if (targetSession) setActiveSessionId(targetSession);
-      notify(
-        validation.warnings.length > 0 ? 'warning' : 'success',
-        'Backup restored successfully',
-        `${counts.students} students & ${counts.photos} photos restored.`
-      );
+
+      if (isSupabaseConfigured) {
+        liveSync.restoreDatabaseToSupabase(candidate).then((report) => {
+          if (!report.ok) {
+            setDb(prevSnapshot);
+            notify(
+              'error',
+              'Supabase restore incomplete (rolled back)',
+              `${report.error || 'Error'} (photos uploaded: ${report.uploadedPhotos}, table failures: ${report.tableFailures.length}, photo failures: ${report.photoFailures.length})`
+            );
+          } else {
+            notify(
+              'success',
+              'Backup restored to Supabase',
+              `${counts.students} students & ${report.uploadedPhotos} photo(s) uploaded to private Storage.`
+            );
+          }
+        });
+      } else {
+        notify(
+          validation.warnings.length > 0 ? 'warning' : 'success',
+          'Backup restored successfully',
+          `${counts.students} students & ${counts.photos} photos restored.`
+        );
+      }
+
       return {
         ok: true,
         stats: {
@@ -1153,7 +1284,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         },
       };
     },
-    [notify]
+    [db, notify]
   );
 
   const resetPortalData = useCallback(() => {

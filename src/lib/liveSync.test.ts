@@ -1,0 +1,128 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { liveSync } from './liveSync';
+import { createInitialDatabase } from './seedData';
+
+function makeMockClient(opts: {
+  writeError?: { message: string } | null;
+  auditError?: { message: string } | null;
+  rankingRows?: unknown[];
+}) {
+  const from = vi.fn((table: string) => {
+    if (table === 'v_class_merit_rankings') {
+      return {
+        select: vi.fn(() => ({
+          eq: vi.fn(async () => ({ data: opts.rankingRows ?? [], error: null })),
+        })),
+      };
+    }
+    if (table === 'audit_logs') {
+      return {
+        insert: vi.fn(async () => ({ error: opts.auditError ?? null })),
+      };
+    }
+    return {
+      insert: vi.fn(async () => ({ error: opts.writeError ?? null })),
+      upsert: vi.fn(async () => ({ error: opts.writeError ?? null })),
+      update: vi.fn(() => ({ eq: vi.fn(async () => ({ error: opts.writeError ?? null })) })),
+    };
+  });
+
+  const storage = {
+    from: vi.fn(() => ({
+      upload: vi.fn(async () => ({ error: opts.writeError ?? null })),
+    })),
+  };
+
+  return { client: { from, storage } as unknown as SupabaseClient, from, storage };
+}
+
+describe('liveSync Coordinator (Mocked Supabase)', () => {
+  it('re-fetches v_class_merit_rankings and records audit log after fee payment', async () => {
+    const m = makeMockClient({
+      rankingRows: [{ student_id: 'st-1', official_rank: 1, fee_status: 'CLEARED' }],
+    });
+    const res = await liveSync.insertFeePayment(
+      {
+        id: 'fp-1',
+        feeAccountId: 'fa-1',
+        sessionId: 'sess-1',
+        studentId: 'st-1',
+        receiptNumber: 'RCPT-2026-00001',
+        amount: 1500,
+        paymentDate: '2026-12-10',
+        paymentMethod: 'cash',
+        entryType: 'payment',
+        createdAt: '2026-12-10T00:00:00Z',
+      },
+      undefined,
+      m.client
+    );
+    expect(res.ok).toBe(true);
+    expect(res.rankings).toHaveLength(1);
+    expect(res.rankings?.[0].official_rank).toBe(1);
+    expect(res.auditWarning).toBeUndefined();
+    expect(m.from).toHaveBeenCalledWith('fee_payments');
+    expect(m.from).toHaveBeenCalledWith('audit_logs');
+    expect(m.from).toHaveBeenCalledWith('v_class_merit_rankings');
+  });
+
+  it('does NOT report ok or refresh rankings when a DB write rejects', async () => {
+    const m = makeMockClient({ writeError: { message: 'append-only violation' } });
+    const res = await liveSync.insertFeePayment(
+      {
+        id: 'fp-2',
+        feeAccountId: 'fa-1',
+        sessionId: 'sess-1',
+        studentId: 'st-1',
+        receiptNumber: 'RCPT-FAIL',
+        amount: 500,
+        paymentDate: '2026-12-10',
+        paymentMethod: 'upi',
+        entryType: 'payment',
+        createdAt: '2026-12-10T00:00:00Z',
+      },
+      undefined,
+      m.client
+    );
+    expect(res.ok).toBe(false);
+    expect(res.error).toContain('append-only violation');
+    expect(res.rankings).toBeUndefined();
+    expect(m.from).not.toHaveBeenCalledWith('v_class_merit_rankings');
+  });
+
+  it('surfaces auditWarning if the write succeeds but audit log insert fails', async () => {
+    const m = makeMockClient({ auditError: { message: 'audit table error' } });
+    const db = createInitialDatabase();
+    const res = await liveSync.saveSettings(db.settings, m.client);
+    expect(res.ok).toBe(true);
+    expect(res.auditWarning).toContain('audit table error');
+  });
+
+  it('restores full backup database and uploads embedded student photos to Storage', async () => {
+    const m = makeMockClient({});
+    const db = createInitialDatabase();
+    db.students.push({
+      id: 'st-restore-1',
+      studentCode: 'ASWJ-2026-0001',
+      rollNumber: '1',
+      fullName: 'Restored Student',
+      fatherName: 'Father',
+      classId: db.classes[0].id,
+      sessionId: db.sessions[0].id,
+      admissionDate: '2026-09-01',
+      quranProgress: 'Qaida',
+      status: 'active',
+      photoDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      createdAt: '2026-09-01T00:00:00Z',
+      updatedAt: '2026-09-01T00:00:00Z',
+    });
+
+    const report = await liveSync.restoreDatabaseToSupabase(db, m.client);
+    expect(report.ok).toBe(true);
+    expect(report.uploadedPhotos).toBe(1);
+    expect(report.tableFailures).toHaveLength(0);
+    expect(report.photoFailures).toHaveLength(0);
+    expect(m.storage.from).toHaveBeenCalledWith('student-photos');
+  });
+});

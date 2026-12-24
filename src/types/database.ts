@@ -317,9 +317,50 @@ export interface ComputedStudentResult {
   officialRank: number | null;
 }
 
+export interface SavedExamResultRecord {
+  id: string;
+  sessionId: string;
+  classId: string;
+  studentId: string;
+  examType: 'monthly' | 'six_month' | 'yearly';
+  examDate: string; // YYYY-MM-DD
+  examStatus: 'draft' | 'published' | 'pending';
+  periodFromDate?: string | null;
+  periodTillDate?: string | null;
+  quranAdayegi: number;
+  quranRawanee: number;
+  quranLehja: number;
+  quranObtained: number;
+  quranMax: number;
+  deeniyaatObtained: number;
+  deeniyaatMax: number;
+  attendanceObtained: number;
+  attendanceMax: number;
+  attendancePresentDays?: number | null;
+  attendanceWorkingDays?: number | null;
+  attendanceSundaysCount?: number | null;
+  attendanceMonths?: { monthKey: string; workingDays: number; presentDays: number }[];
+  grandObtained: number;
+  grandMax: number;
+  percentage: number;
+  quranSyllabusCovered?: string;
+  deeniyaatSyllabusCovered?: string;
+  updatedAt: string;
+}
+
+export interface SavedExamFieldTemplate {
+  quranFields: { id: string; key: string; group: 'quran' | 'deeniyaat' | 'attendance'; label: string; maxMarks: number; order: number }[];
+  deeniyaatFields: { id: string; key: string; group: 'quran' | 'deeniyaat' | 'attendance'; label: string; maxMarks: number; order: number }[];
+  attendanceLabel: string;
+  attendanceMaxMarks: number;
+  updatedAt: string;
+}
+
 export interface PortalDatabase {
   maktabs?: Maktab[];
   pendingRequests?: PendingSignupRequest[];
+  examResults?: SavedExamResultRecord[];
+  examFieldTemplate?: SavedExamFieldTemplate;
   settings: ApplicationSettings;
   sessions: AcademicSession[];
   classes: MaktabClass[];

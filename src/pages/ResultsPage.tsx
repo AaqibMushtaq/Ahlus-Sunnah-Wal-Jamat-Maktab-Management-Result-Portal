@@ -9,14 +9,24 @@ import { downloadClassResultsPdf } from '@/lib/pdfExport';
 import {
   DEFAULT_DEENIYAAT_FIELDS,
   DEFAULT_QURAN_FIELDS,
+  resolveStudentExamRow,
   validateExamFieldTemplate,
   type ExamFieldDefinition,
 } from '@/lib/maktabModel';
+import { resolveGrade } from '@/lib/calculations';
 import { UMBRELLA_NAME } from '@/lib/seedData';
 import { exportToCsv, formatNumber, generateIdSafe, getFeeStatusLabel, ordinalSuffix } from '@/lib/utils';
 
 export const ResultsPage: React.FC = () => {
-  const { db, currentSession, getClassResults, getAllSessionResults, notify } = usePortal();
+  const {
+    db,
+    currentSession,
+    getClassResults,
+    getAllSessionResults,
+    publishExamResult,
+    deleteExamResult,
+    updateExamFieldTemplate,
+  } = usePortal();
   const [searchParams] = useSearchParams();
   const activeClasses = db.classes.filter((c) => !c.isArchived);
 
@@ -28,18 +38,79 @@ export const ResultsPage: React.FC = () => {
   const [eligibilityFilter, setEligibilityFilter] = useState<'all' | 'eligible' | 'ineligible'>('all');
   const [sortBy, setSortBy] = useState<'roll' | 'rank' | 'grand_desc' | 'name'>('roll');
 
-  // Customizable Exam Fields Modal state
+  // Customizable Exam Fields Modal state (synced to PortalContext!)
   const [fieldsModalOpen, setFieldsModalOpen] = useState(false);
-  const [quranFields, setQuranFields] = useState<ExamFieldDefinition[]>(DEFAULT_QURAN_FIELDS);
-  const [deeniyaatFields, setDeeniyaatFields] = useState<ExamFieldDefinition[]>(DEFAULT_DEENIYAAT_FIELDS);
-  const [attendanceMax, setAttendanceMax] = useState('100');
+  const [quranFields, setQuranFields] = useState<ExamFieldDefinition[]>(
+    () => db.examFieldTemplate?.quranFields ?? DEFAULT_QURAN_FIELDS
+  );
+  const [deeniyaatFields, setDeeniyaatFields] = useState<ExamFieldDefinition[]>(
+    () => db.examFieldTemplate?.deeniyaatFields ?? DEFAULT_DEENIYAAT_FIELDS
+  );
+  const [attendanceMax, setAttendanceMax] = useState(
+    () => String(db.examFieldTemplate?.attendanceMaxMarks ?? 100)
+  );
   const [fieldErrors, setFieldErrors] = useState<string[]>([]);
 
   const selectedClass = selectedClassId === 'all' ? undefined : db.classes.find((c) => c.id === selectedClassId);
-  const rawResults = useMemo(
-    () => (selectedClassId === 'all' ? getAllSessionResults() : getClassResults(selectedClassId)),
-    [selectedClassId, getAllSessionResults, getClassResults]
-  );
+  const rawResults = useMemo(() => {
+    const base = selectedClassId === 'all' ? getAllSessionResults() : getClassResults(selectedClassId);
+    const saved = db.examResults ?? [];
+    // Overlay saved 300-mark exam results as single source of truth (Draft/Pending visible with real marks!)
+    const overlaid = base.map((r) => {
+      const resolved = resolveStudentExamRow({
+        studentId: r.student.id,
+        sessionId: currentSession?.id || r.student.sessionId,
+        examResults: saved,
+        feeStatus: r.fee.status,
+      });
+      if (!resolved.hasSavedExam) return { ...r, savedMeta: resolved };
+      const { grade, remarks } = resolveGrade(resolved.percentage, db.settings.gradeBoundaries);
+      return {
+        ...r,
+        exam: {
+          ...r.exam,
+          examObtained: resolved.examObtained,
+          examMaxMarks: resolved.examMax,
+        },
+        attendance: {
+          ...r.attendance,
+          attendanceMarks: resolved.attendanceObtained,
+          attendanceMaxMarks: resolved.attendanceMax,
+        },
+        grandTotal: resolved.grandObtained,
+        grandMaxMarks: resolved.grandMax,
+        percentage: resolved.percentage,
+        grade,
+        gradeRemarks: remarks,
+        isComplete: true,
+        isPass: resolved.percentage >= (currentSession?.passingPercentage ?? 33),
+        isRankingEligible: resolved.isRankingEligible,
+        ineligibilityReason:
+          resolved.examStatus !== 'published'
+            ? `Unranked (${resolved.examStatus})`
+            : r.fee.status !== 'CLEARED' && r.fee.status !== 'WAIVED'
+              ? 'Not eligible for official class ranking due to outstanding fees.'
+              : null,
+        officialRank: null as number | null,
+        savedMeta: resolved,
+      };
+    });
+
+    // Rank strictly published + fee-cleared students per class
+    const eligible = overlaid
+      .filter((r) => r.isRankingEligible)
+      .sort((a, b) => b.grandTotal - a.grandTotal);
+    let prevScore: number | null = null;
+    let prevRank = 0;
+    eligible.forEach((row, idx) => {
+      if (prevScore === null || Math.abs(row.grandTotal - prevScore) > 0.001) {
+        prevRank = idx + 1;
+      }
+      row.officialRank = prevRank;
+      prevScore = row.grandTotal;
+    });
+    return overlaid;
+  }, [selectedClassId, getAllSessionResults, getClassResults, db.examResults, db.settings.gradeBoundaries, currentSession]);
 
   const quranMaxTotal = quranFields.reduce((s, f) => s + (Number(f.maxMarks) || 0), 0);
   const deeniyaatMaxTotal = deeniyaatFields.reduce((s, f) => s + (Number(f.maxMarks) || 0), 0);
@@ -53,12 +124,14 @@ export const ResultsPage: React.FC = () => {
       return;
     }
     setFieldErrors([]);
+    updateExamFieldTemplate({
+      quranFields,
+      deeniyaatFields,
+      attendanceLabel: 'Attendance',
+      attendanceMaxMarks: Number(attendanceMax),
+      updatedAt: new Date().toISOString(),
+    });
     setFieldsModalOpen(false);
-    notify(
-      'success',
-      'Exam fields updated',
-      `Quran (${quranMaxTotal}) + Deeniyaat (${deeniyaatMaxTotal}) + Attendance (${attendanceMax}) = ${overallMaxTotal} marks.`
-    );
   };
 
   const filteredResults = useMemo(() => {
@@ -250,7 +323,11 @@ export const ResultsPage: React.FC = () => {
                       )}
                     </td>
                     <td className="px-4 py-3 text-center">
-                      {!r.isComplete ? (
+                      {r.savedMeta?.hasSavedExam && r.savedMeta.examStatus === 'draft' ? (
+                        <Badge variant="gold">Draft</Badge>
+                      ) : r.savedMeta?.hasSavedExam && r.savedMeta.examStatus === 'pending' ? (
+                        <Badge variant="amber">Pending</Badge>
+                      ) : !r.isComplete ? (
                         <Badge variant="amber">Incomplete</Badge>
                       ) : r.isPass ? (
                         <Badge variant="green">Pass</Badge>
@@ -259,6 +336,29 @@ export const ResultsPage: React.FC = () => {
                       )}
                     </td>
                     <td className="px-4 py-3 text-right no-print whitespace-nowrap space-x-2">
+                      {r.savedMeta?.hasSavedExam && r.savedMeta.examResultId && r.savedMeta.examStatus !== 'published' && (
+                        <button
+                          type="button"
+                          onClick={() => publishExamResult(r.savedMeta!.examResultId!)}
+                          className="rounded-lg bg-emerald-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
+                        >
+                          Publish
+                        </button>
+                      )}
+                      {r.savedMeta?.hasSavedExam && r.savedMeta.examResultId && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (confirm(`Delete saved exam result for ${r.student.fullName}?`)) {
+                              deleteExamResult(r.savedMeta!.examResultId!);
+                            }
+                          }}
+                          className="p-1 text-navy-400 hover:text-red-600 inline-flex align-middle"
+                          title="Delete exam result"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                       <Link
                         to={`/students/${r.student.id}`}
                         className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 hover:underline"

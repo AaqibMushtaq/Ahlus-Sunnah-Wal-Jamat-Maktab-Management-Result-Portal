@@ -21,11 +21,11 @@ import {
   type FeePaymentMode,
 } from '@/lib/feeMode';
 import { UMBRELLA_NAME } from '@/lib/seedData';
-import { formatCurrency, formatDate, formatNumber } from '@/lib/utils';
+import { formatCurrency, formatDate, formatNumber, generateId } from '@/lib/utils';
 
 export const StudentProfilePage: React.FC = () => {
   const { studentId } = useParams<{ studentId: string }>();
-  const { db, currentSession, getClassResults, updateStudent, updateApplicableFee, notify } = usePortal();
+  const { db, currentSession, getClassResults, updateStudent, updateApplicableFee, upsertExamResult, notify } = usePortal();
 
   const student = db.students.find((s) => s.id === studentId);
   const [tab, setTab] = useState<'exams' | 'fees'>('exams');
@@ -112,11 +112,36 @@ export const StudentProfilePage: React.FC = () => {
       return;
     }
     setFormErrors([]);
-    notify(
-      'success',
-      `300-Mark Exam Saved (${examStatus.toUpperCase()})`,
-      `${student.fullName} — Date: ${examDate} • Attendance: ${attCalc.totalPresentDays}/${attCalc.totalWorkingDays} (${attCalc.attendanceMarks}/100) • Total: ${liveTotals.grandTotal}/300 (${liveTotals.percentage}%)`
-    );
+    upsertExamResult({
+      id: generateId(),
+      sessionId: student.sessionId,
+      classId: student.classId,
+      studentId: student.id,
+      examType,
+      examDate,
+      examStatus,
+      periodFromDate: periodFrom || null,
+      periodTillDate: periodTill || null,
+      quranAdayegi: numericMarks.quranAdayegi,
+      quranRawanee: numericMarks.quranRawanee,
+      quranLehja: numericMarks.quranLehja,
+      quranObtained: liveTotals.quranTotal,
+      quranMax: 100,
+      deeniyaatObtained: numericMarks.deeniyaatMarks,
+      deeniyaatMax: 100,
+      attendanceObtained: attCalc.attendanceMarks,
+      attendanceMax: 100,
+      attendancePresentDays: attCalc.totalPresentDays,
+      attendanceWorkingDays: attCalc.totalWorkingDays,
+      attendanceSundaysCount: attCalc.totalSundays,
+      attendanceMonths: attMonths,
+      grandObtained: liveTotals.grandTotal,
+      grandMax: 300,
+      percentage: liveTotals.percentage,
+      quranSyllabusCovered: quranSyllabus,
+      deeniyaatSyllabusCovered: deeniyaatSyllabus,
+      updatedAt: new Date().toISOString(),
+    });
   };
 
   return (

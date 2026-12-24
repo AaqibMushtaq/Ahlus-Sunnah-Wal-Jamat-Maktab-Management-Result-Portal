@@ -14,6 +14,8 @@ import type {
   MaktabClass,
   PaymentMethod,
   PortalDatabase,
+  SavedExamFieldTemplate,
+  SavedExamResultRecord,
   Student,
   StudentMark,
   Subject,
@@ -121,6 +123,12 @@ interface PortalContextValue {
   addFeeWaiver: (input: { studentId: string; amount: number; reason: string; approvedDate: string; notes?: string }) => { ok: boolean; error?: string };
   revokeFeeWaiver: (waiverId: string) => void;
   syncIncomingAutoCollections: (upToMonth?: string) => { ok: boolean; posted: number; amount: number; skipped: number; error?: string };
+
+  // Unified 300-Mark Exam Results & Custom Field Template
+  upsertExamResult: (record: SavedExamResultRecord) => void;
+  publishExamResult: (id: string) => void;
+  deleteExamResult: (id: string) => void;
+  updateExamFieldTemplate: (template: SavedExamFieldTemplate) => void;
 
   // Backup & Restore
   exportBackupJson: () => string;
@@ -1487,6 +1495,71 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     notify('info', 'Portal reset to clean state');
   }, [notify]);
 
+  const upsertExamResult = useCallback(
+    (record: SavedExamResultRecord) => {
+      setDb((prev) => {
+        const list = prev.examResults ?? [];
+        const exists = list.some((r) => r.id === record.id);
+        const nextList = exists
+          ? list.map((r) => (r.id === record.id ? record : r))
+          : [record, ...list];
+        return {
+          ...prev,
+          examResults: nextList,
+          auditLogs: appendAudit(prev.auditLogs, 'UPSERT_EXAM_RESULT', 'exam_result', record.id, {
+            studentId: record.studentId,
+            examStatus: record.examStatus,
+            grandObtained: record.grandObtained,
+          }),
+        };
+      });
+      notify(
+        'success',
+        `Exam Result Saved (${record.examStatus.toUpperCase()})`,
+        `${record.grandObtained.toFixed(2)} / ${record.grandMax} (${record.percentage.toFixed(2)}%) synced to Results.`
+      );
+    },
+    [notify]
+  );
+
+  const publishExamResult = useCallback(
+    (id: string) => {
+      setDb((prev) => ({
+        ...prev,
+        examResults: (prev.examResults ?? []).map((r) =>
+          r.id === id ? { ...r, examStatus: 'published', updatedAt: new Date().toISOString() } : r
+        ),
+        auditLogs: appendAudit(prev.auditLogs, 'PUBLISH_EXAM_RESULT', 'exam_result', id),
+      }));
+      notify('success', 'Exam Published', 'Official merit ranking updated.');
+    },
+    [notify]
+  );
+
+  const deleteExamResult = useCallback(
+    (id: string) => {
+      setDb((prev) => ({
+        ...prev,
+        examResults: (prev.examResults ?? []).filter((r) => r.id !== id),
+        auditLogs: appendAudit(prev.auditLogs, 'DELETE_EXAM_RESULT', 'exam_result', id),
+      }));
+      notify('info', 'Exam result deleted');
+    },
+    [notify]
+  );
+
+  const updateExamFieldTemplate = useCallback(
+    (template: SavedExamFieldTemplate) => {
+      setDb((prev) => ({
+        ...prev,
+        examFieldTemplate: template,
+        auditLogs: appendAudit(prev.auditLogs, 'UPDATE_EXAM_FIELDS', 'exam_field_template', 'default'),
+      }));
+      notify('success', 'Exam fields updated', 'Template synced to Student Profile & Results.');
+    },
+    [notify]
+  );
+
   const value = useMemo<PortalContextValue>(
     () => ({
       db,
@@ -1531,6 +1604,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       addFeeWaiver,
       revokeFeeWaiver,
       syncIncomingAutoCollections,
+      upsertExamResult,
+      publishExamResult,
+      deleteExamResult,
+      updateExamFieldTemplate,
       exportBackupJson,
       restoreBackupJson,
       resetPortalData,
@@ -1575,6 +1652,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       addFeeWaiver,
       revokeFeeWaiver,
       syncIncomingAutoCollections,
+      upsertExamResult,
+      publishExamResult,
+      deleteExamResult,
+      updateExamFieldTemplate,
       exportBackupJson,
       restoreBackupJson,
       resetPortalData,

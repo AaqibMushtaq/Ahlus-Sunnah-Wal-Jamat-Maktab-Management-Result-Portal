@@ -503,3 +503,105 @@ export function calculateDynamicExamTotals(params: {
     errors,
   };
 }
+
+/**
+ * Single-source-of-truth exam row resolver used by ResultsPage, StudentProfilePage,
+ * ClassDetailPage, MeritListPage, StudentResultPage, and ReportsPage.
+ * Prioritizes saved 300-mark `examResults` (even Draft/Pending — never showing 0/0!).
+ */
+export function resolveStudentExamRow(params: {
+  studentId: string;
+  sessionId: string;
+  examResults: {
+    id: string;
+    sessionId: string;
+    studentId: string;
+    examDate: string;
+    examStatus: ExamStatus;
+    quranObtained: number;
+    quranMax: number;
+    deeniyaatObtained: number;
+    deeniyaatMax: number;
+    attendanceObtained: number;
+    attendanceMax: number;
+    attendancePresentDays?: number | null;
+    attendanceWorkingDays?: number | null;
+    attendanceSundaysCount?: number | null;
+    grandObtained: number;
+    grandMax: number;
+    percentage: number;
+  }[];
+  feeStatus: string;
+}): {
+  hasSavedExam: boolean;
+  examResultId?: string;
+  examDate?: string;
+  examStatus: ExamStatus | 'missing';
+  examObtained: number;
+  examMax: number;
+  quranObtained: number;
+  quranMax: number;
+  deeniyaatObtained: number;
+  deeniyaatMax: number;
+  attendanceObtained: number;
+  attendanceMax: number;
+  attendanceDaysLabel: string | null;
+  grandObtained: number;
+  grandMax: number;
+  percentage: number;
+  isRankingEligible: boolean;
+} {
+  const matches = params.examResults
+    .filter((r) => r.studentId === params.studentId && r.sessionId === params.sessionId)
+    .sort((a, b) => b.examDate.localeCompare(a.examDate));
+
+  const latest = matches[0];
+  if (!latest) {
+    return {
+      hasSavedExam: false,
+      examStatus: 'missing',
+      examObtained: 0,
+      examMax: 0,
+      quranObtained: 0,
+      quranMax: 100,
+      deeniyaatObtained: 0,
+      deeniyaatMax: 100,
+      attendanceObtained: 0,
+      attendanceMax: 100,
+      attendanceDaysLabel: null,
+      grandObtained: 0,
+      grandMax: 300,
+      percentage: 0,
+      isRankingEligible: false,
+    };
+  }
+
+  const feeOk = params.feeStatus === 'CLEARED' || params.feeStatus === 'WAIVED';
+  const daysLabel =
+    latest.attendancePresentDays !== null &&
+    latest.attendancePresentDays !== undefined &&
+    latest.attendanceWorkingDays !== null &&
+    latest.attendanceWorkingDays !== undefined
+      ? `${latest.attendancePresentDays}/${latest.attendanceWorkingDays} incl. ${latest.attendanceSundaysCount ?? 0} Sun`
+      : null;
+
+  return {
+    hasSavedExam: true,
+    examResultId: latest.id,
+    examDate: latest.examDate,
+    examStatus: latest.examStatus,
+    examObtained: round2(latest.quranObtained + latest.deeniyaatObtained),
+    examMax: round2(latest.quranMax + latest.deeniyaatMax),
+    quranObtained: round2(latest.quranObtained),
+    quranMax: round2(latest.quranMax),
+    deeniyaatObtained: round2(latest.deeniyaatObtained),
+    deeniyaatMax: round2(latest.deeniyaatMax),
+    attendanceObtained: round2(latest.attendanceObtained),
+    attendanceMax: round2(latest.attendanceMax),
+    attendanceDaysLabel: daysLabel,
+    grandObtained: round2(latest.grandObtained),
+    grandMax: round2(latest.grandMax),
+    percentage: round2(latest.percentage),
+    isRankingEligible: latest.examStatus === 'published' && feeOk,
+  };
+}

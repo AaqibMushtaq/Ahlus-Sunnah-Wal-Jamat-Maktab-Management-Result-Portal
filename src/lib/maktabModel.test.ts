@@ -11,6 +11,7 @@ import {
   getDaysInMonth,
   getNextMonthKey,
   rankStandardizedExamResults,
+  resolveStudentExamRow,
   simulateMonthlyAutoDeduct,
   validateExamFieldTemplate,
   validateStandardizedMarks,
@@ -207,5 +208,55 @@ describe('Customizable Exam Fields Engine (008)', () => {
       attendanceObtained: 80,
     });
     expect(invalid.errors.some((e) => e.includes('Adayegi'))).toBe(true);
+  });
+});
+
+describe('Ikhlas Riyaz Saved Exam Sync Regression (StudentProfile -> ResultsPage)', () => {
+  it('renders Draft exam real marks (182.39/300, 60.80%) instead of 0/0, unranked while Draft, ranked when Published', () => {
+    const draftRecord = {
+      id: 'er-ikhlas-1',
+      sessionId: 'sess-1',
+      studentId: 'st-ikhlas',
+      examDate: '2026-12-24',
+      examStatus: 'draft' as const,
+      quranObtained: 79,
+      quranMax: 100,
+      deeniyaatObtained: 55,
+      deeniyaatMax: 100,
+      attendanceObtained: 48.39,
+      attendanceMax: 100,
+      attendancePresentDays: 15,
+      attendanceWorkingDays: 31,
+      attendanceSundaysCount: 4,
+      grandObtained: 182.39,
+      grandMax: 300,
+      percentage: 60.8,
+    };
+
+    const draftRow = resolveStudentExamRow({
+      studentId: 'st-ikhlas',
+      sessionId: 'sess-1',
+      examResults: [draftRecord],
+      feeStatus: 'CLEARED',
+    });
+
+    expect(draftRow.hasSavedExam).toBe(true);
+    expect(draftRow.examObtained).toBe(134); // 79 + 55
+    expect(draftRow.examMax).toBe(200);
+    expect(draftRow.attendanceObtained).toBe(48.39);
+    expect(draftRow.grandObtained).toBe(182.39);
+    expect(draftRow.percentage).toBe(60.8);
+    expect(draftRow.examStatus).toBe('draft');
+    expect(draftRow.isRankingEligible).toBe(false); // Draft cannot be officially ranked!
+    expect(draftRow.attendanceDaysLabel).toBe('15/31 incl. 4 Sun');
+
+    const publishedRow = resolveStudentExamRow({
+      studentId: 'st-ikhlas',
+      sessionId: 'sess-1',
+      examResults: [{ ...draftRecord, examStatus: 'published' }],
+      feeStatus: 'CLEARED',
+    });
+    expect(publishedRow.examStatus).toBe('published');
+    expect(publishedRow.isRankingEligible).toBe(true);
   });
 });

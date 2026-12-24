@@ -114,8 +114,10 @@ export const ClassesPage: React.FC = () => {
                       <BookOpen className="h-5 w-5" />
                     </div>
                     <div>
-                      <h3 className="text-base font-extrabold text-navy-900">{cls.name}</h3>
-                      <span className="text-xs font-semibold text-navy-400">{cls.code}</span>
+                      <Link to={`/classes/${cls.id}`} className="text-base font-extrabold text-navy-900 hover:text-gold-600 transition">
+                        {cls.name}
+                      </Link>
+                      <span className="block text-xs font-semibold text-navy-400">{cls.code}</span>
                     </div>
                   </div>
                   {cls.isArchived ? <Badge variant="slate">Archived</Badge> : <Badge variant="green">Active</Badge>}

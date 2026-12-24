@@ -64,8 +64,29 @@ BEGIN;
   END $$;
 ROLLBACK;
 
--- 7. Confirm anon has ZERO direct table grants on public schema
+-- 7. Confirm anon has ZERO direct table grants on public schema (expect 0 rows)
 SELECT grantee, table_name, privilege_type
 FROM information_schema.role_table_grants
 WHERE table_schema = 'public'
   AND grantee = 'anon';
+
+-- 8. Confirm 005 views have security_invoker = true
+SELECT relname, reloptions
+FROM pg_class
+WHERE relnamespace = 'public'::regnamespace
+  AND relkind = 'v'
+  AND relname IN (
+    'v_maktab_overview_stats',
+    'v_student_fee_balances',
+    'v_class_merit_rankings',
+    'v_student_exam_summary',
+    'v_monthly_finance_summary'
+  )
+ORDER BY relname;
+
+-- 9. Confirm 005 tables have RLS enabled
+SELECT tablename, rowsecurity
+FROM pg_tables
+WHERE schemaname = 'public'
+  AND tablename IN ('class_syllabi', 'exams', 'exam_results', 'expenses')
+ORDER BY tablename;

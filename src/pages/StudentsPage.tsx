@@ -289,7 +289,9 @@ export const StudentsPage: React.FC = () => {
                             )}
                           </div>
                           <div className="min-w-0">
-                            <p className="font-bold text-navy-900 truncate">{s.fullName}</p>
+                            <Link to={`/students/${s.id}`} className="font-bold text-navy-900 truncate block hover:text-gold-600">
+                              {s.fullName}
+                            </Link>
                             <p className="text-xs text-navy-500 truncate">S/O {s.fatherName}</p>
                           </div>
                         </div>

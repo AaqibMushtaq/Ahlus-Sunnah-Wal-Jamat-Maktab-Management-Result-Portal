@@ -15,6 +15,9 @@ import { MeritListPage } from '@/pages/MeritListPage';
 import { ReportsPage } from '@/pages/ReportsPage';
 import { SettingsPage } from '@/pages/SettingsPage';
 import { SuperAdminPage } from '@/pages/SuperAdminPage';
+import { ClassDetailPage } from '@/pages/ClassDetailPage';
+import { StudentProfilePage } from '@/pages/StudentProfilePage';
+import { ExpensesPage } from '@/pages/ExpensesPage';
 
 export function App() {
   return (
@@ -25,10 +28,13 @@ export function App() {
             <Route element={<AppLayout />}>
               <Route path="/" element={<DashboardPage />} />
               <Route path="/classes" element={<ClassesPage />} />
+              <Route path="/classes/:classId" element={<ClassDetailPage />} />
               <Route path="/students" element={<StudentsPage />} />
+              <Route path="/students/:studentId" element={<StudentProfilePage />} />
               <Route path="/attendance" element={<AttendancePage />} />
               <Route path="/subjects" element={<SubjectsExamsPage />} />
               <Route path="/fees" element={<FeesPage />} />
+              <Route path="/expenses" element={<ExpensesPage />} />
               <Route path="/results" element={<ResultsPage />} />
               <Route path="/results/:studentId" element={<StudentResultPage />} />
               <Route path="/merit-list" element={<MeritListPage />} />

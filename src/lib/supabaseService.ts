@@ -885,6 +885,215 @@ export async function fetchMaktabOverviewStatsSupabase(
   return { ok: true, rows: (data ?? []) as Record<string, unknown>[] };
 }
 
+// -----------------------------------------------------------------------------
+// MIGRATION 005 HELPERS: SYLLABUS, 300-MARK EXAMS, AUTO-DEDUCT & EXPENSES
+// -----------------------------------------------------------------------------
+
+export async function upsertClassSyllabusSupabase(
+  input: {
+    id?: string;
+    maktabId: string;
+    classId: string;
+    sessionId: string;
+    scopeType: 'monthly' | 'yearly';
+    monthKey: string;
+    quranQaidaSyllabus: string;
+    deeniyaatSyllabus: string;
+    notes?: string;
+  },
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const { error } = await client.from('class_syllabi').upsert(
+    {
+      ...(input.id ? { id: input.id } : {}),
+      maktab_id: input.maktabId,
+      class_id: input.classId,
+      session_id: input.sessionId,
+      scope_type: input.scopeType,
+      month_key: input.monthKey,
+      quran_qaida_syllabus: input.quranQaidaSyllabus,
+      deeniyaat_syllabus: input.deeniyaatSyllabus,
+      notes: input.notes ?? null,
+    },
+    { onConflict: 'maktab_id,class_id,session_id,scope_type,month_key' }
+  );
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export async function upsertExamSupabase(
+  input: {
+    id?: string;
+    maktabId: string;
+    sessionId: string;
+    classId: string;
+    examType: 'monthly' | 'six_month' | 'yearly';
+    title: string;
+    examMonth: string;
+    examDate?: string | null;
+    defaultQuranSyllabus?: string;
+    defaultDeeniyaatSyllabus?: string;
+    isPublished?: boolean;
+  },
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const { error } = await client.from('exams').upsert(
+    {
+      ...(input.id ? { id: input.id } : {}),
+      maktab_id: input.maktabId,
+      session_id: input.sessionId,
+      class_id: input.classId,
+      exam_type: input.examType,
+      title: input.title,
+      exam_month: input.examMonth,
+      exam_date: input.examDate ?? null,
+      default_quran_syllabus: input.defaultQuranSyllabus ?? '',
+      default_deeniyaat_syllabus: input.defaultDeeniyaatSyllabus ?? '',
+      is_published: input.isPublished ?? true,
+    },
+    { onConflict: 'maktab_id,session_id,class_id,exam_type,exam_month' }
+  );
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export async function upsertExamResultSupabase(
+  input: {
+    maktabId: string;
+    examId: string;
+    sessionId: string;
+    classId: string;
+    studentId: string;
+    quranAdayegi: number;
+    quranRawanee: number;
+    quranLehja: number;
+    deeniyaatMarks: number;
+    attendanceMarks: number;
+    quranSyllabusCovered?: string;
+    deeniyaatSyllabusCovered?: string;
+    remarks?: string;
+  },
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const { error } = await client.from('exam_results').upsert(
+    {
+      maktab_id: input.maktabId,
+      exam_id: input.examId,
+      session_id: input.sessionId,
+      class_id: input.classId,
+      student_id: input.studentId,
+      quran_adayegi: input.quranAdayegi,
+      quran_rawanee: input.quranRawanee,
+      quran_lehja: input.quranLehja,
+      deeniyaat_marks: input.deeniyaatMarks,
+      attendance_marks: input.attendanceMarks,
+      quran_syllabus_covered: input.quranSyllabusCovered ?? '',
+      deeniyaat_syllabus_covered: input.deeniyaatSyllabusCovered ?? '',
+      remarks: input.remarks ?? null,
+    },
+    { onConflict: 'maktab_id,exam_id,student_id' }
+  );
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export async function runMonthlyAutoDeductSupabase(
+  maktabId: string,
+  monthKey: string,
+  clientOverride?: SupabaseClient
+): Promise<{
+  ok: boolean;
+  result?: { month_key: string; processed: number; skipped: number; insufficient_advance: number };
+  error?: string;
+}> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const { data, error } = await client.rpc('run_monthly_auto_deduct', {
+    p_maktab_id: maktabId,
+    p_month_key: monthKey,
+  });
+  if (error) return { ok: false, error: error.message };
+  return {
+    ok: true,
+    result: data as { month_key: string; processed: number; skipped: number; insufficient_advance: number },
+  };
+}
+
+export async function insertExpenseSupabase(
+  input: {
+    id?: string;
+    maktabId: string;
+    sessionId?: string | null;
+    expenseDate: string;
+    monthKey: string;
+    category: string;
+    title: string;
+    amount: number;
+    paidTo?: string;
+    referenceNo?: string;
+    notes?: string;
+  },
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const { error } = await client.from('expenses').insert({
+    ...(input.id ? { id: input.id } : {}),
+    maktab_id: input.maktabId,
+    session_id: input.sessionId ?? null,
+    expense_date: input.expenseDate,
+    month_key: input.monthKey,
+    category: input.category,
+    title: input.title,
+    amount: input.amount,
+    paid_to: input.paidTo ?? null,
+    reference_no: input.referenceNo ?? null,
+    notes: input.notes ?? null,
+    status: 'active',
+  });
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export async function voidExpenseSupabase(
+  expenseId: string,
+  voidReason: string,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  if (!voidReason.trim()) return { ok: false, error: 'A void reason is required.' };
+  const { error } = await client
+    .from('expenses')
+    .update({ status: 'voided', void_reason: voidReason.trim() })
+    .eq('id', expenseId);
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export interface MonthlyFinanceRow {
+  maktab_id: string;
+  month_key: string;
+  fee_collected_manual: number;
+  fee_collected_auto: number;
+  fee_collected_total: number;
+  expense_total: number;
+  net_balance: number;
+}
+
+export async function fetchMonthlyFinanceSummarySupabase(
+  maktabId?: string,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; rows: MonthlyFinanceRow[]; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, rows: [], error: 'Supabase is not configured.' };
+  const baseQuery = client.from('v_monthly_finance_summary').select('*');
+  const { data, error } = maktabId ? await baseQuery.eq('maktab_id', maktabId) : await baseQuery;
+  if (error) return { ok: false, rows: [], error: error.message };
+  return { ok: true, rows: (data ?? []) as MonthlyFinanceRow[] };
+}
+
 export interface MigrationPreview {
   sourceCounts: {
     sessions: number;

@@ -30,6 +30,10 @@ export interface BackupManifest {
     feePayments: number;
     feeWaivers: number;
     auditLogs: number;
+    classSyllabi?: number;
+    exams?: number;
+    examResults?: number;
+    expenses?: number;
   };
   checksum: string;
 }

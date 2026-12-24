@@ -320,6 +320,28 @@ export const StudentProfilePage: React.FC = () => {
               </div>
             )}
 
+            {/* Unsaved Changes Notice */}
+            {(() => {
+              const savedMode = student.feePaymentMode === 'auto' ? 'auto' : 'monthly';
+              const savedFee = String(student.monthlyFeeAmount ?? 500);
+              const savedFrom = student.feePendingFromDate || '';
+              const savedTill = student.feePendingTillDate || '';
+              const savedStart = student.autoStartMonth || getCurrentKolkataMonthKey();
+              const savedDay = String(student.autoDeductDay ?? 1);
+              const savedArrears = String(student.legacyArrearsAmount ?? 0);
+              const dirty =
+                feeMode !== savedMode ||
+                monthlyFee !== savedFee ||
+                (feeMode === 'monthly' && (pendingFrom !== savedFrom || pendingTill !== savedTill)) ||
+                (feeMode === 'auto' && (autoStartMonth !== savedStart || deductDay !== savedDay || legacyArrears !== savedArrears));
+              if (!dirty) return null;
+              return (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900">
+                  Unsaved changes — click <strong>Save Fee Plan</strong> to update KPI cards, Fee Management &amp; Dashboard.
+                </div>
+              );
+            })()}
+
             {/* Live Pending Months & Total Pending Fee Preview */}
             {feeMode === 'monthly' && pendingFrom && pendingTill && (() => {
               const invalidRange = pendingTill < pendingFrom;

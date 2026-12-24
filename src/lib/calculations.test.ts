@@ -243,6 +243,55 @@ describe('Fee Management Calculations', () => {
     expect(reversed.status).toBe('PARTIALLY_PAID');
     expect(reversed.outstandingFee).toBe(500);
   });
+
+  it('computes Moomin Majeed full-range applicable (34 mo × ₹200 = ₹6,800) even with stale feeAccount=200', () => {
+    const staleAccount: FeeAccount = {
+      id: 'fa-moomin',
+      sessionId: 'sess-1',
+      studentId: 'moomin',
+      totalApplicableFee: 200, // stale!
+      createdAt: now,
+      updatedAt: now,
+    };
+    const moomin: Student = {
+      ...makeStudent('moomin', '2', 'Moomin Majeed'),
+      feePaymentMode: 'monthly',
+      monthlyFeeAmount: 200,
+      feePendingFromDate: '2024-03-01',
+      feePendingTillDate: '2026-12-24',
+    };
+
+    const unpaid = calculateFeeSummary(staleAccount, [], [], 200, moomin);
+    expect(unpaid.totalApplicableFee).toBe(6800);
+    expect(unpaid.outstandingFee).toBe(6800);
+    expect(unpaid.status).toBe('DUE');
+
+    // Paying ₹1,000 drops outstanding to ₹5,800 (no double subtraction)
+    const partial = calculateFeeSummary(
+      staleAccount,
+      [{ id: 'pay-1', feeAccountId: 'fa-moomin', sessionId: 'sess-1', studentId: 'moomin', receiptNumber: 'R-M1', amount: 1000, paymentDate: '2026-12-24', paymentMethod: 'cash', entryType: 'payment', createdAt: now }],
+      [],
+      200,
+      moomin
+    );
+    expect(partial.totalApplicableFee).toBe(6800);
+    expect(partial.totalPaid).toBe(1000);
+    expect(partial.outstandingFee).toBe(5800);
+    expect(partial.status).toBe('PARTIALLY_PAID');
+  });
+
+  it('returns ₹0 current-month outstanding and CLEARED status for auto-mode student without legacy arrears', () => {
+    const autoStudent: Student = {
+      ...makeStudent('ikhlas', '1', 'Ikhlas Riyaz'),
+      feePaymentMode: 'auto',
+      monthlyFeeAmount: 200,
+      autoStartMonth: '2026-12',
+      legacyArrearsAmount: 0,
+    };
+    const res = calculateFeeSummary(undefined, [], [], 200, autoStudent);
+    expect(res.outstandingFee).toBe(0);
+    expect(res.status).toBe('CLEARED');
+  });
 });
 
 describe('Eligibility-Based Automatic Merit Ranking', () => {

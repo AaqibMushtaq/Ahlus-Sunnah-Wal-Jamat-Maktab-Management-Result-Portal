@@ -298,30 +298,77 @@ export function calculateExamSummary(
 }
 
 /**
+ * Computes inclusive calendar month count between two `YYYY-MM-DD` strings
+ * via direct string splitting (zero UTC timezone shift).
+ */
+function countInclusiveMonths(fromDate?: string | null, tillDate?: string | null): number {
+  if (!fromDate || !tillDate || tillDate < fromDate) return 0;
+  const [fy, fm] = fromDate.slice(0, 7).split('-').map(Number);
+  const [ty, tm] = tillDate.slice(0, 7).split('-').map(Number);
+  if (!Number.isFinite(fy) || !Number.isFinite(fm) || !Number.isFinite(ty) || !Number.isFinite(tm)) return 0;
+  return Math.max(0, (ty - fy) * 12 + (tm - fm) + 1);
+}
+
+/**
  * Computes fee summary for a student's fee account in a session.
- * Formula: Outstanding Fee = Total Applicable Fee - Total Paid - Approved Waiver.
+ * Single source of truth used by EVERY page (StudentProfile, Fees, Dashboard, Merit, Reports, SuperAdmin).
+ * - Monthly Base with From → Till dates: `totalApplicableFee = months * effectiveMonthlyFee`
+ * - Auto-Collect: `outstandingFee = max(0, legacyArrearsAmount)` (0 current-month due)
+ * - Formula: Outstanding Fee = Total Applicable Fee - Total Paid - Approved Waiver.
  */
 export function calculateFeeSummary(
   feeAccount: FeeAccount | undefined,
   payments: FeePayment[],
   waivers: FeeWaiver[],
-  defaultApplicableFee: number = 0
+  defaultApplicableFee: number = 0,
+  student?: Student
 ): FeeSummary {
-  const totalApplicableFee = round2(feeAccount?.totalApplicableFee ?? defaultApplicableFee);
+  const baseApplicable = round2(feeAccount?.totalApplicableFee ?? defaultApplicableFee);
+  let totalApplicableFee = baseApplicable;
+
+  if (
+    student?.feePaymentMode === 'monthly' &&
+    student.feePendingFromDate &&
+    student.feePendingTillDate &&
+    student.feePendingTillDate >= student.feePendingFromDate
+  ) {
+    const months = countInclusiveMonths(student.feePendingFromDate, student.feePendingTillDate);
+    const monthlyRate =
+      student.monthlyFeeAmount !== null && student.monthlyFeeAmount !== undefined && student.monthlyFeeAmount >= 0
+        ? student.monthlyFeeAmount
+        : baseApplicable;
+    if (months > 0) {
+      totalApplicableFee = round2(months * monthlyRate);
+    }
+  }
+
   const accountPayments = feeAccount
     ? payments.filter((p) => p.feeAccountId === feeAccount.id)
-    : [];
+    : student
+      ? payments.filter((p) => p.studentId === student.id)
+      : [];
   const accountWaivers = feeAccount
     ? waivers.filter((w) => w.feeAccountId === feeAccount.id && w.status === 'approved')
-    : [];
+    : student
+      ? waivers.filter((w) => w.studentId === student.id && w.status === 'approved')
+      : [];
 
   const totalPaid = round2(accountPayments.reduce((sum, p) => sum + p.amount, 0));
   const totalWaived = round2(accountWaivers.reduce((sum, w) => sum + w.amount, 0));
-  const rawOutstanding = round2(totalApplicableFee - totalPaid - totalWaived);
-  const outstandingFee = Math.max(0, rawOutstanding);
+
+  let outstandingFee: number;
+  if (student?.feePaymentMode === 'auto') {
+    outstandingFee = round2(Math.max(0, student.legacyArrearsAmount ?? 0));
+  } else {
+    outstandingFee = Math.max(0, round2(totalApplicableFee - totalPaid - totalWaived));
+  }
 
   let status: FeeStatus;
-  if (outstandingFee <= 0 && totalWaived > 0 && totalPaid < totalApplicableFee) {
+  if (student?.feePaymentMode === 'auto' && outstandingFee <= 0) {
+    status = 'CLEARED';
+  } else if (student?.feePaymentMode === 'auto' && outstandingFee > 0) {
+    status = 'PARTIALLY_PAID';
+  } else if (outstandingFee <= 0 && totalWaived > 0 && totalPaid < totalApplicableFee) {
     status = 'WAIVED';
   } else if (outstandingFee <= 0) {
     status = 'CLEARED';
@@ -443,7 +490,8 @@ export function calculateClassResults(params: {
       feeAccount,
       sessionFeePayments,
       sessionFeeWaivers,
-      maktabClass.defaultFee || session.defaultAnnualFee
+      maktabClass.defaultFee || session.defaultAnnualFee,
+      student
     );
 
     const grandTotal = round2(exam.examObtained + attendance.attendanceMarks);

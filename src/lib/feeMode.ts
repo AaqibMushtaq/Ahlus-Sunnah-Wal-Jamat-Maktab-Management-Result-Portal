@@ -69,6 +69,14 @@ export function calculateMonthlyPendingPreview(
   return { months, totalDue: round2(months * safeFee) };
 }
 
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+export function formatMonthLabel(monthKey: string): string {
+  if (!isValidMonthKey(monthKey)) return monthKey;
+  const [y, m] = monthKey.split('-').map(Number);
+  return `${SHORT_MONTHS[m - 1]} ${y}`;
+}
+
 export interface AutoCollectionStudent {
   id: string;
   studentCode: string;

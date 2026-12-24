@@ -315,9 +315,19 @@ export const FeesPage: React.FC = () => {
                           <p className="text-[10px] text-navy-400">Day {r.student.autoDeductDay ?? 1}</p>
                         </div>
                       ) : r.student.feePendingFromDate && r.student.feePendingTillDate ? (
-                        <span>
-                          {formatDate(r.student.feePendingFromDate)} → {formatDate(r.student.feePendingTillDate)}
-                        </span>
+                        <div>
+                          <span>
+                            {formatDate(r.student.feePendingFromDate)} → {formatDate(r.student.feePendingTillDate)}
+                          </span>
+                          <p className={`text-[10px] font-bold ${r.fee.outstandingFee > 0 ? 'text-red-600' : 'text-emerald-700'}`}>
+                            {calculateMonthlyPendingPreview(
+                              r.student.monthlyFeeAmount ?? r.fee.totalApplicableFee,
+                              r.student.feePendingFromDate,
+                              r.student.feePendingTillDate
+                            ).months}{' '}
+                            mo • {r.fee.outstandingFee > 0 ? 'Due' : 'Cleared'}
+                          </p>
+                        </div>
                       ) : (
                         <span className="text-navy-400">—</span>
                       )}

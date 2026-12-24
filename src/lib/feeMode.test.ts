@@ -141,4 +141,19 @@ describe('Fee Payment Mode (monthly vs auto) & Asia/Kolkata Month Engine (006)',
     expect(resync.amountPosted).toBe(0);
     expect(resync.skippedExisting).toBe(1);
   });
+
+  it('matches Moomin Majeed scenario: 2024-03-01 -> 2026-12-24 = 34 months × ₹200 = ₹6,800', () => {
+    const preview = calculateMonthlyPendingPreview(200, '2024-03-01', '2026-12-24');
+    expect(preview.months).toBe(34);
+    expect(preview.totalDue).toBe(6800);
+
+    // Paying ₹1,000 leaves ₹5,800 (no double subtraction)
+    const remainingAfterPayment = Math.max(0, preview.totalDue - 1000);
+    expect(remainingAfterPayment).toBe(5800);
+
+    // Reversed invalid range yields 0 safely
+    const invalid = calculateMonthlyPendingPreview(200, '2026-12-24', '2024-03-01');
+    expect(invalid.months).toBe(0);
+    expect(invalid.totalDue).toBe(0);
+  });
 });

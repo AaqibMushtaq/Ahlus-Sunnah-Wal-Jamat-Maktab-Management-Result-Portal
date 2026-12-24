@@ -4,13 +4,19 @@ import { ArrowLeft, Award, Printer, Save, Wallet } from 'lucide-react';
 import { usePortal } from '@/context/PortalContext';
 import { Badge, FeeStatusBadge } from '@/components/ui/Badge';
 import { calculateStandardizedTotals, validateStandardizedMarks } from '@/lib/maktabModel';
-import { getCurrentKolkataMonthKey, type FeePaymentMode } from '@/lib/feeMode';
+import {
+  calculateMonthlyPendingPreview,
+  enumerateMonthsInclusive,
+  formatMonthLabel,
+  getCurrentKolkataMonthKey,
+  type FeePaymentMode,
+} from '@/lib/feeMode';
 import { UMBRELLA_NAME } from '@/lib/seedData';
 import { formatCurrency, formatDate, formatNumber } from '@/lib/utils';
 
 export const StudentProfilePage: React.FC = () => {
   const { studentId } = useParams<{ studentId: string }>();
-  const { db, currentSession, getClassResults, updateStudent, notify } = usePortal();
+  const { db, currentSession, getClassResults, updateStudent, updateApplicableFee, notify } = usePortal();
 
   const student = db.students.find((s) => s.id === studentId);
   const [tab, setTab] = useState<'exams' | 'fees'>('exams');
@@ -35,6 +41,7 @@ export const StudentProfilePage: React.FC = () => {
   const [pendingFrom, setPendingFrom] = useState(student?.feePendingFromDate || '');
   const [pendingTill, setPendingTill] = useState(student?.feePendingTillDate || '');
   const [legacyArrears, setLegacyArrears] = useState(String(student?.legacyArrearsAmount ?? 0));
+  const [showMonthsList, setShowMonthsList] = useState(false);
 
   if (!student) {
     return (
@@ -313,18 +320,89 @@ export const StudentProfilePage: React.FC = () => {
               </div>
             )}
 
+            {/* Live Pending Months & Total Pending Fee Preview */}
+            {feeMode === 'monthly' && pendingFrom && pendingTill && (() => {
+              const invalidRange = pendingTill < pendingFrom;
+              const feeNum = Number(monthlyFee) || 0;
+              const preview = invalidRange ? { months: 0, totalDue: 0 } : calculateMonthlyPendingPreview(feeNum, pendingFrom, pendingTill);
+              const paidAmt = result?.fee.totalPaid ?? 0;
+              const waivedAmt = result?.fee.totalWaived ?? 0;
+              const remaining = Math.max(0, preview.totalDue - paidAmt - waivedAmt);
+              const monthsList = invalidRange ? [] : enumerateMonthsInclusive(pendingFrom.slice(0, 7), pendingTill.slice(0, 7));
+
+              if (invalidRange) {
+                return (
+                  <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-700">
+                    Pending Till date cannot be earlier than Pending From date.
+                  </div>
+                );
+              }
+
+              return (
+                <div className="rounded-xl border border-gold-300 bg-gold-50/70 p-4 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-bold text-navy-900">
+                      Pending Period: {formatMonthLabel(pendingFrom.slice(0, 7))} → {formatMonthLabel(pendingTill.slice(0, 7))}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowMonthsList((v) => !v)}
+                      className="font-bold text-gold-800 hover:underline"
+                    >
+                      {showMonthsList ? 'Hide months' : `View ${preview.months} pending months`}
+                    </button>
+                  </div>
+                  <p className="text-sm font-extrabold text-navy-900">
+                    {preview.months} pending month{preview.months === 1 ? '' : 's'} × {formatCurrency(feeNum)}/month ={' '}
+                    <span className="text-red-700">{formatCurrency(preview.totalDue)}</span> total applicable
+                  </p>
+                  <p className="text-xs text-navy-700">
+                    After Paid ({formatCurrency(paidAmt)}) &amp; Waived ({formatCurrency(waivedAmt)}) →{' '}
+                    <strong className={remaining > 0 ? 'text-red-700' : 'text-emerald-700'}>
+                      {formatCurrency(remaining)} Total Pending
+                    </strong>
+                  </p>
+                  {showMonthsList && (
+                    <div className="flex flex-wrap gap-1.5 pt-2 border-t border-gold-200 max-h-40 overflow-y-auto">
+                      {monthsList.map((mk) => (
+                        <span key={mk} className="rounded-md bg-white border border-gold-200 px-2 py-0.5 text-[11px] font-semibold text-navy-800">
+                          {formatMonthLabel(mk)}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             <button
               type="button"
               onClick={() => {
+                if (feeMode === 'monthly' && pendingFrom && pendingTill && pendingTill < pendingFrom) {
+                  notify('error', 'Invalid date range', 'Pending Till date cannot be earlier than Pending From date.');
+                  return;
+                }
+                const feeVal = monthlyFee.trim() === '' ? null : Number(monthlyFee);
                 updateStudent(student.id, {
                   feePaymentMode: feeMode,
-                  monthlyFeeAmount: monthlyFee.trim() === '' ? null : Number(monthlyFee),
+                  monthlyFeeAmount: feeVal,
                   autoStartMonth: feeMode === 'auto' ? autoStartMonth : null,
                   autoDeductDay: Math.max(1, Math.min(28, Number(deductDay) || 1)),
                   feePendingFromDate: feeMode === 'monthly' && pendingFrom ? pendingFrom : null,
                   feePendingTillDate: feeMode === 'monthly' && pendingTill ? pendingTill : null,
                   legacyArrearsAmount: feeMode === 'auto' ? Math.max(0, Number(legacyArrears) || 0) : 0,
                 });
+                // Sync full-range applicable total so KPI cards, FeesPage, Dashboard & Merit List match immediately!
+                if (feeMode === 'monthly' && feeVal !== null && pendingFrom && pendingTill) {
+                  const preview = calculateMonthlyPendingPreview(feeVal, pendingFrom, pendingTill);
+                  if (preview.totalDue > 0) {
+                    updateApplicableFee(
+                      student.id,
+                      preview.totalDue,
+                      `Pending period ${pendingFrom} → ${pendingTill} (${preview.months} months × ₹${feeVal})`
+                    );
+                  }
+                }
               }}
               className="btn-gold py-2 text-xs"
             >

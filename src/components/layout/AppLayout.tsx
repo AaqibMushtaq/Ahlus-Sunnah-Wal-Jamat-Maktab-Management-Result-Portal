@@ -124,13 +124,13 @@ export const AppLayout: React.FC = () => {
             <div className="flex items-center gap-2 text-xs font-semibold">
               <Database className={cn('h-3.5 w-3.5', storageMode === 'supabase' ? 'text-emerald-400' : 'text-gold-400')} />
               <span className="text-white">
-                {storageMode === 'supabase' ? 'Supabase Auth Configured' : 'Local Persistence Mode'}
+                {storageMode === 'supabase' ? 'Supabase Live Mode' : 'Local Demo Mode'}
               </span>
             </div>
             <p className="mt-1 text-[11px] text-navy-300 leading-relaxed">
               {storageMode === 'supabase'
-                ? 'Auth gate active. Run live DB verification before switching CRUD from localStorage.'
-                : 'Add VITE_SUPABASE_URL & KEY in .env to enable Supabase Auth & live DB.'}
+                ? 'Authenticated via Supabase Auth; reads load from PostgreSQL.'
+                : 'Add VITE_SUPABASE_URL & KEY in .env to enable Supabase Live Mode.'}
             </p>
           </div>
         </div>

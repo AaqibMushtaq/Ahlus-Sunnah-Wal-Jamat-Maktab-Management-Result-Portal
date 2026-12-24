@@ -1,0 +1,185 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import {
+  buildLocalToCloudPreview,
+  fetchServerMeritRankings,
+  getStudentPhotoSignedUrl,
+  uploadStudentPhotoToSupabase,
+  validatePhotoFile,
+  verifyAuthorizedStaffProfile,
+} from './supabaseService';
+import { createInitialDatabase } from './seedData';
+
+function makeMockClient(overrides: {
+  maybeSingle?: () => Promise<{ data: unknown; error: { message: string } | null }>;
+  selectResult?: { data: unknown; error: { message: string } | null };
+  uploadError?: { message: string } | null;
+  signedUrl?: string | null;
+}) {
+  const eqMock = vi.fn(() => ({
+    maybeSingle: overrides.maybeSingle ?? vi.fn(async () => ({ data: null, error: null })),
+    eq: vi.fn(async () => overrides.selectResult ?? { data: [], error: null }),
+    then: (resolve: (v: unknown) => void) =>
+      Promise.resolve(overrides.selectResult ?? { data: [], error: null }).then(resolve),
+  }));
+
+  return {
+    from: vi.fn(() => ({
+      select: vi.fn(() => ({
+        eq: eqMock,
+      })),
+    })),
+    storage: {
+      from: vi.fn(() => ({
+        upload: vi.fn(async () => ({ error: overrides.uploadError ?? null })),
+        createSignedUrl: vi.fn(async () => ({
+          data: overrides.signedUrl ? { signedUrl: overrides.signedUrl } : null,
+          error: overrides.signedUrl ? null : { message: 'Missing file' },
+        })),
+      })),
+    },
+  } as unknown as SupabaseClient;
+}
+
+describe('AuthGate Profile Authorization (Mocked Supabase)', () => {
+  it('authorizes active super_admin profile', async () => {
+    const client = makeMockClient({
+      maybeSingle: async () => ({
+        data: { id: 'u1', full_name: 'Admin', email: 'a@b.com', role: 'super_admin', is_active: true },
+        error: null,
+      }),
+    });
+    const res = await verifyAuthorizedStaffProfile(client, 'u1');
+    expect(res.authorized).toBe(true);
+    expect(res.profile?.role).toBe('super_admin');
+  });
+
+  it('blocks missing profile', async () => {
+    const client = makeMockClient({
+      maybeSingle: async () => ({ data: null, error: null }),
+    });
+    const res = await verifyAuthorizedStaffProfile(client, 'u2');
+    expect(res.authorized).toBe(false);
+    expect(res.error).toContain('No staff profile');
+  });
+
+  it('blocks inactive profile', async () => {
+    const client = makeMockClient({
+      maybeSingle: async () => ({
+        data: { id: 'u3', full_name: 'Old Staff', email: 'o@b.com', role: 'admin', is_active: false },
+        error: null,
+      }),
+    });
+    const res = await verifyAuthorizedStaffProfile(client, 'u3');
+    expect(res.authorized).toBe(false);
+    expect(res.error).toContain('deactivated');
+  });
+
+  it('blocks unknown role', async () => {
+    const client = makeMockClient({
+      maybeSingle: async () => ({
+        data: { id: 'u4', full_name: 'Guest', email: 'g@b.com', role: 'parent', is_active: true },
+        error: null,
+      }),
+    });
+    const res = await verifyAuthorizedStaffProfile(client, 'u4');
+    expect(res.authorized).toBe(false);
+    expect(res.error).toContain('Unauthorized role');
+  });
+
+  it('surfaces database errors without swallowing', async () => {
+    const client = makeMockClient({
+      maybeSingle: async () => ({ data: null, error: { message: 'RLS denied' } }),
+    });
+    const res = await verifyAuthorizedStaffProfile(client, 'u5');
+    expect(res.authorized).toBe(false);
+    expect(res.error).toContain('RLS denied');
+  });
+});
+
+describe('Server Merit Rankings & Private Photo Storage (Mocked Supabase)', () => {
+  it('fetches server-enforced merit rows from v_class_merit_rankings', async () => {
+    const client = makeMockClient({
+      selectResult: {
+        data: [
+          {
+            session_id: 's1',
+            class_id: 'c1',
+            student_id: 'st1',
+            roll_number: '1',
+            full_name: 'Umar',
+            grand_total: 290,
+            fee_status: 'CLEARED',
+            is_ranking_eligible: true,
+            official_rank: 1,
+          },
+        ],
+        error: null,
+      },
+    });
+    const res = await fetchServerMeritRankings('s1', 'c1', client);
+    expect(res.ok).toBe(true);
+    expect(res.rows[0].official_rank).toBe(1);
+    expect(client.from).toHaveBeenCalledWith('v_class_merit_rankings');
+  });
+
+  it('surfaces error when ranking view query fails', async () => {
+    const client = makeMockClient({
+      selectResult: { data: null, error: { message: 'permission denied' } },
+    });
+    const res = await fetchServerMeritRankings('s1', 'c1', client);
+    expect(res.ok).toBe(false);
+    expect(res.error).toContain('permission denied');
+  });
+
+  it('validates photo file type and size before upload', () => {
+    const badFile = new File(['x'], 'doc.pdf', { type: 'application/pdf' });
+    expect(validatePhotoFile(badFile)).toContain('Only JPG, PNG, or WebP');
+    const goodFile = new File(['x'], 'pic.png', { type: 'image/png' });
+    expect(validatePhotoFile(goodFile)).toBeNull();
+  });
+
+  it('uploads student photo to private bucket and fetches short-lived signed URL', async () => {
+    const client = makeMockClient({ signedUrl: 'https://example.supabase.co/signed-token' });
+    const file = new File(['img'], 'photo.jpg', { type: 'image/jpeg' });
+    const up = await uploadStudentPhotoToSupabase('st-1', file, client);
+    expect(up.ok).toBe(true);
+    expect(up.storagePath).toContain('students/st-1/profile-');
+
+    const url = await getStudentPhotoSignedUrl(up.storagePath!, 3600, client);
+    expect(url).toBe('https://example.supabase.co/signed-token');
+  });
+});
+
+describe('Local-to-Cloud Migration Duplicate Detection', () => {
+  it('flags duplicate sessions, classes, and student codes and counts photos', () => {
+    const db = createInitialDatabase();
+    db.students.push({
+      id: 'st-1',
+      studentCode: 'ASWJ-2026-0001',
+      rollNumber: '1',
+      fullName: 'Test Student',
+      fatherName: 'Father',
+      classId: db.classes[0].id,
+      sessionId: db.sessions[0].id,
+      admissionDate: '2026-09-01',
+      quranProgress: 'Qaida',
+      status: 'active',
+      photoDataUrl: 'data:image/png;base64,AAAA',
+      createdAt: '2026-09-01T00:00:00Z',
+      updatedAt: '2026-09-01T00:00:00Z',
+    });
+
+    const preview = buildLocalToCloudPreview(db, {
+      sessionNames: [db.sessions[0].name],
+      classCodes: ['CLS-1'],
+      studentCodes: ['ASWJ-2026-0001'],
+    });
+
+    expect(preview.sourceCounts.students).toBe(1);
+    expect(preview.sourceCounts.photos).toBe(1);
+    expect(preview.duplicateSessionNames).toEqual([db.sessions[0].name]);
+    expect(preview.duplicateClassCodes).toEqual(['CLS-1']);
+    expect(preview.duplicateStudentCodes).toEqual(['ASWJ-2026-0001']);
+  });
+});

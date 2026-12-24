@@ -20,6 +20,7 @@
 1. In **Authentication → Sign In / Providers**, **disable open public signups**.
 2. Create your first admin account under **Authentication → Users → Add User**.
 3. Open `supabase/bootstrap_admin.sql`, replace the email/full name placeholders, and execute it in SQL Editor.
+4. **After** running `bootstrap_admin.sql`, run `supabase/verify_rls.sql` (includes simulated `SET LOCAL ROLE anon` and `authenticated` checks inside rolled-back transactions).
 
 ## 3. Environment Setup (Local `.env`)
 Copy `.env.example` to `.env` (gitignored) and enter your confirmed project values:

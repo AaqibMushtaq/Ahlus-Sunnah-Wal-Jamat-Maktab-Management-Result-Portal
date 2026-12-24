@@ -2,23 +2,45 @@ import React, { useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { Award, Loader2, Lock, LogOut, ShieldAlert } from 'lucide-react';
 import { getSupabaseClient, isSupabaseConfigured } from '@/lib/supabase';
+import { verifyAuthorizedStaffProfile, type StaffProfile } from '@/lib/supabaseService';
 
 interface AuthGateProps {
   children: React.ReactNode;
 }
 
 /**
- * Guards all portal routes with Supabase Auth whenever Supabase environment
- * variables are configured. When env vars are absent (local demo mode),
- * children render directly so the app remains usable without credentials.
+ * Guards all portal routes with Supabase Auth AND active profile authorization
+ * whenever Supabase environment variables are configured.
+ * A signed-in user WITHOUT an active authorized row in `public.profiles` is BLOCKED.
+ * When env vars are absent (local demo mode), children render directly.
  */
 export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
   const [session, setSession] = useState<Session | null>(null);
+  const [profile, setProfile] = useState<StaffProfile | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(isSupabaseConfigured);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const checkProfile = async (nextSession: Session | null) => {
+    if (!nextSession?.user?.id) {
+      setProfile(null);
+      setAuthError(null);
+      return;
+    }
+    const client = getSupabaseClient();
+    if (!client) return;
+    const result = await verifyAuthorizedStaffProfile(client, nextSession.user.id);
+    if (!result.authorized || !result.profile) {
+      setProfile(null);
+      setAuthError(result.error || 'Your account is not authorized to access this Maktab portal.');
+    } else {
+      setProfile(result.profile);
+      setAuthError(null);
+    }
+  };
 
   useEffect(() => {
     if (!isSupabaseConfigured) {
@@ -32,16 +54,18 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
     }
 
     let active = true;
-    client.auth.getSession().then(({ data, error: sessionErr }) => {
+    client.auth.getSession().then(async ({ data, error: sessionErr }) => {
       if (!active) return;
       if (sessionErr) setError(sessionErr.message);
       setSession(data.session ?? null);
-      setLoading(false);
+      await checkProfile(data.session ?? null);
+      if (active) setLoading(false);
     });
 
-    const { data: listener } = client.auth.onAuthStateChange((_event, nextSession) => {
+    const { data: listener } = client.auth.onAuthStateChange(async (_event, nextSession) => {
       if (!active) return;
       setSession(nextSession);
+      await checkProfile(nextSession);
     });
 
     return () => {
@@ -50,7 +74,14 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
     };
   }, []);
 
-  // Local persistence mode (no Supabase env vars configured)
+  const handleSignOut = async () => {
+    const client = getSupabaseClient();
+    await client?.auth.signOut();
+    setProfile(null);
+    setAuthError(null);
+  };
+
+  // Local demo mode (no Supabase env vars configured)
   if (!isSupabaseConfigured) {
     return <>{children}</>;
   }
@@ -60,7 +91,32 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
       <div className="min-h-screen flex items-center justify-center bg-navy-900 text-cream-100">
         <div className="flex flex-col items-center gap-3">
           <Loader2 className="h-8 w-8 animate-spin text-gold-400" />
-          <p className="text-sm font-medium text-cream-200">Restoring secure session…</p>
+          <p className="text-sm font-medium text-cream-200">Verifying session & permissions…</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Signed in, but profile is missing, inactive, or unauthorized -> BLOCK ACCESS
+  if (session && !profile) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-navy-950 via-navy-900 to-navy-800 p-4">
+        <div className="w-full max-w-md rounded-2xl bg-white border border-red-200 shadow-2xl overflow-hidden">
+          <div className="bg-red-700 px-6 py-6 text-center text-white">
+            <ShieldAlert className="h-10 w-10 mx-auto mb-2" />
+            <h1 className="text-lg font-extrabold">Access Not Authorized</h1>
+          </div>
+          <div className="p-6 space-y-4 text-center">
+            <p className="text-sm text-navy-800">
+              {authError || 'Your signed-in account does not have an active authorized staff profile.'}
+            </p>
+            <p className="text-xs text-navy-500">
+              Contact the Maktab administrator to verify your account in <code className="font-mono">public.profiles</code>.
+            </p>
+            <button type="button" onClick={handleSignOut} className="btn-primary w-full py-2.5">
+              <LogOut className="h-4 w-4" /> Sign Out
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -154,12 +210,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
       {children}
       <button
         type="button"
-        onClick={async () => {
-          const client = getSupabaseClient();
-          await client?.auth.signOut();
-        }}
+        onClick={handleSignOut}
         className="fixed bottom-4 left-4 z-40 inline-flex items-center gap-1.5 rounded-xl bg-navy-800/95 px-3 py-2 text-xs font-semibold text-cream-100 border border-navy-600 shadow-lg hover:bg-navy-700 no-print"
-        title="Sign out of Supabase session"
+        title={`Signed in as ${profile?.full_name || session.user.email}`}
       >
         <LogOut className="h-3.5 w-3.5 text-gold-400" />
         Sign Out

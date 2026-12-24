@@ -28,6 +28,10 @@ import {
 import { buildAttendancePeriod, createInitialDatabase } from '@/lib/seedData';
 import { buildBackupBundle, validateBackupJson } from '@/lib/backup';
 import { isSupabaseConfigured } from '@/lib/supabase';
+import {
+  fetchServerMeritRankings,
+  loadPortalDatabaseFromSupabase,
+} from '@/lib/supabaseService';
 import { generateId, generateReceiptNumber, generateStudentCode } from '@/lib/utils';
 
 const STORAGE_KEY = 'aswj_maktab_portal_db_v1';
@@ -178,6 +182,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   useEffect(() => {
+    if (isSupabaseConfigured) {
+      // NEVER silently fall back to localStorage when Supabase Live Mode is active
+      return;
+    }
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
     } catch {
@@ -196,6 +204,31 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 4500);
   }, []);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+    let active = true;
+    loadPortalDatabaseFromSupabase().then((res) => {
+      if (!active) return;
+      if (!res.ok || !res.data) {
+        notify('error', 'Supabase load error', res.error || 'Could not load database records.');
+        return;
+      }
+      setDb(res.data);
+      const curr = res.data.sessions.find((s) => s.isCurrent)?.id ?? res.data.sessions[0]?.id;
+      if (curr) {
+        setActiveSessionId(curr);
+        fetchServerMeritRankings(curr).then((rankRes) => {
+          if (!rankRes.ok && active) {
+            notify('warning', 'Ranking view warning', rankRes.error);
+          }
+        });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [notify]);
 
   const currentSession = useMemo(() => {
     return (

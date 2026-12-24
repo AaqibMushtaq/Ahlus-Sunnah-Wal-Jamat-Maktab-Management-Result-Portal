@@ -28,6 +28,7 @@ import {
   validatePresentDays,
 } from '@/lib/calculations';
 import { buildAttendancePeriod, createInitialDatabase } from '@/lib/seedData';
+import { applySavedExamResultsToClassResults } from '@/lib/maktabModel';
 import { buildBackupBundle, validateBackupJson } from '@/lib/backup';
 import { computeIncomingAutoCollections, getCurrentKolkataMonthKey } from '@/lib/feeMode';
 import { isSupabaseConfigured } from '@/lib/supabase';
@@ -286,7 +287,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const maktabClass = db.classes.find((c) => c.id === classId);
       if (!targetSession || !maktabClass) return [];
 
-      return calculateClassResults({
+      const base = calculateClassResults({
         students: db.students,
         maktabClass,
         session: targetSession,
@@ -298,6 +299,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         feeAccounts: db.feeAccounts,
         feePayments: db.feePayments,
         feeWaivers: db.feeWaivers,
+      });
+
+      return applySavedExamResultsToClassResults({
+        baseResults: base,
+        examResults: db.examResults ?? [],
+        session: targetSession,
+        settings: db.settings,
       });
     },
     [db, currentSession]

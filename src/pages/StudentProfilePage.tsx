@@ -151,7 +151,10 @@ export const StudentProfilePage: React.FC = () => {
           <ArrowLeft className="h-4 w-4" /> Back to Students
         </Link>
         <div className="flex gap-2">
-          <Link to={`/results/${student.id}`} className="btn-gold">
+          <Link
+            to={result?.savedExam ? `/results/${student.id}?examId=${encodeURIComponent(result.savedExam.id)}` : `/results/${student.id}`}
+            className="btn-gold"
+          >
             <Award className="h-4 w-4" /> Result Card
           </Link>
           <button onClick={() => window.print()} className="btn-primary">

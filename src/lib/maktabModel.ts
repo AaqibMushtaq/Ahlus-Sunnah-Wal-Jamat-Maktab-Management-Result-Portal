@@ -3,7 +3,15 @@
  * Pure calculation & validation helpers matching `005_maktab_model_exams_syllabus_expenses.sql`.
  */
 
-import { round2 } from '@/lib/calculations';
+import { resolveGrade, round2 } from '@/lib/calculations';
+import type {
+  AcademicSession,
+  ApplicationSettings,
+  ComputedStudentResult,
+  PeriodAttendanceBreakdown,
+  SavedExamResultRecord,
+  SubjectMarkBreakdown,
+} from '@/types/database';
 
 export type ExamType = 'monthly' | 'six_month' | 'yearly';
 export type ExamStatus = 'draft' | 'published' | 'pending';
@@ -604,4 +612,259 @@ export function resolveStudentExamRow(params: {
     percentage: round2(latest.percentage),
     isRankingEligible: latest.examStatus === 'published' && feeOk,
   };
+}
+
+export function formatExamBasisLabel(examType: ExamType): string {
+  if (examType === 'six_month') return '6-Month Exam';
+  if (examType === 'yearly') return 'Yearly Exam';
+  return 'Monthly Exam';
+}
+
+export function formatMonthShortLabel(monthKey: string): string {
+  const parts = monthKey.split('-');
+  if (parts.length !== 2) return monthKey;
+  const y = Number(parts[0]);
+  const m = Number(parts[1]);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || m < 1 || m > 12) return monthKey;
+  return `${MONTH_SHORT_NAMES[m - 1]} ${y}`;
+}
+
+/**
+ * Single source of truth overlay applied inside PortalContext.getClassResults()
+ * so ResultsPage, StudentResultPage, MeritListPage, ReportsPage, ClassDetailPage,
+ * DashboardPage, and PDF export all render identical saved 300-mark exam totals,
+ * attendance rows, exam breakdown rows, grade, status, and official rank.
+ */
+export function applySavedExamResultsToClassResults(params: {
+  baseResults: ComputedStudentResult[];
+  examResults: SavedExamResultRecord[];
+  session: AcademicSession;
+  settings: ApplicationSettings;
+  preferredExamIdByStudent?: Record<string, string>;
+}): ComputedStudentResult[] {
+  const { baseResults, examResults, session, settings, preferredExamIdByStudent } = params;
+  if (!examResults || examResults.length === 0) return baseResults;
+
+  let anyOverlaid = false;
+  const overlaid: ComputedStudentResult[] = baseResults.map((base) => {
+    const studentMatches = examResults
+      .filter((er) => er.studentId === base.student.id && er.sessionId === session.id)
+      .sort((a, b) => {
+        const byDate = b.examDate.localeCompare(a.examDate);
+        if (byDate !== 0) return byDate;
+        return (b.updatedAt || '').localeCompare(a.updatedAt || '');
+      });
+
+    const preferredId = preferredExamIdByStudent?.[base.student.id];
+    const saved = (preferredId ? studentMatches.find((er) => er.id === preferredId) : undefined) ?? studentMatches[0];
+    if (!saved) return base;
+
+    anyOverlaid = true;
+
+    const quranObtained = round2(saved.quranObtained);
+    const quranMax = round2(saved.quranMax || 100);
+    const deeniyaatObtained = round2(saved.deeniyaatObtained);
+    const deeniyaatMax = round2(saved.deeniyaatMax || 100);
+    const examObtained = round2(quranObtained + deeniyaatObtained);
+    const examMaxMarks = round2(quranMax + deeniyaatMax);
+    const examPercentage = examMaxMarks > 0 ? round2((examObtained / examMaxMarks) * 100) : 0;
+
+    const attObtained = round2(saved.attendanceObtained);
+    const attMaxMarks = round2(saved.attendanceMax || 100);
+
+    // Attendance breakdown: prefer saved monthly rows (incl. Sundays)
+    let attBreakdown: PeriodAttendanceBreakdown[];
+    let totalWorkingDays = 0;
+    let totalPresentDays = 0;
+    let totalAbsentDays = 0;
+    let attPercentage = attMaxMarks > 0 ? round2((attObtained / attMaxMarks) * 100) : 0;
+
+    if (saved.attendanceMonths && saved.attendanceMonths.length > 0) {
+      attBreakdown = saved.attendanceMonths.map((row) => {
+        const [y, m] = row.monthKey.split('-').map(Number);
+        const working = Math.max(0, Number(row.workingDays) || 0);
+        const present = Math.max(0, Number(row.presentDays) || 0);
+        const absent = Math.max(0, working - present);
+        totalWorkingDays += working;
+        totalPresentDays += present;
+        totalAbsentDays += absent;
+        return {
+          periodId: `saved-${row.monthKey}`,
+          label: formatMonthShortLabel(row.monthKey),
+          year: Number.isFinite(y) ? y : 0,
+          month: Number.isFinite(m) ? m : 0,
+          workingDays: working,
+          presentDays: present,
+          absentDays: absent,
+        };
+      });
+      if (totalWorkingDays > 0) {
+        attPercentage = round2((totalPresentDays / totalWorkingDays) * 100);
+      }
+    } else if (
+      saved.attendanceWorkingDays !== null &&
+      saved.attendanceWorkingDays !== undefined &&
+      saved.attendanceWorkingDays > 0
+    ) {
+      totalWorkingDays = Math.max(0, saved.attendanceWorkingDays);
+      totalPresentDays = Math.max(0, saved.attendancePresentDays ?? 0);
+      totalAbsentDays = Math.max(0, totalWorkingDays - totalPresentDays);
+      attPercentage = round2((totalPresentDays / totalWorkingDays) * 100);
+      attBreakdown = [
+        {
+          periodId: `saved-summary-${saved.id}`,
+          label: 'Recorded Attendance Summary',
+          year: 0,
+          month: 0,
+          workingDays: totalWorkingDays,
+          presentDays: totalPresentDays,
+          absentDays: totalAbsentDays,
+        },
+      ];
+    } else {
+      attBreakdown = [
+        {
+          periodId: `saved-direct-${saved.id}`,
+          label: `Recorded Attendance Marks (${attObtained.toFixed(2)} / ${attMaxMarks})`,
+          year: 0,
+          month: 0,
+          workingDays: attMaxMarks,
+          presentDays: attObtained,
+          absentDays: Math.max(0, round2(attMaxMarks - attObtained)),
+        },
+      ];
+    }
+
+    // Examination marks breakdown: preserve legacy 50/30/20 Quran components if present
+    const hasLegacyQuranSplit =
+      (saved.quranAdayegi ?? 0) + (saved.quranRawanee ?? 0) + (saved.quranLehja ?? 0) > 0 ||
+      quranMax === 100;
+
+    const examBreakdown: SubjectMarkBreakdown[] = hasLegacyQuranSplit
+      ? [
+          {
+            subjectId: `saved-adayegi-${saved.id}`,
+            subjectName: 'Quran & Qaida — Adayegi',
+            groupId: 'quran',
+            maxMarks: 50,
+            obtainedMarks: round2(saved.quranAdayegi),
+            isAbsent: false,
+          },
+          {
+            subjectId: `saved-rawanee-${saved.id}`,
+            subjectName: 'Quran & Qaida — Rawanee',
+            groupId: 'quran',
+            maxMarks: 30,
+            obtainedMarks: round2(saved.quranRawanee),
+            isAbsent: false,
+          },
+          {
+            subjectId: `saved-lehja-${saved.id}`,
+            subjectName: 'Quran & Qaida — Lehja',
+            groupId: 'quran',
+            maxMarks: 20,
+            obtainedMarks: round2(saved.quranLehja),
+            isAbsent: false,
+          },
+          {
+            subjectId: `saved-deeniyaat-${saved.id}`,
+            subjectName: 'Deeniyaat',
+            groupId: 'deeniyaat',
+            maxMarks: deeniyaatMax,
+            obtainedMarks: deeniyaatObtained,
+            isAbsent: false,
+          },
+        ]
+      : [
+          {
+            subjectId: `saved-quran-${saved.id}`,
+            subjectName: 'Quran & Qaida',
+            groupId: 'quran',
+            maxMarks: quranMax,
+            obtainedMarks: quranObtained,
+            isAbsent: false,
+          },
+          {
+            subjectId: `saved-deeniyaat-${saved.id}`,
+            subjectName: 'Deeniyaat',
+            groupId: 'deeniyaat',
+            maxMarks: deeniyaatMax,
+            obtainedMarks: deeniyaatObtained,
+            isAbsent: false,
+          },
+        ];
+
+    const grandTotal = round2(saved.grandObtained ?? examObtained + attObtained);
+    const grandMaxMarks = round2(saved.grandMax || examMaxMarks + attMaxMarks);
+    const percentage = grandMaxMarks > 0 ? round2((grandTotal / grandMaxMarks) * 100) : 0;
+    const { grade, remarks } = resolveGrade(percentage, settings.gradeBoundaries);
+    const feeOk = base.fee.status === 'CLEARED' || base.fee.status === 'WAIVED';
+    const isRankingEligible = saved.examStatus === 'published' && feeOk;
+
+    let ineligibilityReason: string | null = null;
+    if (saved.examStatus === 'draft') {
+      ineligibilityReason = 'Draft exam — marks shown below; publish to assign official rank.';
+    } else if (saved.examStatus === 'pending') {
+      ineligibilityReason = 'Pending exam — marks shown below; publish to assign official rank.';
+    } else if (!feeOk) {
+      ineligibilityReason = 'Not eligible for official class ranking due to outstanding fees.';
+    }
+
+    return {
+      ...base,
+      attendance: {
+        totalWorkingDays,
+        totalPresentDays,
+        totalAbsentDays,
+        attendancePercentage: attPercentage,
+        attendanceMarks: attObtained,
+        attendanceMaxMarks: attMaxMarks,
+        enteredPeriodsCount: attBreakdown.length,
+        totalPeriodsCount: attBreakdown.length,
+        hasMissingEntries: false,
+        breakdown: attBreakdown,
+      },
+      exam: {
+        examObtained,
+        examMaxMarks,
+        configuredExamMaxMarks: examMaxMarks,
+        examPercentage,
+        hasMaxMarksMismatch: false,
+        enteredSubjectsCount: examBreakdown.length,
+        totalSubjectsCount: examBreakdown.length,
+        hasMissingMarks: false,
+        breakdown: examBreakdown,
+      },
+      grandTotal,
+      grandMaxMarks,
+      percentage,
+      grade,
+      gradeRemarks: remarks,
+      isComplete: true,
+      isPass: percentage >= (session.passingPercentage ?? 33),
+      isRankingEligible,
+      ineligibilityReason,
+      officialRank: null,
+      savedExam: saved,
+    };
+  });
+
+  if (!anyOverlaid) return baseResults;
+
+  // Re-rank strictly eligible students within the class (matching strategy setting)
+  const eligible = overlaid
+    .filter((r) => r.isRankingEligible)
+    .sort((a, b) => b.grandTotal - a.grandTotal);
+
+  let prevScore: number | null = null;
+  let prevRank = 0;
+  eligible.forEach((row, idx) => {
+    if (prevScore === null || Math.abs(row.grandTotal - prevScore) > 0.001) {
+      prevRank = settings.rankingTieStrategy === 'dense' ? prevRank + 1 : idx + 1;
+    }
+    row.officialRank = prevRank;
+    prevScore = row.grandTotal;
+  });
+
+  return overlaid;
 }

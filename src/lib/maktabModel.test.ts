@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_DEENIYAAT_FIELDS,
   DEFAULT_QURAN_FIELDS,
+  applySavedExamResultsToClassResults,
   calculateCombinedExamTotals,
   calculateDynamicExamTotals,
   calculateMonthlyFinanceSummary,
@@ -18,6 +19,8 @@ import {
   type MaktabExpense,
   type StandardizedExamResult,
 } from './maktabModel';
+import type { ComputedStudentResult, SavedExamResultRecord } from '@/types/database';
+import { createInitialDatabase } from './seedData';
 
 describe('Standardized 300-Mark Maktab Model (005)', () => {
   it('computes Quran total (50+30+20=100) and Grand Total (/300)', () => {
@@ -258,5 +261,148 @@ describe('Ikhlas Riyaz Saved Exam Sync Regression (StudentProfile -> ResultsPage
     });
     expect(publishedRow.examStatus).toBe('published');
     expect(publishedRow.isRankingEligible).toBe(true);
+  });
+
+  it('syncs StudentResultPage, ResultsPage, MeritListPage & ReportsPage on 209.00/300 (69.67%, B, 1st, Pass) and Draft Withheld', () => {
+    const db = createInitialDatabase();
+    const session = db.sessions[0];
+    const settings = db.settings;
+
+    const legacyEmptyResult: ComputedStudentResult = {
+      student: {
+        id: '4c9180d7-53ca-4895-b6cf-d059c0f25401',
+        studentCode: 'ASWJ-2026-0001',
+        rollNumber: '1',
+        fullName: 'Ikhlas Riyaz',
+        fatherName: 'Riyaz Ahmad Bhat',
+        classId: db.classes[0].id,
+        sessionId: session.id,
+        admissionDate: '2026-01-01',
+        quranProgress: '',
+        status: 'active',
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-01-01T00:00:00Z',
+      },
+      className: 'Class 2 - Nazra',
+      attendance: {
+        totalWorkingDays: 105,
+        totalPresentDays: 0,
+        totalAbsentDays: 0,
+        attendancePercentage: 0,
+        attendanceMarks: 0,
+        attendanceMaxMarks: 100,
+        enteredPeriodsCount: 0,
+        totalPeriodsCount: 4,
+        hasMissingEntries: true,
+        breakdown: [],
+      },
+      exam: {
+        examObtained: 0,
+        examMaxMarks: 0,
+        configuredExamMaxMarks: 0,
+        examPercentage: 0,
+        hasMaxMarksMismatch: false,
+        enteredSubjectsCount: 0,
+        totalSubjectsCount: 0,
+        hasMissingMarks: true,
+        breakdown: [],
+      },
+      fee: {
+        totalApplicableFee: 200,
+        totalPaid: 200,
+        totalWaived: 0,
+        outstandingFee: 0,
+        status: 'CLEARED',
+        paymentCount: 1,
+      },
+      grandTotal: 0,
+      grandMaxMarks: 300,
+      percentage: 0,
+      grade: 'F',
+      gradeRemarks: 'Fail',
+      isComplete: false,
+      isPass: false,
+      isRankingEligible: false,
+      ineligibilityReason: 'Incomplete examination marks or attendance entries.',
+      officialRank: null,
+    };
+
+    const savedExam: SavedExamResultRecord = {
+      id: 'exam-ikhlas-209',
+      sessionId: session.id,
+      classId: db.classes[0].id,
+      studentId: legacyEmptyResult.student.id,
+      examType: 'monthly',
+      examDate: '2026-12-24',
+      examStatus: 'published',
+      periodFromDate: '2026-10-01',
+      periodTillDate: '2026-12-31',
+      quranAdayegi: 44,
+      quranRawanee: 23,
+      quranLehja: 12,
+      quranObtained: 79,
+      quranMax: 100,
+      deeniyaatObtained: 55,
+      deeniyaatMax: 100,
+      attendanceObtained: 75,
+      attendanceMax: 100,
+      attendancePresentDays: 69,
+      attendanceWorkingDays: 92,
+      attendanceSundaysCount: 13,
+      attendanceMonths: [
+        { monthKey: '2026-10', workingDays: 31, presentDays: 23 },
+        { monthKey: '2026-11', workingDays: 30, presentDays: 23 },
+        { monthKey: '2026-12', workingDays: 31, presentDays: 23 },
+      ],
+      grandObtained: 209,
+      grandMax: 300,
+      percentage: 69.67,
+      quranSyllabusCovered: 'Para 2 Ruku 1-5',
+      deeniyaatSyllabusCovered: 'Wudu & Kalmas',
+      updatedAt: '2026-12-24T12:00:00Z',
+    };
+
+    const [published] = applySavedExamResultsToClassResults({
+      baseResults: [legacyEmptyResult],
+      examResults: [savedExam],
+      session,
+      settings,
+    });
+
+    expect(published.exam.examObtained).toBe(134);
+    expect(published.exam.examMaxMarks).toBe(200);
+    expect(published.exam.breakdown.length).toBe(4);
+    expect(published.attendance.attendanceMarks).toBe(75);
+    expect(published.attendance.attendanceMaxMarks).toBe(100);
+    expect(published.attendance.hasMissingEntries).toBe(false);
+    expect(published.attendance.breakdown).toHaveLength(3);
+    expect(published.attendance.totalWorkingDays).toBe(92);
+    expect(published.attendance.totalPresentDays).toBe(69);
+    expect(published.grandTotal).toBe(209);
+    expect(published.grandMaxMarks).toBe(300);
+    expect(published.percentage).toBe(69.67);
+    expect(published.grade).toBe('B');
+    expect(published.isComplete).toBe(true);
+    expect(published.isPass).toBe(true);
+    expect(published.isRankingEligible).toBe(true);
+    expect(published.officialRank).toBe(1);
+    expect(published.ineligibilityReason).toBeNull();
+    expect(published.savedExam?.quranSyllabusCovered).toBe('Para 2 Ruku 1-5');
+
+    // Draft case: real marks visible, rank withheld, amber draft message (NOT 0/300 or F)
+    const [draft] = applySavedExamResultsToClassResults({
+      baseResults: [legacyEmptyResult],
+      examResults: [{ ...savedExam, examStatus: 'draft' }],
+      session,
+      settings,
+    });
+
+    expect(draft.grandTotal).toBe(209);
+    expect(draft.percentage).toBe(69.67);
+    expect(draft.grade).toBe('B');
+    expect(draft.isComplete).toBe(true);
+    expect(draft.isRankingEligible).toBe(false);
+    expect(draft.officialRank).toBeNull();
+    expect(draft.ineligibilityReason).toContain('Draft exam');
   });
 });

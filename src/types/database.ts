@@ -315,6 +315,7 @@ export interface ComputedStudentResult {
   isRankingEligible: boolean;
   ineligibilityReason: string | null;
   officialRank: number | null;
+  savedExam?: SavedExamResultRecord;
 }
 
 export interface SavedExamResultRecord {

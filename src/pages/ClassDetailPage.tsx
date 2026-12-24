@@ -192,7 +192,10 @@ export const ClassDetailPage: React.FC = () => {
                   <tr key={r.student.id} className="hover:bg-cream-50/70">
                     <td className="px-4 py-3 font-bold">{r.student.rollNumber}</td>
                     <td className="px-4 py-3">
-                      <Link to={`/students/${r.student.id}`} className="font-bold text-navy-900 hover:text-gold-600">
+                      <Link
+                        to={r.savedExam ? `/results/${r.student.id}?examId=${encodeURIComponent(r.savedExam.id)}` : `/students/${r.student.id}`}
+                        className="font-bold text-navy-900 hover:text-gold-600"
+                      >
                         {r.student.fullName}
                       </Link>
                       <p className="text-[11px] text-navy-500">S/O {r.student.fatherName}</p>

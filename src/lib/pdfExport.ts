@@ -7,6 +7,8 @@ import type {
   FeePayment,
   Student,
 } from '@/types/database';
+import { formatExamBasisLabel } from '@/lib/maktabModel';
+import { UMBRELLA_NAME } from '@/lib/seedData';
 import { formatDate, getFeeStatusLabel, ordinalSuffix } from '@/lib/utils';
 
 export function downloadStudentResultPdf(
@@ -19,72 +21,81 @@ export function downloadStudentResultPdf(
 
   // Header band
   doc.setFillColor(11, 30, 51); // navy-800
-  doc.rect(0, 0, pageWidth, 34, 'F');
+  doc.rect(0, 0, pageWidth, 38, 'F');
   doc.setDrawColor(201, 151, 34); // gold-500
   doc.setLineWidth(1);
-  doc.line(0, 34, pageWidth, 34);
+  doc.line(0, 38, pageWidth, 38);
+
+  doc.setFontSize(8.5);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(223, 176, 59);
+  doc.text(UMBRELLA_NAME.toUpperCase(), pageWidth / 2, 8.5, { align: 'center' });
 
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(17);
-  doc.text(settings.organizationName.toUpperCase(), pageWidth / 2, 14, { align: 'center' });
+  doc.setFontSize(16);
+  doc.text(settings.organizationName.toUpperCase(), pageWidth / 2, 16.5, { align: 'center' });
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(11);
+  doc.setFontSize(10.5);
   doc.setTextColor(223, 176, 59);
-  doc.text(`${settings.appName}  •  Student Result Card`, pageWidth / 2, 22, { align: 'center' });
+  const examMeta = result.savedExam
+    ? `  •  ${formatExamBasisLabel(result.savedExam.examType)} (${result.savedExam.examStatus.toUpperCase()})`
+    : '';
+  doc.text(`${settings.appName}  •  Student Result Card${examMeta}`, pageWidth / 2, 24, { align: 'center' });
 
-  doc.setFontSize(9);
+  doc.setFontSize(8.5);
   doc.setTextColor(220, 228, 236);
-  doc.text(`Academic Session: ${session.name}`, pageWidth / 2, 29, { align: 'center' });
+  const datePart = result.savedExam ? `  •  Exam Date: ${formatDate(result.savedExam.examDate)}` : '';
+  doc.text(`Academic Session: ${session.name}${datePart}`, pageWidth / 2, 31.5, { align: 'center' });
 
   // Student info box
   doc.setTextColor(11, 30, 51);
   doc.setFillColor(248, 246, 241);
-  doc.roundedRect(14, 42, pageWidth - 28, 42, 3, 3, 'F');
+  doc.roundedRect(14, 44, pageWidth - 28, 42, 3, 3, 'F');
   doc.setDrawColor(227, 220, 201);
-  doc.roundedRect(14, 42, pageWidth - 28, 42, 3, 3, 'S');
+  doc.roundedRect(14, 44, pageWidth - 28, 42, 3, 3, 'S');
 
   doc.setFontSize(10);
   doc.setFont('helvetica', 'bold');
-  doc.text('Student Name:', 20, 52);
-  doc.text("Father's Name:", 20, 60);
-  doc.text('Class:', 20, 68);
-  doc.text('Quran Memorised/Studied:', 20, 76);
+  doc.text('Student Name:', 20, 54);
+  doc.text("Father's Name:", 20, 62);
+  doc.text('Class:', 20, 70);
+  doc.text('Quran Studied:', 20, 78);
 
   doc.setFont('helvetica', 'normal');
-  doc.text(result.student.fullName, 58, 52);
-  doc.text(result.student.fatherName, 58, 60);
-  doc.text(result.className, 58, 68);
-  doc.text(result.student.quranProgress || '—', 68, 76);
+  doc.text(result.student.fullName, 58, 54);
+  doc.text(result.student.fatherName, 58, 62);
+  doc.text(result.className, 58, 70);
+  doc.text(result.savedExam?.quranSyllabusCovered || result.student.quranProgress || '—', 58, 78);
 
   doc.setFont('helvetica', 'bold');
-  doc.text('Student ID:', 118, 52);
-  doc.text('Roll Number:', 118, 60);
-  doc.text('Fee Status:', 118, 68);
-  doc.text('Official Rank:', 118, 76);
+  doc.text('Student ID:', 118, 54);
+  doc.text('Roll Number:', 118, 62);
+  doc.text('Fee Status:', 118, 70);
+  doc.text('Official Rank:', 118, 78);
 
   doc.setFont('helvetica', 'normal');
-  doc.text(result.student.studentCode, 145, 52);
-  doc.text(result.student.rollNumber, 145, 60);
-  doc.text(getFeeStatusLabel(result.fee.status), 145, 68);
+  doc.text(result.student.studentCode, 145, 54);
+  doc.text(result.student.rollNumber, 145, 62);
+  doc.text(getFeeStatusLabel(result.fee.status), 145, 70);
   doc.text(
-    result.isRankingEligible ? ordinalSuffix(result.officialRank) : 'Not Eligible',
+    result.isRankingEligible ? ordinalSuffix(result.officialRank) : 'Withheld',
     145,
-    76
+    78
   );
 
   // Add student photo if available as data URL
   if (result.student.photoDataUrl && result.student.photoDataUrl.startsWith('data:image/')) {
     try {
       const format = result.student.photoDataUrl.includes('png') ? 'PNG' : 'JPEG';
-      doc.addImage(result.student.photoDataUrl, format, pageWidth - 42, 46, 24, 30, undefined, 'FAST');
+      doc.addImage(result.student.photoDataUrl, format, pageWidth - 42, 48, 24, 30, undefined, 'FAST');
     } catch {
       // Skip invalid image safely
     }
   }
 
-  let currentY = 92;
+  let currentY = 94;
 
   // Attendance Breakdown Table
   doc.setFont('helvetica', 'bold');
@@ -153,6 +164,17 @@ export function downloadStudentResultPdf(
 
   currentY = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 8;
 
+  const resultLabel =
+    result.savedExam?.examStatus === 'draft'
+      ? 'Draft'
+      : result.savedExam?.examStatus === 'pending'
+        ? 'Pending'
+        : !result.isComplete
+          ? 'Incomplete'
+          : result.isPass
+            ? 'PASS'
+            : 'FAIL';
+
   // Grand Total Summary
   autoTable(doc, {
     startY: currentY,
@@ -164,7 +186,7 @@ export function downloadStudentResultPdf(
         `${result.grandTotal.toFixed(2)} / ${result.grandMaxMarks}`,
         `${result.percentage.toFixed(2)}%`,
         result.grade,
-        !result.isComplete ? 'Incomplete' : result.isPass ? 'PASS' : 'FAIL',
+        resultLabel,
       ],
     ],
     theme: 'grid',

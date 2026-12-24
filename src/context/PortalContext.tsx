@@ -26,6 +26,7 @@ import {
   validatePresentDays,
 } from '@/lib/calculations';
 import { buildAttendancePeriod, createInitialDatabase } from '@/lib/seedData';
+import { buildBackupBundle, validateBackupJson } from '@/lib/backup';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { generateId, generateReceiptNumber, generateStudentCode } from '@/lib/utils';
 
@@ -1078,52 +1079,46 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const exportBackupJson = useCallback(() => {
     const now = new Date().toISOString();
-    const payload = {
-      format: 'ASWJ_MAKTAB_BACKUP_V1',
-      exportedAt: now,
-      organization: db.settings.organizationName,
-      data: db,
-    };
+    const bundle = buildBackupBundle(db, now);
     setDb((prev) => ({
       ...prev,
       settings: { ...prev.settings, lastBackupAt: now, updatedAt: now },
-      auditLogs: appendAudit(prev.auditLogs, 'EXPORT_BACKUP', 'backup', null, { exportedAt: now }),
+      auditLogs: appendAudit(prev.auditLogs, 'EXPORT_BACKUP', 'backup', null, {
+        exportedAt: now,
+        version: bundle.manifest.version,
+        checksum: bundle.manifest.checksum,
+        counts: bundle.manifest.counts,
+      }),
     }));
-    return JSON.stringify(payload, null, 2);
+    return JSON.stringify(bundle, null, 2);
   }, [db]);
 
   const restoreBackupJson = useCallback(
     (jsonText: string) => {
-      try {
-        const parsed = JSON.parse(jsonText);
-        const candidate: PortalDatabase = parsed?.data ?? parsed;
-        if (
-          !candidate ||
-          !candidate.settings ||
-          !Array.isArray(candidate.sessions) ||
-          !Array.isArray(candidate.classes) ||
-          !Array.isArray(candidate.students) ||
-          !Array.isArray(candidate.feePayments)
-        ) {
-          return { ok: false, error: 'Invalid backup structure. Required Maktab tables are missing.' };
-        }
-        setDb(candidate);
-        const targetSession = candidate.sessions.find((s) => s.isCurrent)?.id ?? candidate.sessions[0]?.id;
-        if (targetSession) setActiveSessionId(targetSession);
-        notify('success', 'Backup restored successfully', `${candidate.students.length} students restored.`);
-        return {
-          ok: true,
-          stats: {
-            sessions: candidate.sessions.length,
-            classes: candidate.classes.length,
-            students: candidate.students.length,
-            payments: candidate.feePayments.length,
-            subjects: candidate.subjects.length,
-          },
-        };
-      } catch {
-        return { ok: false, error: 'Could not parse backup JSON file.' };
+      const validation = validateBackupJson(jsonText);
+      if (!validation.ok || !validation.bundle) {
+        return { ok: false, error: validation.error || 'Backup validation failed.' };
       }
+      const { data: candidate, counts } = validation.bundle;
+      setDb(candidate);
+      const targetSession = candidate.sessions.find((s) => s.isCurrent)?.id ?? candidate.sessions[0]?.id;
+      if (targetSession) setActiveSessionId(targetSession);
+      notify(
+        validation.warnings.length > 0 ? 'warning' : 'success',
+        'Backup restored successfully',
+        `${counts.students} students & ${counts.photos} photos restored.`
+      );
+      return {
+        ok: true,
+        stats: {
+          sessions: counts.sessions,
+          classes: counts.classes,
+          students: counts.students,
+          photos: counts.photos,
+          payments: counts.feePayments,
+          subjects: counts.subjects,
+        },
+      };
     },
     [notify]
   );

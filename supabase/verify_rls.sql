@@ -18,12 +18,15 @@ SELECT id, name, public, file_size_limit
 FROM storage.buckets
 WHERE id = 'student-photos';
 
--- 4. Confirm append-only & privilege-escalation triggers exist
-SELECT event_object_table AS table_name, trigger_name, event_manipulation
-FROM information_schema.triggers
-WHERE trigger_schema = 'public'
-  AND event_object_table IN ('fee_payments', 'audit_logs', 'profiles', 'maktabs')
-ORDER BY event_object_table, trigger_name;
+-- 4. Confirm append-only & privilege-escalation triggers exist AND are enabled (tgenabled = 'O')
+SELECT c.relname AS table_name, t.tgname AS trigger_name, t.tgenabled
+FROM pg_trigger t
+JOIN pg_class c ON c.oid = t.tgrelid
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'public'
+  AND c.relname IN ('fee_payments', 'audit_logs', 'profiles', 'maktabs')
+  AND NOT t.tgisinternal
+ORDER BY c.relname, t.tgname;
 
 -- 5. Simulate ANON role (expect insufficient_privilege on students, and active list RPC works)
 BEGIN;

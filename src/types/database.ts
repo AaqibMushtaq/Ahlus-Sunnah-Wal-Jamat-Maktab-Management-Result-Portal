@@ -1,5 +1,31 @@
-export type UserRole = 'super_admin' | 'admin' | 'teacher' | 'accountant';
+export type UserRole = 'super_admin' | 'maktab_admin' | 'admin' | 'staff' | 'teacher' | 'accountant';
+export type MaktabStatus = 'pending' | 'active' | 'suspended';
+export type ProfileStatus = 'pending' | 'active' | 'suspended';
 export type SessionStatus = 'active' | 'upcoming' | 'archived';
+
+export interface Maktab {
+  id: string;
+  name: string;
+  slug: string;
+  area?: string | null;
+  contactPhone?: string | null;
+  headName?: string | null;
+  status: MaktabStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PendingSignupRequest {
+  id: string;
+  fullName: string;
+  email: string;
+  role: UserRole;
+  status: ProfileStatus;
+  maktabId: string | null;
+  requestedMaktabName?: string | null;
+  requestedMaktabId?: string | null;
+  createdAt: string;
+}
 export type StudentStatus = 'active' | 'inactive' | 'archived' | 'transferred';
 export type FeeStatus = 'CLEARED' | 'PARTIALLY_PAID' | 'DUE' | 'WAIVED';
 export type PaymentMethod = 'cash' | 'bank_transfer' | 'upi' | 'cheque' | 'other';
@@ -280,6 +306,8 @@ export interface ComputedStudentResult {
 }
 
 export interface PortalDatabase {
+  maktabs?: Maktab[];
+  pendingRequests?: PendingSignupRequest[];
   settings: ApplicationSettings;
   sessions: AcademicSession[];
   classes: MaktabClass[];

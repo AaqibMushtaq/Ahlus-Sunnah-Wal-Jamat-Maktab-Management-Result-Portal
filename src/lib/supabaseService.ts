@@ -23,14 +23,69 @@ import { createInitialDatabase } from '@/lib/seedData';
 export const STUDENT_PHOTOS_BUCKET = 'student-photos';
 const ALLOWED_PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MB (matches storage bucket limit)
-const AUTHORIZED_ROLES = new Set<UserRole>(['super_admin', 'admin', 'teacher', 'accountant']);
+const AUTHORIZED_ROLES = new Set<UserRole>(['super_admin', 'maktab_admin', 'admin', 'staff', 'teacher', 'accountant']);
 
 export interface StaffProfile {
   id: string;
   full_name: string;
   email: string;
   role: UserRole;
+  status?: 'pending' | 'active' | 'suspended';
   is_active: boolean;
+  maktab_id?: string | null;
+  requested_maktab_name?: string | null;
+  requested_maktab_id?: string | null;
+}
+
+export interface SignupMaktabOption {
+  id: string;
+  name: string;
+  slug: string;
+}
+
+/**
+ * Pure helper evaluating whether a profile row is allowed past AuthGate.
+ * Strictly blocks `pending`, `suspended`, inactive, missing, or unknown-role profiles.
+ */
+export function evaluateProfileAccess(profile: StaffProfile | null): {
+  decision: 'allow' | 'pending' | 'suspended' | 'deny';
+  reason?: string;
+} {
+  if (!profile) {
+    return { decision: 'deny', reason: 'No staff profile exists for this account.' };
+  }
+  if (profile.status === 'pending') {
+    return {
+      decision: 'pending',
+      reason: 'Your account and Maktab request are awaiting Ihya-ul-Makatib Khrew Super Admin approval.',
+    };
+  }
+  if (profile.status === 'suspended') {
+    return {
+      decision: 'suspended',
+      reason: 'Your account has been suspended by the Super Admin.',
+    };
+  }
+  if (!profile.is_active) {
+    return { decision: 'deny', reason: 'This staff profile has been deactivated.' };
+  }
+  if (!AUTHORIZED_ROLES.has(profile.role as UserRole)) {
+    return { decision: 'deny', reason: `Unauthorized role: "${profile.role}".` };
+  }
+  return { decision: 'allow' };
+}
+
+/**
+ * Safe anon-callable RPC listing ONLY active Maktab IDs, names & slugs for the Sign-Up dropdown.
+ */
+export async function listActiveMaktabsForSignup(
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; maktabs: SignupMaktabOption[]; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, maktabs: [], error: 'Supabase is not configured.' };
+  const { data, error } = await client.rpc('list_active_maktabs_for_signup');
+  if (error) return { ok: false, maktabs: [], error: error.message };
+  return { ok: true, maktabs: (data ?? []) as SignupMaktabOption[] };
 }
 
 export interface ServerMeritRow {
@@ -63,26 +118,22 @@ export interface ServerMeritRow {
 export async function verifyAuthorizedStaffProfile(
   client: SupabaseClient,
   userId: string
-): Promise<{ authorized: boolean; profile?: StaffProfile; error?: string }> {
+): Promise<{ authorized: boolean; decision?: 'allow' | 'pending' | 'suspended' | 'deny'; profile?: StaffProfile; error?: string }> {
   const { data, error } = await client
     .from('profiles')
-    .select('id, full_name, email, role, is_active')
+    .select('id, full_name, email, role, status, is_active, maktab_id, requested_maktab_name, requested_maktab_id')
     .eq('id', userId)
     .maybeSingle();
 
   if (error) {
-    return { authorized: false, error: `Could not verify staff profile: ${error.message}` };
+    return { authorized: false, decision: 'deny', error: `Could not verify staff profile: ${error.message}` };
   }
-  if (!data) {
-    return { authorized: false, error: 'No staff profile exists for this account.' };
+  const profile = (data as StaffProfile | null) ?? null;
+  const check = evaluateProfileAccess(profile);
+  if (check.decision !== 'allow' || !profile) {
+    return { authorized: false, decision: check.decision, profile: profile ?? undefined, error: check.reason };
   }
-  if (!data.is_active) {
-    return { authorized: false, error: 'This staff profile has been deactivated.' };
-  }
-  if (!AUTHORIZED_ROLES.has(data.role as UserRole)) {
-    return { authorized: false, error: `Unauthorized role: "${data.role}".` };
-  }
-  return { authorized: true, profile: data as StaffProfile };
+  return { authorized: true, decision: 'allow', profile };
 }
 
 export function validatePhotoFile(file: File): string | null {

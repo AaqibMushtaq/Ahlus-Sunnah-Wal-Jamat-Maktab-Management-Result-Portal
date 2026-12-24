@@ -1,6 +1,39 @@
-import type { AttendancePeriod, PortalDatabase } from '@/types/database';
+import type { AttendancePeriod, Maktab, PortalDatabase } from '@/types/database';
 import { calculateMonthWorkingDays, MONTH_NAMES } from '@/lib/calculations';
 import { generateId } from '@/lib/utils';
+
+export const UMBRELLA_NAME = 'Ihya-ul-Makatib Khrew';
+export const UMBRELLA_SLUG = 'ihya-ul-makatib-khrew';
+
+export const DEFAULT_KHREW_MAKTABS: Maktab[] = [
+  {
+    id: 'maktab-lone-masjid',
+    name: 'Ahlus Sunnat Wal Jamat Lone Masjid',
+    slug: 'lone-masjid',
+    area: 'Khrew',
+    status: 'active',
+    createdAt: '2026-09-01T00:00:00Z',
+    updatedAt: '2026-09-01T00:00:00Z',
+  },
+  {
+    id: 'maktab-sabir-shah',
+    name: 'Ahlus Sunnat Wal Jamat Sabir Shah Masjid',
+    slug: 'sabir-shah-masjid',
+    area: 'Khrew',
+    status: 'active',
+    createdAt: '2026-09-01T00:00:00Z',
+    updatedAt: '2026-09-01T00:00:00Z',
+  },
+  {
+    id: 'maktab-bilal-ra',
+    name: 'Maktab e Bilal (RA)',
+    slug: 'maktab-e-bilal-ra',
+    area: 'Khrew',
+    status: 'active',
+    createdAt: '2026-09-01T00:00:00Z',
+    updatedAt: '2026-09-01T00:00:00Z',
+  },
+];
 
 export function buildAttendancePeriod(
   sessionId: string,
@@ -40,10 +73,12 @@ export function createInitialDatabase(): PortalDatabase {
   const weeklyOff = [0]; // Sunday default (configurable)
 
   return {
+    maktabs: DEFAULT_KHREW_MAKTABS,
+    pendingRequests: [],
     settings: {
       id: 'settings-default',
-      organizationName: 'Ahlus Sunnah Wal Jamat',
-      appName: 'Maktab Management & Result Portal',
+      organizationName: DEFAULT_KHREW_MAKTABS[0].name,
+      appName: `${UMBRELLA_NAME} — Maktab Management & Result Portal`,
       logoUrl: null,
       address: '',
       contactPhone: '',

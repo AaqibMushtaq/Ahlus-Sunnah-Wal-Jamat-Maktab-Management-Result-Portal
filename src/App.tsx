@@ -14,6 +14,7 @@ import { StudentResultPage } from '@/pages/StudentResultPage';
 import { MeritListPage } from '@/pages/MeritListPage';
 import { ReportsPage } from '@/pages/ReportsPage';
 import { SettingsPage } from '@/pages/SettingsPage';
+import { SuperAdminPage } from '@/pages/SuperAdminPage';
 
 export function App() {
   return (
@@ -33,6 +34,7 @@ export function App() {
               <Route path="/merit-list" element={<MeritListPage />} />
               <Route path="/reports" element={<ReportsPage />} />
               <Route path="/settings" element={<SettingsPage />} />
+              <Route path="/super-admin" element={<SuperAdminPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
           </Routes>

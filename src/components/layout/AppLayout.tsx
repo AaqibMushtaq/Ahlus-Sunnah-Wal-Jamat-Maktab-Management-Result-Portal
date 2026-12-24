@@ -3,6 +3,7 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   Award,
   BookOpen,
+  Building2,
   CalendarCheck,
   CalendarDays,
   Database,
@@ -22,6 +23,7 @@ import { cn } from '@/lib/utils';
 import { ToastContainer } from '@/components/ui/StatCard';
 
 const navItems = [
+  { to: '/super-admin', label: 'Super Admin Panel', icon: Building2 },
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/classes', label: 'Classes', icon: BookOpen },
   { to: '/students', label: 'Students', icon: Users },

@@ -1,45 +1,58 @@
 import React, { useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
-import { Award, Loader2, Lock, LogOut, ShieldAlert } from 'lucide-react';
+import { Award, CheckCircle2, Clock, Loader2, Lock, LogOut, RefreshCw, ShieldAlert, UserPlus } from 'lucide-react';
 import { getSupabaseClient, isSupabaseConfigured } from '@/lib/supabase';
-import { verifyAuthorizedStaffProfile, type StaffProfile } from '@/lib/supabaseService';
+import {
+  listActiveMaktabsForSignup,
+  verifyAuthorizedStaffProfile,
+  type SignupMaktabOption,
+  type StaffProfile,
+} from '@/lib/supabaseService';
+import { UMBRELLA_NAME } from '@/lib/seedData';
 
 interface AuthGateProps {
   children: React.ReactNode;
 }
 
 /**
- * Guards all portal routes with Supabase Auth AND active profile authorization
- * whenever Supabase environment variables are configured.
- * A signed-in user WITHOUT an active authorized row in `public.profiles` is BLOCKED.
- * When env vars are absent (local demo mode), children render directly.
+ * Multi-Maktab AuthGate branded Ihya-ul-Makatib Khrew.
+ * Supports Sign In, Self-Signup (strictly pending approval), Pending/Suspended screens,
+ * and active profile verification before mounting PortalProvider.
  */
 export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<StaffProfile | null>(null);
+  const [decision, setDecision] = useState<'allow' | 'pending' | 'suspended' | 'deny' | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(isSupabaseConfigured);
+
+  // Auth mode
+  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [fullName, setFullName] = useState('');
+  const [maktabChoice, setMaktabChoice] = useState<'new' | 'existing'>('new');
+  const [requestedMaktabName, setRequestedMaktabName] = useState('');
+  const [requestedMaktabId, setRequestedMaktabId] = useState('');
+  const [activeMaktabs, setActiveMaktabs] = useState<SignupMaktabOption[]>([]);
+  const [signupSuccess, setSignupSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const checkProfile = async (nextSession: Session | null) => {
     if (!nextSession?.user?.id) {
       setProfile(null);
+      setDecision(null);
       setAuthError(null);
       return;
     }
     const client = getSupabaseClient();
     if (!client) return;
     const result = await verifyAuthorizedStaffProfile(client, nextSession.user.id);
-    if (!result.authorized || !result.profile) {
-      setProfile(null);
-      setAuthError(result.error || 'Your account is not authorized to access this Maktab portal.');
-    } else {
-      setProfile(result.profile);
-      setAuthError(null);
-    }
+    setProfile(result.profile ?? null);
+    setDecision(result.decision ?? (result.authorized ? 'allow' : 'deny'));
+    setAuthError(result.authorized ? null : result.error || 'Not authorized.');
   };
 
   useEffect(() => {
@@ -54,6 +67,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
     }
 
     let active = true;
+    listActiveMaktabsForSignup(client).then((res) => {
+      if (active && res.ok) setActiveMaktabs(res.maktabs);
+    });
+
     client.auth.getSession().then(async ({ data, error: sessionErr }) => {
       if (!active) return;
       if (sessionErr) setError(sessionErr.message);
@@ -78,10 +95,12 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
     const client = getSupabaseClient();
     await client?.auth.signOut();
     setProfile(null);
+    setDecision(null);
     setAuthError(null);
+    setSignupSuccess(null);
   };
 
-  // Local demo mode (no Supabase env vars configured)
+  // Local Demo Mode (no Supabase env vars configured)
   if (!isSupabaseConfigured) {
     return <>{children}</>;
   }
@@ -91,27 +110,60 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
       <div className="min-h-screen flex items-center justify-center bg-navy-900 text-cream-100">
         <div className="flex flex-col items-center gap-3">
           <Loader2 className="h-8 w-8 animate-spin text-gold-400" />
-          <p className="text-sm font-medium text-cream-200">Verifying session & permissions…</p>
+          <p className="text-sm font-medium text-cream-200">Verifying session & Maktab permissions…</p>
         </div>
       </div>
     );
   }
 
-  // Signed in, but profile is missing, inactive, or unauthorized -> BLOCK ACCESS
-  if (session && !profile) {
+  // Signed in, but pending approval
+  if (session && decision === 'pending') {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-navy-950 via-navy-900 to-navy-800 p-4">
+        <div className="w-full max-w-md rounded-2xl bg-white border border-gold-300 shadow-2xl overflow-hidden">
+          <div className="bg-navy-900 px-6 py-6 text-center text-white border-b-4 border-gold-500">
+            <Clock className="h-10 w-10 mx-auto mb-2 text-gold-400" />
+            <h1 className="text-lg font-extrabold">Pending Super Admin Approval</h1>
+            <p className="text-xs text-gold-300 mt-1">{UMBRELLA_NAME}</p>
+          </div>
+          <div className="p-6 space-y-4 text-center">
+            <p className="text-sm text-navy-800">
+              Your account (<strong>{session.user.email}</strong>) has been submitted for approval.
+              {profile?.requested_maktab_name && (
+                <> Requested Maktab: <strong>{profile.requested_maktab_name}</strong>.</>
+              )}
+            </p>
+            <p className="text-xs text-navy-500">
+              Access to students, fees, exams, and photos remains locked until the Super Admin approves your profile.
+            </p>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => checkProfile(session)} className="btn-secondary flex-1">
+                <RefreshCw className="h-4 w-4" /> Refresh Status
+              </button>
+              <button type="button" onClick={handleSignOut} className="btn-primary flex-1">
+                <LogOut className="h-4 w-4" /> Sign Out
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Signed in, but suspended or denied
+  if (session && decision !== 'allow') {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-navy-950 via-navy-900 to-navy-800 p-4">
         <div className="w-full max-w-md rounded-2xl bg-white border border-red-200 shadow-2xl overflow-hidden">
           <div className="bg-red-700 px-6 py-6 text-center text-white">
             <ShieldAlert className="h-10 w-10 mx-auto mb-2" />
-            <h1 className="text-lg font-extrabold">Access Not Authorized</h1>
+            <h1 className="text-lg font-extrabold">
+              {decision === 'suspended' ? 'Account Suspended' : 'Access Not Authorized'}
+            </h1>
           </div>
           <div className="p-6 space-y-4 text-center">
             <p className="text-sm text-navy-800">
               {authError || 'Your signed-in account does not have an active authorized staff profile.'}
-            </p>
-            <p className="text-xs text-navy-500">
-              Contact the Maktab administrator to verify your account in <code className="font-mono">public.profiles</code>.
             </p>
             <button type="button" onClick={handleSignOut} className="btn-primary w-full py-2.5">
               <LogOut className="h-4 w-4" /> Sign Out
@@ -134,31 +186,95 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
         password,
       });
       setSubmitting(false);
-      if (signInError) {
-        setError(signInError.message);
+      if (signInError) setError(signInError.message);
+    };
+
+    const handleSignUp = async (e: React.FormEvent) => {
+      e.preventDefault();
+      const client = getSupabaseClient();
+      if (!client) return;
+      setError(null);
+      setSignupSuccess(null);
+
+      if (password !== confirmPassword) {
+        setError('Passwords do not match.');
+        return;
       }
+      if (maktabChoice === 'new' && !requestedMaktabName.trim()) {
+        setError('Please enter the name of your Maktab.');
+        return;
+      }
+      if (maktabChoice === 'existing' && !requestedMaktabId) {
+        setError('Please select an existing Maktab.');
+        return;
+      }
+
+      setSubmitting(true);
+      const { error: signUpError } = await client.auth.signUp({
+        email: email.trim(),
+        password,
+        options: {
+          // NOTE: role & status are NEVER sent or trusted from client; DB trigger forces pending maktab_admin.
+          data: {
+            full_name: fullName.trim(),
+            requested_maktab_name: maktabChoice === 'new' ? requestedMaktabName.trim() : null,
+            requested_maktab_id: maktabChoice === 'existing' ? requestedMaktabId : null,
+          },
+        },
+      });
+      setSubmitting(false);
+
+      if (signUpError) {
+        setError(signUpError.message);
+        return;
+      }
+      setSignupSuccess(
+        `Your account and Maktab request have been submitted to the ${UMBRELLA_NAME} Super Admin for approval.`
+      );
+      setMode('signin');
     };
 
     return (
       <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-navy-950 via-navy-900 to-navy-800 p-4">
         <div className="w-full max-w-md rounded-2xl bg-white border border-cream-300 shadow-2xl overflow-hidden">
-          <div className="bg-navy-900 px-6 py-7 text-center border-b-4 border-gold-500">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-navy-800 border border-gold-500/60 text-gold-400 mb-3">
+          <div className="bg-navy-900 px-6 py-6 text-center border-b-4 border-gold-500">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-navy-800 border border-gold-500/60 text-gold-400 mb-2.5">
               <Award className="h-6 w-6" />
             </div>
-            <h1 className="text-xl font-extrabold text-white tracking-tight">
-              Ahlus Sunnah Wal Jamat
-            </h1>
-            <p className="mt-1 text-xs font-medium text-gold-400">
-              Maktab Management & Result Portal
+            <h1 className="text-xl font-extrabold text-white tracking-tight">{UMBRELLA_NAME}</h1>
+            <p className="mt-0.5 text-xs font-medium text-gold-400">
+              Multi-Maktab Management & Result Portal
             </p>
           </div>
 
-          <form onSubmit={handleSignIn} className="p-6 space-y-4">
-            <div className="flex items-center gap-2 text-xs font-semibold text-navy-600 bg-cream-50 border border-cream-200 rounded-xl px-3.5 py-2.5">
-              <Lock className="h-4 w-4 text-gold-600 shrink-0" />
-              <span>Authorized staff sign-in required. Public registration is disabled.</span>
-            </div>
+          <div className="flex border-b border-cream-200 bg-cream-50">
+            <button
+              type="button"
+              onClick={() => { setMode('signin'); setError(null); }}
+              className={`flex-1 py-2.5 text-xs font-bold transition ${
+                mode === 'signin' ? 'bg-white text-navy-900 border-b-2 border-gold-500' : 'text-navy-500 hover:text-navy-800'
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => { setMode('signup'); setError(null); setSignupSuccess(null); }}
+              className={`flex-1 py-2.5 text-xs font-bold transition ${
+                mode === 'signup' ? 'bg-white text-navy-900 border-b-2 border-gold-500' : 'text-navy-500 hover:text-navy-800'
+              }`}
+            >
+              Sign Up (Request Access)
+            </button>
+          </div>
+
+          <div className="p-6 space-y-4">
+            {signupSuccess && (
+              <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800">
+                <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>{signupSuccess}</span>
+              </div>
+            )}
 
             {error && (
               <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700">
@@ -167,39 +283,72 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
               </div>
             )}
 
-            <div>
-              <label className="label" htmlFor="auth-email">Email Address</label>
-              <input
-                id="auth-email"
-                type="email"
-                required
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="input"
-                placeholder="admin@maktab.org"
-              />
-            </div>
-
-            <div>
-              <label className="label" htmlFor="auth-password">Password</label>
-              <input
-                id="auth-password"
-                type="password"
-                required
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="input"
-                placeholder="••••••••"
-              />
-            </div>
-
-            <button type="submit" disabled={submitting} className="btn-primary w-full py-3">
-              {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Lock className="h-4 w-4" />}
-              {submitting ? 'Signing in…' : 'Sign In to Portal'}
-            </button>
-          </form>
+            {mode === 'signin' ? (
+              <form onSubmit={handleSignIn} className="space-y-4">
+                <div>
+                  <label className="label" htmlFor="auth-email">Email Address</label>
+                  <input id="auth-email" type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} className="input" placeholder="admin@maktab.org" />
+                </div>
+                <div>
+                  <label className="label" htmlFor="auth-password">Password</label>
+                  <input id="auth-password" type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} className="input" placeholder="••••••••" />
+                </div>
+                <button type="submit" disabled={submitting} className="btn-primary w-full py-3">
+                  {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Lock className="h-4 w-4" />}
+                  {submitting ? 'Signing in…' : 'Sign In to Portal'}
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleSignUp} className="space-y-3.5">
+                <div>
+                  <label className="label">Full Name *</label>
+                  <input type="text" required value={fullName} onChange={(e) => setFullName(e.target.value)} className="input" placeholder="Your full name" />
+                </div>
+                <div>
+                  <label className="label">Email Address *</label>
+                  <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} className="input" placeholder="you@example.com" />
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="label">Password *</label>
+                    <input type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} className="input" placeholder="Min 8 chars" />
+                  </div>
+                  <div>
+                    <label className="label">Confirm *</label>
+                    <input type="password" required minLength={8} value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} className="input" placeholder="Repeat" />
+                  </div>
+                </div>
+                <div className="flex gap-2 pt-1">
+                  <button type="button" onClick={() => setMaktabChoice('new')} className={`flex-1 rounded-xl border px-2 py-2 text-xs font-bold ${maktabChoice === 'new' ? 'bg-navy-800 text-gold-300 border-navy-800' : 'bg-cream-50 text-navy-600 border-cream-300'}`}>
+                    Register New Maktab
+                  </button>
+                  <button type="button" onClick={() => setMaktabChoice('existing')} className={`flex-1 rounded-xl border px-2 py-2 text-xs font-bold ${maktabChoice === 'existing' ? 'bg-navy-800 text-gold-300 border-navy-800' : 'bg-cream-50 text-navy-600 border-cream-300'}`}>
+                    Join Existing Maktab
+                  </button>
+                </div>
+                {maktabChoice === 'new' ? (
+                  <div>
+                    <label className="label">Maktab Name *</label>
+                    <input type="text" required value={requestedMaktabName} onChange={(e) => setRequestedMaktabName(e.target.value)} className="input" placeholder="e.g. Maktab e Noor Khrew" />
+                  </div>
+                ) : (
+                  <div>
+                    <label className="label">Select Maktab *</label>
+                    <select required value={requestedMaktabId} onChange={(e) => setRequestedMaktabId(e.target.value)} className="input">
+                      <option value="">— Choose an active Maktab —</option>
+                      {activeMaktabs.map((m) => (
+                        <option key={m.id} value={m.id}>{m.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                <button type="submit" disabled={submitting} className="btn-gold w-full py-2.5">
+                  {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}
+                  {submitting ? 'Submitting…' : 'Submit Access Request'}
+                </button>
+              </form>
+            )}
+          </div>
         </div>
       </div>
     );

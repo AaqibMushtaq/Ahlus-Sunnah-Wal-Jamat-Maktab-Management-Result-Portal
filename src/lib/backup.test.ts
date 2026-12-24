@@ -26,6 +26,8 @@ describe('Backup & Restore Validation (V2)', () => {
     expect(bundle.manifest.counts.students).toBe(1);
     expect(bundle.manifest.counts.photos).toBe(1);
     expect(bundle.photoManifest.length).toBe(1);
+    // Deduplication check: photo base64 is stored ONCE in photoManifest, NOT duplicated on data.students[0]
+    expect(bundle.data.students[0].photoDataUrl).toBeNull();
 
     const validated = validateBackupJson(JSON.stringify(bundle));
     expect(validated.ok).toBe(true);

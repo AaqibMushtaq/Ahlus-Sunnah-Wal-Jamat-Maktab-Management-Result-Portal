@@ -482,15 +482,295 @@ export async function insertAuditLogSupabase(
   entityId?: string | null,
   details?: Record<string, unknown>,
   clientOverride?: SupabaseClient
-): Promise<void> {
+): Promise<{ ok: boolean; error?: string }> {
   const client = clientOverride ?? getSupabaseClient();
-  if (!client) return;
-  await client.from('audit_logs').insert({
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const { error } = await client.from('audit_logs').insert({
     action,
     entity_type: entityType,
     entity_id: entityId ?? null,
     details: details ?? null,
   });
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+/**
+ * Converts a base64 image data URL into a File object for Storage upload/restore.
+ */
+export function dataUrlToFile(dataUrl: string, filenameBase: string): File | null {
+  const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+  if (!match) return null;
+  const mimeType = match[1];
+  const ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
+  const binary = atob(match[2]);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new File([bytes], `${filenameBase}.${ext}`, { type: mimeType });
+}
+
+// -----------------------------------------------------------------------------
+// TYPED WRITE MUTATIONS (strictly mapped to 001/002/003 PostgreSQL schema)
+// Note: fee_payments is strictly APPEND-ONLY — no update/delete helpers exist.
+// -----------------------------------------------------------------------------
+
+export async function saveSettingsSupabase(
+  settings: ApplicationSettings,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const { error } = await client.from('application_settings').upsert({
+    id: settings.id,
+    organization_name: settings.organizationName,
+    app_name: settings.appName,
+    logo_url: settings.logoUrl ?? null,
+    address: settings.address || null,
+    contact_phone: settings.contactPhone || null,
+    contact_email: settings.contactEmail || null,
+    timezone: settings.timezone,
+    default_exam_max_marks: settings.defaultExamMaxMarks,
+    default_attendance_max_marks: settings.defaultAttendanceMaxMarks,
+    default_passing_percentage: settings.defaultPassingPercentage,
+    default_weekly_off_days: settings.defaultWeeklyOffDays,
+    ranking_tie_strategy: settings.rankingTieStrategy,
+    ranking_basis: settings.rankingBasis,
+    grade_boundaries: settings.gradeBoundaries,
+    last_backup_at: settings.lastBackupAt ?? null,
+  });
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export async function upsertSessionSupabase(
+  session: AcademicSession,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const { error } = await client.from('academic_sessions').upsert({
+    id: session.id,
+    name: session.name,
+    start_date: session.startDate,
+    end_date: session.endDate,
+    exam_start_date: session.examStartDate ?? null,
+    exam_end_date: session.examEndDate ?? null,
+    attendance_start_date: session.attendanceStartDate ?? null,
+    attendance_end_date: session.attendanceEndDate ?? null,
+    exam_max_marks: session.examMaxMarks,
+    attendance_max_marks: session.attendanceMaxMarks,
+    passing_percentage: session.passingPercentage,
+    default_annual_fee: session.defaultAnnualFee,
+    status: session.status,
+    is_current: session.isCurrent,
+    results_published: session.resultsPublished,
+  });
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export async function upsertClassSupabase(
+  cls: MaktabClass,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const { error } = await client.from('classes').upsert({
+    id: cls.id,
+    name: cls.name,
+    code: cls.code,
+    description: cls.description || null,
+    default_fee: cls.defaultFee,
+    display_order: cls.displayOrder,
+    is_archived: cls.isArchived,
+  });
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export async function upsertStudentSupabase(
+  student: Student,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const { error } = await client.from('students').upsert({
+    id: student.id,
+    student_code: student.studentCode,
+    roll_number: student.rollNumber,
+    full_name: student.fullName,
+    father_name: student.fatherName,
+    class_id: student.classId,
+    session_id: student.sessionId,
+    admission_date: student.admissionDate,
+    quran_progress: student.quranProgress || '',
+    contact_phone: student.contactPhone || null,
+    guardian_address: student.guardianAddress || null,
+    notes: student.notes || null,
+    status: student.status,
+  });
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export async function upsertAttendancePeriodSupabase(
+  period: AttendancePeriod,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const { error } = await client.from('attendance_periods').upsert({
+    id: period.id,
+    session_id: period.sessionId,
+    label: period.label,
+    year: period.year,
+    month: period.month,
+    calendar_days: period.calendarDays,
+    weekly_off_days: period.weeklyOffDays,
+    weekly_off_count: period.weeklyOffCount,
+    holiday_count: period.holidayCount,
+    calculated_working_days: period.calculatedWorkingDays,
+    manual_working_days: period.manualWorkingDays,
+    display_order: period.displayOrder,
+  });
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export async function upsertAttendanceRecordSupabase(
+  record: AttendanceRecord,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const { error } = await client.from('attendance_records').upsert(
+    {
+      id: record.id,
+      session_id: record.sessionId,
+      attendance_period_id: record.attendancePeriodId,
+      student_id: record.studentId,
+      present_days: record.presentDays,
+      remarks: record.remarks || null,
+    },
+    { onConflict: 'attendance_period_id,student_id' }
+  );
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export async function upsertSubjectSupabase(
+  subject: Subject,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const { error } = await client.from('subjects').upsert({
+    id: subject.id,
+    session_id: subject.sessionId,
+    class_id: subject.classId ?? null,
+    group_id: subject.groupId ?? null,
+    name: subject.name,
+    code: subject.code ?? null,
+    max_marks: subject.maxMarks,
+    pass_marks: subject.passMarks ?? null,
+    display_order: subject.displayOrder,
+    is_active: subject.isActive,
+  });
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export async function upsertStudentMarkSupabase(
+  mark: StudentMark,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const { error } = await client.from('student_marks').upsert(
+    {
+      id: mark.id,
+      session_id: mark.sessionId,
+      student_id: mark.studentId,
+      subject_id: mark.subjectId,
+      obtained_marks: mark.obtainedMarks,
+      is_absent: mark.isAbsent,
+      remarks: mark.remarks ?? null,
+    },
+    { onConflict: 'session_id,student_id,subject_id' }
+  );
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export async function upsertFeeAccountSupabase(
+  account: FeeAccount,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const { error } = await client.from('fee_accounts').upsert(
+    {
+      id: account.id,
+      session_id: account.sessionId,
+      student_id: account.studentId,
+      total_applicable_fee: account.totalApplicableFee,
+      notes: account.notes ?? null,
+    },
+    { onConflict: 'session_id,student_id' }
+  );
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+/**
+ * STRICTLY APPEND-ONLY: inserts a payment or reversal row into `fee_payments`.
+ * No update/delete functions are permitted for `fee_payments`.
+ */
+export async function insertFeePaymentSupabase(
+  payment: FeePayment,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const { error } = await client.from('fee_payments').insert({
+    id: payment.id,
+    fee_account_id: payment.feeAccountId,
+    session_id: payment.sessionId,
+    student_id: payment.studentId,
+    receipt_number: payment.receiptNumber,
+    amount: payment.amount,
+    payment_date: payment.paymentDate,
+    payment_method: payment.paymentMethod,
+    entry_type: payment.entryType,
+    corrects_payment_id: payment.correctsPaymentId ?? null,
+    notes: payment.notes ?? null,
+  });
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export async function insertFeeWaiverSupabase(
+  waiver: FeeWaiver,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const { error } = await client.from('fee_waivers').insert({
+    id: waiver.id,
+    fee_account_id: waiver.feeAccountId,
+    session_id: waiver.sessionId,
+    student_id: waiver.studentId,
+    amount: waiver.amount,
+    reason: waiver.reason,
+    approved_date: waiver.approvedDate,
+    status: waiver.status,
+    notes: waiver.notes ?? null,
+  });
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export async function revokeFeeWaiverSupabase(
+  waiverId: string,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const { error } = await client
+    .from('fee_waivers')
+    .update({ status: 'revoked' })
+    .eq('id', waiverId);
+  return error ? { ok: false, error: error.message } : { ok: true };
 }
 
 export interface MigrationPreview {

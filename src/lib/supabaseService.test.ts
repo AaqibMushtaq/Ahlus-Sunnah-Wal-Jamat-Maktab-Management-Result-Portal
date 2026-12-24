@@ -2,9 +2,17 @@ import { describe, expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   buildLocalToCloudPreview,
+  dataUrlToFile,
   fetchServerMeritRankings,
   getStudentPhotoSignedUrl,
+  insertAuditLogSupabase,
+  insertFeePaymentSupabase,
+  insertFeeWaiverSupabase,
+  revokeFeeWaiverSupabase,
   uploadStudentPhotoToSupabase,
+  upsertAttendanceRecordSupabase,
+  upsertStudentMarkSupabase,
+  upsertStudentSupabase,
   validatePhotoFile,
   verifyAuthorizedStaffProfile,
 } from './supabaseService';
@@ -181,5 +189,134 @@ describe('Local-to-Cloud Migration Duplicate Detection', () => {
     expect(preview.duplicateSessionNames).toEqual([db.sessions[0].name]);
     expect(preview.duplicateClassCodes).toEqual(['CLS-1']);
     expect(preview.duplicateStudentCodes).toEqual(['ASWJ-2026-0001']);
+  });
+});
+
+describe('Supabase Write Mutations (Mocked)', () => {
+  function makeWriteMock(error: { message: string } | null = null) {
+    const insert = vi.fn(async () => ({ error }));
+    const upsert = vi.fn(async () => ({ error }));
+    const update = vi.fn(() => ({ eq: vi.fn(async () => ({ error })) }));
+    const from = vi.fn(() => ({ insert, upsert, update }));
+    return { client: { from } as unknown as SupabaseClient, from, insert, upsert, update };
+  }
+
+  it('persists student, attendance, marks, append-only fee payment, waiver & audit log', async () => {
+    const m = makeWriteMock(null);
+
+    const sRes = await upsertStudentSupabase(
+      {
+        id: 'st-1',
+        studentCode: 'ASWJ-2026-0001',
+        rollNumber: '1',
+        fullName: 'Ahmad',
+        fatherName: 'Ali',
+        classId: 'cls-1',
+        sessionId: 'sess-1',
+        admissionDate: '2026-09-01',
+        quranProgress: 'Para 2',
+        status: 'active',
+        createdAt: '2026-09-01T00:00:00Z',
+        updatedAt: '2026-09-01T00:00:00Z',
+      },
+      m.client
+    );
+    expect(sRes.ok).toBe(true);
+
+    const aRes = await upsertAttendanceRecordSupabase(
+      {
+        id: 'att-1',
+        sessionId: 'sess-1',
+        attendancePeriodId: 'p-1',
+        studentId: 'st-1',
+        presentDays: 24,
+        updatedAt: '2026-09-30T00:00:00Z',
+      },
+      m.client
+    );
+    expect(aRes.ok).toBe(true);
+
+    const mkRes = await upsertStudentMarkSupabase(
+      {
+        id: 'mk-1',
+        sessionId: 'sess-1',
+        studentId: 'st-1',
+        subjectId: 'sub-1',
+        obtainedMarks: 48,
+        isAbsent: false,
+        updatedAt: '2026-12-01T00:00:00Z',
+      },
+      m.client
+    );
+    expect(mkRes.ok).toBe(true);
+
+    const pRes = await insertFeePaymentSupabase(
+      {
+        id: 'fp-1',
+        feeAccountId: 'fa-1',
+        sessionId: 'sess-1',
+        studentId: 'st-1',
+        receiptNumber: 'RCPT-2026-00001',
+        amount: 1500,
+        paymentDate: '2026-12-10',
+        paymentMethod: 'cash',
+        entryType: 'payment',
+        createdAt: '2026-12-10T00:00:00Z',
+      },
+      m.client
+    );
+    expect(pRes.ok).toBe(true);
+    expect(m.insert).toHaveBeenCalled();
+
+    const wRes = await insertFeeWaiverSupabase(
+      {
+        id: 'fw-1',
+        feeAccountId: 'fa-1',
+        sessionId: 'sess-1',
+        studentId: 'st-1',
+        amount: 500,
+        reason: 'Scholarship',
+        approvedDate: '2026-12-11',
+        status: 'approved',
+        createdAt: '2026-12-11T00:00:00Z',
+      },
+      m.client
+    );
+    expect(wRes.ok).toBe(true);
+
+    const revRes = await revokeFeeWaiverSupabase('fw-1', m.client);
+    expect(revRes.ok).toBe(true);
+
+    const audRes = await insertAuditLogSupabase('RECORD_FEE_PAYMENT', 'fee_payment', 'fp-1', { amount: 1500 }, m.client);
+    expect(audRes.ok).toBe(true);
+  });
+
+  it('surfaces error and returns ok:false when a Supabase write rejects', async () => {
+    const m = makeWriteMock({ message: 'RLS policy violation' });
+    const res = await insertFeePaymentSupabase(
+      {
+        id: 'fp-bad',
+        feeAccountId: 'fa-1',
+        sessionId: 'sess-1',
+        studentId: 'st-1',
+        receiptNumber: 'RCPT-BAD',
+        amount: 100,
+        paymentDate: '2026-12-10',
+        paymentMethod: 'cash',
+        entryType: 'payment',
+        createdAt: '2026-12-10T00:00:00Z',
+      },
+      m.client
+    );
+    expect(res.ok).toBe(false);
+    expect(res.error).toContain('RLS policy violation');
+  });
+
+  it('converts a base64 photo dataUrl to a File for Storage restore', () => {
+    const dataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const file = dataUrlToFile(dataUrl, 'student-1');
+    expect(file).not.toBeNull();
+    expect(file?.type).toBe('image/png');
+    expect(file?.name).toBe('student-1.png');
   });
 });

@@ -87,7 +87,17 @@ export function buildBackupBundle(db: PortalDatabase, exportedAt = new Date().to
       dataUrl: s.photoDataUrl!,
     }));
 
-  const serializedData = JSON.stringify(db);
+  // Deduplicate: keep embedded base64 image data ONLY in photoManifest, not repeated on each student row.
+  const deduplicatedData: PortalDatabase = {
+    ...db,
+    students: db.students.map((s) =>
+      s.photoDataUrl && s.photoDataUrl.startsWith('data:image/')
+        ? { ...s, photoDataUrl: null }
+        : s
+    ),
+  };
+
+  const serializedData = JSON.stringify(deduplicatedData);
   const checksum = computeDataChecksum(serializedData);
 
   const manifest: BackupManifest = {
@@ -96,25 +106,25 @@ export function buildBackupBundle(db: PortalDatabase, exportedAt = new Date().to
     exportedAt,
     organization: db.settings.organizationName,
     counts: {
-      sessions: db.sessions.length,
-      classes: db.classes.length,
-      students: db.students.length,
+      sessions: deduplicatedData.sessions.length,
+      classes: deduplicatedData.classes.length,
+      students: deduplicatedData.students.length,
       photos: photoManifest.length,
-      attendancePeriods: db.attendancePeriods.length,
-      holidays: db.holidays.length,
-      attendanceRecords: db.attendanceRecords.length,
-      examinationGroups: db.examinationGroups.length,
-      subjects: db.subjects.length,
-      studentMarks: db.studentMarks.length,
-      feeAccounts: db.feeAccounts.length,
-      feePayments: db.feePayments.length,
-      feeWaivers: db.feeWaivers.length,
-      auditLogs: db.auditLogs.length,
+      attendancePeriods: deduplicatedData.attendancePeriods.length,
+      holidays: deduplicatedData.holidays.length,
+      attendanceRecords: deduplicatedData.attendanceRecords.length,
+      examinationGroups: deduplicatedData.examinationGroups.length,
+      subjects: deduplicatedData.subjects.length,
+      studentMarks: deduplicatedData.studentMarks.length,
+      feeAccounts: deduplicatedData.feeAccounts.length,
+      feePayments: deduplicatedData.feePayments.length,
+      feeWaivers: deduplicatedData.feeWaivers.length,
+      auditLogs: deduplicatedData.auditLogs.length,
     },
     checksum,
   };
 
-  return { manifest, photoManifest, data: db };
+  return { manifest, photoManifest, data: deduplicatedData };
 }
 
 export function validateBackupJson(jsonText: string): BackupValidationResult {
@@ -161,29 +171,7 @@ export function validateBackupJson(jsonText: string): BackupValidationResult {
 
   const data = candidate as PortalDatabase;
 
-  // Restore photo links from photoManifest if any student entry is missing photoDataUrl
-  if (Array.isArray(obj.photoManifest)) {
-    const photoMap = new Map(
-      (obj.photoManifest as BackupPhotoEntry[])
-        .filter((p) => p && typeof p.studentId === 'string' && typeof p.dataUrl === 'string')
-        .map((p) => [p.studentId, p.dataUrl])
-    );
-    data.students = data.students.map((s) =>
-      !s.photoDataUrl && photoMap.has(s.id) ? { ...s, photoDataUrl: photoMap.get(s.id) } : s
-    );
-  }
-
-  // Detect duplicate IDs in critical tables
-  const studentCodes = new Set<string>();
-  const duplicateCodes: string[] = [];
-  for (const s of data.students) {
-    if (studentCodes.has(s.studentCode)) duplicateCodes.push(s.studentCode);
-    studentCodes.add(s.studentCode);
-  }
-  if (duplicateCodes.length > 0) {
-    warnings.push(`Duplicate student codes detected: ${duplicateCodes.slice(0, 5).join(', ')}`);
-  }
-
+  // Verify checksum BEFORE re-attaching photoDataUrl from photoManifest
   let checksumValid: boolean | null = null;
   let version = '1.0 (legacy)';
   let exportedAt = new Date().toISOString();
@@ -205,6 +193,29 @@ export function validateBackupJson(jsonText: string): BackupValidationResult {
     }
   } else {
     warnings.push('Legacy backup format (no manifest checksum). Verified required table schemas.');
+  }
+
+  // Restore photo links from photoManifest if any student entry is missing photoDataUrl
+  if (Array.isArray(obj.photoManifest)) {
+    const photoMap = new Map(
+      (obj.photoManifest as BackupPhotoEntry[])
+        .filter((p) => p && typeof p.studentId === 'string' && typeof p.dataUrl === 'string')
+        .map((p) => [p.studentId, p.dataUrl])
+    );
+    data.students = data.students.map((s) =>
+      !s.photoDataUrl && photoMap.has(s.id) ? { ...s, photoDataUrl: photoMap.get(s.id) } : s
+    );
+  }
+
+  // Detect duplicate IDs in critical tables
+  const studentCodes = new Set<string>();
+  const duplicateCodes: string[] = [];
+  for (const s of data.students) {
+    if (studentCodes.has(s.studentCode)) duplicateCodes.push(s.studentCode);
+    studentCodes.add(s.studentCode);
+  }
+  if (duplicateCodes.length > 0) {
+    warnings.push(`Duplicate student codes detected: ${duplicateCodes.slice(0, 5).join(', ')}`);
   }
 
   const photos = data.students.filter((s) => Boolean(s.photoDataUrl)).length;

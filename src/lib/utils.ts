@@ -1,0 +1,103 @@
+import { clsx, type ClassValue } from 'clsx';
+import { twMerge } from 'tailwind-merge';
+
+export function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs));
+}
+
+export function generateId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+export function formatCurrency(amount: number): string {
+  const safe = Number.isFinite(amount) ? amount : 0;
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    maximumFractionDigits: 0,
+  }).format(safe);
+}
+
+export function formatNumber(value: number, decimals = 2): string {
+  const safe = Number.isFinite(value) ? value : 0;
+  return safe.toFixed(decimals);
+}
+
+export function formatDate(dateStr?: string | null): string {
+  if (!dateStr) return '—';
+  const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return dateStr;
+  return new Intl.DateTimeFormat('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'Asia/Kolkata',
+  }).format(d);
+}
+
+export function generateStudentCode(year: number, sequenceNumber: number): string {
+  return `ASWJ-${year}-${String(sequenceNumber).padStart(4, '0')}`;
+}
+
+export function generateReceiptNumber(sequenceNumber: number): string {
+  const year = new Date().getFullYear();
+  return `RCPT-${year}-${String(sequenceNumber).padStart(5, '0')}`;
+}
+
+export function downloadFile(content: string, filename: string, mimeType: string): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export function exportToCsv(headers: string[], rows: (string | number | null | undefined)[][], filename: string): void {
+  const escape = (val: string | number | null | undefined) => {
+    const s = val === null || val === undefined ? '' : String(val);
+    if (s.includes(',') || s.includes('"') || s.includes('\n')) {
+      return `"${s.replace(/"/g, '""')}"`;
+    }
+    return s;
+  };
+  const csv = [
+    headers.map(escape).join(','),
+    ...rows.map((row) => row.map(escape).join(',')),
+  ].join('\n');
+  downloadFile(csv, filename, 'text/csv;charset=utf-8;');
+}
+
+export function getFeeStatusLabel(status: string): string {
+  switch (status) {
+    case 'CLEARED':
+      return 'Cleared';
+    case 'PARTIALLY_PAID':
+      return 'Partially Paid';
+    case 'WAIVED':
+      return 'Waived';
+    case 'DUE':
+    default:
+      return 'Due';
+  }
+}
+
+export function ordinalSuffix(rank: number | null): string {
+  if (rank === null || !Number.isFinite(rank)) return '—';
+  const j = rank % 10;
+  const k = rank % 100;
+  if (j === 1 && k !== 11) return `${rank}st`;
+  if (j === 2 && k !== 12) return `${rank}nd`;
+  if (j === 3 && k !== 13) return `${rank}rd`;
+  return `${rank}th`;
+}

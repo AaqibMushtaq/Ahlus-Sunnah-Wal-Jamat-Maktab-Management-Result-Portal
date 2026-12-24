@@ -1,0 +1,17 @@
+{
+  "name": "Ahlus Sunnah Wal Jamat - Maktab Portal",
+  "short_name": "ASWJ Maktab",
+  "description": "Maktab Management & Result Portal for Ahlus Sunnah Wal Jamat",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b1e33",
+  "theme_color": "#0b1e33",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

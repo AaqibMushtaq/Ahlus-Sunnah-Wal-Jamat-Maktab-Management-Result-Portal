@@ -1,0 +1,1237 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import type {
+  AcademicSession,
+  ApplicationSettings,
+  AttendancePeriod,
+  AttendanceRecord,
+  AuditLog,
+  ComputedStudentResult,
+  ExaminationGroup,
+  FeeAccount,
+  FeePayment,
+  FeeWaiver,
+  Holiday,
+  MaktabClass,
+  PaymentMethod,
+  PortalDatabase,
+  Student,
+  StudentMark,
+  Subject,
+} from '@/types/database';
+import {
+  calculateClassResults,
+  calculateMonthWorkingDays,
+  getEffectiveWorkingDays,
+  validateObtainedMarks,
+  validatePresentDays,
+} from '@/lib/calculations';
+import { buildAttendancePeriod, createInitialDatabase } from '@/lib/seedData';
+import { isSupabaseConfigured } from '@/lib/supabase';
+import { generateId, generateReceiptNumber, generateStudentCode } from '@/lib/utils';
+
+const STORAGE_KEY = 'aswj_maktab_portal_db_v1';
+
+export interface ToastMessage {
+  id: string;
+  type: 'success' | 'error' | 'warning' | 'info';
+  title: string;
+  description?: string;
+}
+
+interface PortalContextValue {
+  db: PortalDatabase;
+  currentSession: AcademicSession;
+  activeSessionId: string;
+  setActiveSessionId: (id: string) => void;
+  isSupabaseConnected: boolean;
+  storageMode: 'supabase' | 'local';
+  toasts: ToastMessage[];
+  dismissToast: (id: string) => void;
+  notify: (type: ToastMessage['type'], title: string, description?: string) => void;
+
+  // Computed results (central engine, never duplicated)
+  getClassResults: (classId: string, sessionId?: string) => ComputedStudentResult[];
+  getAllSessionResults: (sessionId?: string) => ComputedStudentResult[];
+
+  // Settings & Sessions
+  updateSettings: (patch: Partial<ApplicationSettings>) => void;
+  createSession: (input: Omit<AcademicSession, 'id' | 'createdAt' | 'updatedAt'>) => AcademicSession;
+  updateSession: (id: string, patch: Partial<AcademicSession>) => void;
+  setCurrentSession: (id: string) => void;
+
+  // Classes
+  addClass: (input: { name: string; code: string; description: string; defaultFee: number }) => { ok: boolean; error?: string };
+  updateClass: (id: string, patch: Partial<MaktabClass>) => { ok: boolean; error?: string };
+  toggleArchiveClass: (id: string) => void;
+
+  // Students
+  addStudent: (input: {
+    rollNumber: string;
+    fullName: string;
+    fatherName: string;
+    classId: string;
+    admissionDate: string;
+    quranProgress: string;
+    contactPhone?: string;
+    guardianAddress?: string;
+    notes?: string;
+    photoDataUrl?: string | null;
+    applicableFee?: number;
+  }) => { ok: boolean; student?: Student; error?: string };
+  updateStudent: (id: string, patch: Partial<Student>) => { ok: boolean; error?: string };
+  transferStudent: (studentId: string, targetClassId: string, newRollNumber: string) => { ok: boolean; error?: string };
+  archiveStudent: (studentId: string) => void;
+
+  // Attendance
+  addAttendancePeriod: (year: number, month: number, label?: string, weeklyOffDays?: number[]) => { ok: boolean; error?: string };
+  updateAttendancePeriod: (id: string, patch: Partial<Pick<AttendancePeriod, 'label' | 'weeklyOffDays' | 'manualWorkingDays'>>) => void;
+  deleteAttendancePeriod: (id: string) => void;
+  addHoliday: (holidayDate: string, name: string, notes?: string) => { ok: boolean; error?: string };
+  deleteHoliday: (id: string) => void;
+  upsertAttendanceRecord: (periodId: string, studentId: string, presentDays: number | null, remarks?: string) => { ok: boolean; error?: string };
+
+  // Subjects & Exams
+  addExamGroup: (input: { name: string; description?: string; configuredMaxMarks: number; classId?: string | null }) => void;
+  deleteExamGroup: (id: string) => void;
+  addSubject: (input: { name: string; code?: string; maxMarks: number; passMarks?: number | null; groupId?: string | null; classId?: string | null }) => { ok: boolean; error?: string };
+  updateSubject: (id: string, patch: Partial<Subject>) => { ok: boolean; error?: string };
+  deleteSubject: (id: string) => void;
+  reorderSubject: (id: string, direction: 'up' | 'down') => void;
+  upsertStudentMark: (studentId: string, subjectId: string, obtainedMarks: number | null, isAbsent?: boolean, remarks?: string) => { ok: boolean; error?: string };
+
+  // Fees
+  ensureFeeAccount: (studentId: string, applicableFee?: number) => FeeAccount;
+  updateApplicableFee: (studentId: string, totalApplicableFee: number, notes?: string) => { ok: boolean; error?: string };
+  recordFeePayment: (input: {
+    studentId: string;
+    amount: number;
+    paymentDate: string;
+    paymentMethod: PaymentMethod;
+    notes?: string;
+    allowOverpayment?: boolean;
+  }) => { ok: boolean; payment?: FeePayment; error?: string };
+  recordPaymentCorrection: (originalPaymentId: string, reason: string) => { ok: boolean; error?: string };
+  addFeeWaiver: (input: { studentId: string; amount: number; reason: string; approvedDate: string; notes?: string }) => { ok: boolean; error?: string };
+  revokeFeeWaiver: (waiverId: string) => void;
+
+  // Backup & Restore
+  exportBackupJson: () => string;
+  restoreBackupJson: (jsonText: string) => { ok: boolean; error?: string; stats?: Record<string, number> };
+  resetPortalData: () => void;
+}
+
+const PortalContext = createContext<PortalContextValue | null>(null);
+
+function loadInitialDb(): PortalDatabase {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as PortalDatabase;
+      if (parsed && parsed.settings && Array.isArray(parsed.sessions) && Array.isArray(parsed.classes)) {
+        return parsed;
+      }
+    }
+  } catch {
+    // Fallback to clean initial DB
+  }
+  return createInitialDatabase();
+}
+
+function appendAudit(logs: AuditLog[], action: string, entityType: string, entityId?: string | null, details?: Record<string, unknown>): AuditLog[] {
+  const entry: AuditLog = {
+    id: generateId(),
+    action,
+    entityType,
+    entityId,
+    details,
+    createdAt: new Date().toISOString(),
+  };
+  return [entry, ...logs].slice(0, 500);
+}
+
+function recomputePeriod(period: AttendancePeriod, holidays: Holiday[]): AttendancePeriod {
+  const sessionHolidays = holidays.filter((h) => h.sessionId === period.sessionId);
+  const calc = calculateMonthWorkingDays(
+    period.year,
+    period.month,
+    period.weeklyOffDays,
+    sessionHolidays,
+    period.manualWorkingDays
+  );
+  return {
+    ...period,
+    calendarDays: calc.calendarDays,
+    weeklyOffCount: calc.weeklyOffCount,
+    holidayCount: calc.holidayCount,
+    calculatedWorkingDays: calc.calculatedWorkingDays,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [db, setDb] = useState<PortalDatabase>(() => loadInitialDb());
+  const [activeSessionId, setActiveSessionId] = useState<string>(() => {
+    const initial = loadInitialDb();
+    return initial.sessions.find((s) => s.isCurrent)?.id ?? initial.sessions[0]?.id ?? '';
+  });
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+    } catch {
+      // Handle storage quota gracefully
+    }
+  }, [db]);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const notify = useCallback((type: ToastMessage['type'], title: string, description?: string) => {
+    const id = generateId();
+    setToasts((prev) => [...prev, { id, type, title, description }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4500);
+  }, []);
+
+  const currentSession = useMemo(() => {
+    return (
+      db.sessions.find((s) => s.id === activeSessionId) ??
+      db.sessions.find((s) => s.isCurrent) ??
+      db.sessions[0]
+    );
+  }, [db.sessions, activeSessionId]);
+
+  const getClassResults = useCallback(
+    (classId: string, sessionId?: string): ComputedStudentResult[] => {
+      const targetSession = sessionId
+        ? db.sessions.find((s) => s.id === sessionId) ?? currentSession
+        : currentSession;
+      const maktabClass = db.classes.find((c) => c.id === classId);
+      if (!targetSession || !maktabClass) return [];
+
+      return calculateClassResults({
+        students: db.students,
+        maktabClass,
+        session: targetSession,
+        settings: db.settings,
+        periods: db.attendancePeriods,
+        attendanceRecords: db.attendanceRecords,
+        subjects: db.subjects,
+        studentMarks: db.studentMarks,
+        feeAccounts: db.feeAccounts,
+        feePayments: db.feePayments,
+        feeWaivers: db.feeWaivers,
+      });
+    },
+    [db, currentSession]
+  );
+
+  const getAllSessionResults = useCallback(
+    (sessionId?: string): ComputedStudentResult[] => {
+      const targetSessionId = sessionId ?? currentSession?.id;
+      if (!targetSessionId) return [];
+      return db.classes
+        .filter((c) => !c.isArchived)
+        .flatMap((c) => getClassResults(c.id, targetSessionId));
+    },
+    [db.classes, currentSession, getClassResults]
+  );
+
+  const updateSettings = useCallback(
+    (patch: Partial<ApplicationSettings>) => {
+      setDb((prev) => ({
+        ...prev,
+        settings: { ...prev.settings, ...patch, updatedAt: new Date().toISOString() },
+        auditLogs: appendAudit(prev.auditLogs, 'UPDATE_SETTINGS', 'settings', prev.settings.id, patch),
+      }));
+      notify('success', 'Settings saved', 'Institutional configuration updated successfully.');
+    },
+    [notify]
+  );
+
+  const createSession = useCallback(
+    (input: Omit<AcademicSession, 'id' | 'createdAt' | 'updatedAt'>): AcademicSession => {
+      const now = new Date().toISOString();
+      const newSession: AcademicSession = {
+        ...input,
+        id: generateId(),
+        createdAt: now,
+        updatedAt: now,
+      };
+      setDb((prev) => {
+        const sessions = input.isCurrent
+          ? prev.sessions.map((s) => ({ ...s, isCurrent: false }))
+          : prev.sessions;
+        // Auto-create 4 default attendance periods starting from startDate
+        const start = new Date(input.startDate);
+        const startYear = Number.isNaN(start.getTime()) ? new Date().getFullYear() : start.getUTCFullYear();
+        const startMonth = Number.isNaN(start.getTime()) ? 1 : start.getUTCMonth() + 1;
+        const defaultPeriods: AttendancePeriod[] = [];
+        for (let i = 0; i < 4; i++) {
+          const totalM = startMonth - 1 + i;
+          const y = startYear + Math.floor(totalM / 12);
+          const m = (totalM % 12) + 1;
+          defaultPeriods.push(buildAttendancePeriod(newSession.id, y, m, prev.settings.defaultWeeklyOffDays, i + 1));
+        }
+        return {
+          ...prev,
+          sessions: [...sessions, newSession],
+          attendancePeriods: [...prev.attendancePeriods, ...defaultPeriods],
+          auditLogs: appendAudit(prev.auditLogs, 'CREATE_SESSION', 'academic_session', newSession.id, { name: newSession.name }),
+        };
+      });
+      setActiveSessionId(newSession.id);
+      notify('success', 'Academic session created', `${newSession.name} is now available.`);
+      return newSession;
+    },
+    [notify]
+  );
+
+  const updateSession = useCallback(
+    (id: string, patch: Partial<AcademicSession>) => {
+      setDb((prev) => ({
+        ...prev,
+        sessions: prev.sessions.map((s) =>
+          s.id === id ? { ...s, ...patch, updatedAt: new Date().toISOString() } : s
+        ),
+        auditLogs: appendAudit(prev.auditLogs, 'UPDATE_SESSION', 'academic_session', id, patch),
+      }));
+      notify('success', 'Session updated');
+    },
+    [notify]
+  );
+
+  const setCurrentSession = useCallback(
+    (id: string) => {
+      setDb((prev) => ({
+        ...prev,
+        sessions: prev.sessions.map((s) => ({ ...s, isCurrent: s.id === id })),
+      }));
+      setActiveSessionId(id);
+      notify('success', 'Active session changed');
+    },
+    [notify]
+  );
+
+  const addClass = useCallback(
+    (input: { name: string; code: string; description: string; defaultFee: number }) => {
+      const code = input.code.trim().toUpperCase();
+      if (db.classes.some((c) => c.code.toUpperCase() === code)) {
+        return { ok: false, error: `Class code "${code}" already exists.` };
+      }
+      const now = new Date().toISOString();
+      const newClass: MaktabClass = {
+        id: generateId(),
+        name: input.name.trim(),
+        code,
+        description: input.description.trim(),
+        defaultFee: Math.max(0, input.defaultFee),
+        displayOrder: db.classes.length + 1,
+        isArchived: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setDb((prev) => ({
+        ...prev,
+        classes: [...prev.classes, newClass],
+        auditLogs: appendAudit(prev.auditLogs, 'CREATE_CLASS', 'class', newClass.id, { name: newClass.name }),
+      }));
+      notify('success', 'Class added', `${newClass.name} created successfully.`);
+      return { ok: true };
+    },
+    [db.classes, notify]
+  );
+
+  const updateClass = useCallback(
+    (id: string, patch: Partial<MaktabClass>) => {
+      if (patch.code) {
+        const dup = db.classes.find((c) => c.id !== id && c.code.toUpperCase() === patch.code!.trim().toUpperCase());
+        if (dup) return { ok: false, error: `Class code "${patch.code}" is already in use.` };
+      }
+      setDb((prev) => ({
+        ...prev,
+        classes: prev.classes.map((c) =>
+          c.id === id ? { ...c, ...patch, updatedAt: new Date().toISOString() } : c
+        ),
+        auditLogs: appendAudit(prev.auditLogs, 'UPDATE_CLASS', 'class', id, patch),
+      }));
+      notify('success', 'Class updated');
+      return { ok: true };
+    },
+    [db.classes, notify]
+  );
+
+  const toggleArchiveClass = useCallback(
+    (id: string) => {
+      setDb((prev) => ({
+        ...prev,
+        classes: prev.classes.map((c) =>
+          c.id === id ? { ...c, isArchived: !c.isArchived, updatedAt: new Date().toISOString() } : c
+        ),
+        auditLogs: appendAudit(prev.auditLogs, 'TOGGLE_ARCHIVE_CLASS', 'class', id),
+      }));
+      notify('info', 'Class status updated');
+    },
+    [notify]
+  );
+
+  const addStudent = useCallback(
+    (input: {
+      rollNumber: string;
+      fullName: string;
+      fatherName: string;
+      classId: string;
+      admissionDate: string;
+      quranProgress: string;
+      contactPhone?: string;
+      guardianAddress?: string;
+      notes?: string;
+      photoDataUrl?: string | null;
+      applicableFee?: number;
+    }) => {
+      const roll = input.rollNumber.trim();
+      const dup = db.students.find(
+        (s) =>
+          s.sessionId === currentSession.id &&
+          s.classId === input.classId &&
+          s.rollNumber.toLowerCase() === roll.toLowerCase() &&
+          s.status !== 'archived'
+      );
+      if (dup) {
+        return { ok: false, error: `Roll number "${roll}" already exists in this class.` };
+      }
+      const cls = db.classes.find((c) => c.id === input.classId);
+      const now = new Date().toISOString();
+      const year = new Date().getFullYear();
+      const studentCode = generateStudentCode(year, db.students.length + 1);
+      const student: Student = {
+        id: generateId(),
+        studentCode,
+        rollNumber: roll,
+        fullName: input.fullName.trim(),
+        fatherName: input.fatherName.trim(),
+        classId: input.classId,
+        sessionId: currentSession.id,
+        admissionDate: input.admissionDate,
+        quranProgress: input.quranProgress.trim(),
+        contactPhone: input.contactPhone?.trim(),
+        guardianAddress: input.guardianAddress?.trim(),
+        notes: input.notes?.trim(),
+        status: 'active',
+        photoDataUrl: input.photoDataUrl ?? null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const feeAccount: FeeAccount = {
+        id: generateId(),
+        sessionId: currentSession.id,
+        studentId: student.id,
+        totalApplicableFee: input.applicableFee ?? cls?.defaultFee ?? currentSession.defaultAnnualFee,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setDb((prev) => ({
+        ...prev,
+        students: [...prev.students, student],
+        feeAccounts: [...prev.feeAccounts, feeAccount],
+        auditLogs: appendAudit(prev.auditLogs, 'CREATE_STUDENT', 'student', student.id, {
+          name: student.fullName,
+          code: student.studentCode,
+        }),
+      }));
+      notify('success', 'Student enrolled', `${student.fullName} (${student.studentCode}) added.`);
+      return { ok: true, student };
+    },
+    [db.students, db.classes, currentSession, notify]
+  );
+
+  const updateStudent = useCallback(
+    (id: string, patch: Partial<Student>) => {
+      const target = db.students.find((s) => s.id === id);
+      if (!target) return { ok: false, error: 'Student not found.' };
+      if (patch.rollNumber) {
+        const dup = db.students.find(
+          (s) =>
+            s.id !== id &&
+            s.sessionId === target.sessionId &&
+            s.classId === (patch.classId ?? target.classId) &&
+            s.rollNumber.toLowerCase() === patch.rollNumber!.trim().toLowerCase() &&
+            s.status !== 'archived'
+        );
+        if (dup) {
+          return { ok: false, error: `Roll number "${patch.rollNumber}" is already assigned in this class.` };
+        }
+      }
+      setDb((prev) => ({
+        ...prev,
+        students: prev.students.map((s) =>
+          s.id === id ? { ...s, ...patch, updatedAt: new Date().toISOString() } : s
+        ),
+        auditLogs: appendAudit(prev.auditLogs, 'UPDATE_STUDENT', 'student', id),
+      }));
+      notify('success', 'Student updated');
+      return { ok: true };
+    },
+    [db.students, notify]
+  );
+
+  const transferStudent = useCallback(
+    (studentId: string, targetClassId: string, newRollNumber: string) => {
+      const student = db.students.find((s) => s.id === studentId);
+      if (!student) return { ok: false, error: 'Student not found.' };
+      const dup = db.students.find(
+        (s) =>
+          s.id !== studentId &&
+          s.sessionId === student.sessionId &&
+          s.classId === targetClassId &&
+          s.rollNumber.toLowerCase() === newRollNumber.trim().toLowerCase() &&
+          s.status !== 'archived'
+      );
+      if (dup) {
+        return { ok: false, error: `Roll number "${newRollNumber}" already exists in the destination class.` };
+      }
+      setDb((prev) => ({
+        ...prev,
+        students: prev.students.map((s) =>
+          s.id === studentId
+            ? {
+                ...s,
+                classId: targetClassId,
+                rollNumber: newRollNumber.trim(),
+                updatedAt: new Date().toISOString(),
+              }
+            : s
+        ),
+        auditLogs: appendAudit(prev.auditLogs, 'TRANSFER_STUDENT', 'student', studentId, {
+          fromClassId: student.classId,
+          toClassId: targetClassId,
+          newRollNumber,
+        }),
+      }));
+      notify('success', 'Student transferred', 'Class rankings updated automatically for both classes.');
+      return { ok: true };
+    },
+    [db.students, notify]
+  );
+
+  const archiveStudent = useCallback(
+    (studentId: string) => {
+      setDb((prev) => ({
+        ...prev,
+        students: prev.students.map((s) =>
+          s.id === studentId
+            ? { ...s, status: s.status === 'archived' ? 'active' : 'archived', updatedAt: new Date().toISOString() }
+            : s
+        ),
+        auditLogs: appendAudit(prev.auditLogs, 'ARCHIVE_STUDENT', 'student', studentId),
+      }));
+      notify('info', 'Student status updated');
+    },
+    [notify]
+  );
+
+  const addAttendancePeriod = useCallback(
+    (year: number, month: number, label?: string, weeklyOffDays?: number[]) => {
+      const dup = db.attendancePeriods.find(
+        (p) => p.sessionId === currentSession.id && p.year === year && p.month === month
+      );
+      if (dup) return { ok: false, error: 'An attendance period for that month and year already exists in this session.' };
+      const existingCount = db.attendancePeriods.filter((p) => p.sessionId === currentSession.id).length;
+      const period = recomputePeriod(
+        buildAttendancePeriod(
+          currentSession.id,
+          year,
+          month,
+          weeklyOffDays ?? db.settings.defaultWeeklyOffDays,
+          existingCount + 1,
+          label
+        ),
+        db.holidays
+      );
+      setDb((prev) => ({
+        ...prev,
+        attendancePeriods: [...prev.attendancePeriods, period],
+        auditLogs: appendAudit(prev.auditLogs, 'ADD_ATTENDANCE_PERIOD', 'attendance_period', period.id, { year, month }),
+      }));
+      notify('success', 'Attendance month added', period.label);
+      return { ok: true };
+    },
+    [db.attendancePeriods, db.holidays, db.settings.defaultWeeklyOffDays, currentSession, notify]
+  );
+
+  const updateAttendancePeriod = useCallback(
+    (id: string, patch: Partial<Pick<AttendancePeriod, 'label' | 'weeklyOffDays' | 'manualWorkingDays'>>) => {
+      setDb((prev) => ({
+        ...prev,
+        attendancePeriods: prev.attendancePeriods.map((p) => {
+          if (p.id !== id) return p;
+          const updated = { ...p, ...patch };
+          return recomputePeriod(updated, prev.holidays);
+        }),
+        auditLogs: appendAudit(prev.auditLogs, 'UPDATE_ATTENDANCE_PERIOD', 'attendance_period', id, patch),
+      }));
+      notify('success', 'Attendance period updated', 'Working days and results recalculated.');
+    },
+    [notify]
+  );
+
+  const deleteAttendancePeriod = useCallback(
+    (id: string) => {
+      setDb((prev) => ({
+        ...prev,
+        attendancePeriods: prev.attendancePeriods.filter((p) => p.id !== id),
+        attendanceRecords: prev.attendanceRecords.filter((r) => r.attendancePeriodId !== id),
+        auditLogs: appendAudit(prev.auditLogs, 'DELETE_ATTENDANCE_PERIOD', 'attendance_period', id),
+      }));
+      notify('info', 'Attendance month removed');
+    },
+    [notify]
+  );
+
+  const addHoliday = useCallback(
+    (holidayDate: string, name: string, notes?: string) => {
+      const dup = db.holidays.find(
+        (h) => h.sessionId === currentSession.id && h.holidayDate === holidayDate
+      );
+      if (dup) return { ok: false, error: 'A holiday is already recorded on this date.' };
+      const holiday: Holiday = {
+        id: generateId(),
+        sessionId: currentSession.id,
+        holidayDate,
+        name: name.trim(),
+        notes: notes?.trim(),
+        createdAt: new Date().toISOString(),
+      };
+      setDb((prev) => {
+        const nextHolidays = [...prev.holidays, holiday];
+        return {
+          ...prev,
+          holidays: nextHolidays,
+          attendancePeriods: prev.attendancePeriods.map((p) =>
+            p.sessionId === currentSession.id ? recomputePeriod(p, nextHolidays) : p
+          ),
+          auditLogs: appendAudit(prev.auditLogs, 'ADD_HOLIDAY', 'holiday', holiday.id, { holidayDate, name }),
+        };
+      });
+      notify('success', 'Holiday added', `${name} — working days recalculated.`);
+      return { ok: true };
+    },
+    [db.holidays, currentSession, notify]
+  );
+
+  const deleteHoliday = useCallback(
+    (id: string) => {
+      setDb((prev) => {
+        const nextHolidays = prev.holidays.filter((h) => h.id !== id);
+        return {
+          ...prev,
+          holidays: nextHolidays,
+          attendancePeriods: prev.attendancePeriods.map((p) =>
+            p.sessionId === currentSession.id ? recomputePeriod(p, nextHolidays) : p
+          ),
+          auditLogs: appendAudit(prev.auditLogs, 'DELETE_HOLIDAY', 'holiday', id),
+        };
+      });
+      notify('info', 'Holiday removed', 'Working days recalculated.');
+    },
+    [currentSession, notify]
+  );
+
+  const upsertAttendanceRecord = useCallback(
+    (periodId: string, studentId: string, presentDays: number | null, remarks?: string) => {
+      const period = db.attendancePeriods.find((p) => p.id === periodId);
+      if (!period) return { ok: false, error: 'Attendance period not found.' };
+      const workingDays = getEffectiveWorkingDays(period);
+      const err = validatePresentDays(presentDays, workingDays);
+      if (err) return { ok: false, error: err };
+
+      const now = new Date().toISOString();
+      setDb((prev) => {
+        const existing = prev.attendanceRecords.find(
+          (r) => r.attendancePeriodId === periodId && r.studentId === studentId
+        );
+        const records = existing
+          ? prev.attendanceRecords.map((r) =>
+              r.id === existing.id ? { ...r, presentDays, remarks, updatedAt: now } : r
+            )
+          : [
+              ...prev.attendanceRecords,
+              {
+                id: generateId(),
+                sessionId: currentSession.id,
+                attendancePeriodId: periodId,
+                studentId,
+                presentDays,
+                remarks,
+                updatedAt: now,
+              } as AttendanceRecord,
+            ];
+        return { ...prev, attendanceRecords: records };
+      });
+      return { ok: true };
+    },
+    [db.attendancePeriods, currentSession]
+  );
+
+  const addExamGroup = useCallback(
+    (input: { name: string; description?: string; configuredMaxMarks: number; classId?: string | null }) => {
+      const newGroup: ExaminationGroup = {
+        id: generateId(),
+        sessionId: currentSession.id,
+        classId: input.classId ?? null,
+        name: input.name.trim(),
+        description: input.description?.trim(),
+        configuredMaxMarks: Math.max(1, input.configuredMaxMarks),
+        displayOrder: db.examinationGroups.length + 1,
+        createdAt: new Date().toISOString(),
+      };
+      setDb((prev) => ({
+        ...prev,
+        examinationGroups: [...prev.examinationGroups, newGroup],
+        auditLogs: appendAudit(prev.auditLogs, 'CREATE_EXAM_GROUP', 'examination_group', newGroup.id, { name: newGroup.name }),
+      }));
+      notify('success', 'Examination group added');
+    },
+    [currentSession, db.examinationGroups.length, notify]
+  );
+
+  const deleteExamGroup = useCallback(
+    (id: string) => {
+      setDb((prev) => ({
+        ...prev,
+        examinationGroups: prev.examinationGroups.filter((g) => g.id !== id),
+        subjects: prev.subjects.map((s) => (s.groupId === id ? { ...s, groupId: null } : s)),
+      }));
+      notify('info', 'Examination group removed');
+    },
+    [notify]
+  );
+
+  const addSubject = useCallback(
+    (input: { name: string; code?: string; maxMarks: number; passMarks?: number | null; groupId?: string | null; classId?: string | null }) => {
+      if (!input.name.trim()) return { ok: false, error: 'Subject name is required.' };
+      if (!Number.isFinite(input.maxMarks) || input.maxMarks <= 0) {
+        return { ok: false, error: 'Maximum marks must be greater than zero.' };
+      }
+      if (input.passMarks !== null && input.passMarks !== undefined && (input.passMarks < 0 || input.passMarks > input.maxMarks)) {
+        return { ok: false, error: 'Passing marks must be between 0 and maximum marks.' };
+      }
+      const now = new Date().toISOString();
+      const subject: Subject = {
+        id: generateId(),
+        sessionId: currentSession.id,
+        classId: input.classId || null,
+        groupId: input.groupId || null,
+        name: input.name.trim(),
+        code: input.code?.trim(),
+        maxMarks: input.maxMarks,
+        passMarks: input.passMarks ?? null,
+        displayOrder: db.subjects.filter((s) => s.sessionId === currentSession.id).length + 1,
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setDb((prev) => ({
+        ...prev,
+        subjects: [...prev.subjects, subject],
+        auditLogs: appendAudit(prev.auditLogs, 'CREATE_SUBJECT', 'subject', subject.id, { name: subject.name, maxMarks: subject.maxMarks }),
+      }));
+      notify('success', 'Subject added', `${subject.name} (${subject.maxMarks} marks)`);
+      return { ok: true };
+    },
+    [currentSession, db.subjects, notify]
+  );
+
+  const updateSubject = useCallback(
+    (id: string, patch: Partial<Subject>) => {
+      if (patch.maxMarks !== undefined && patch.maxMarks <= 0) {
+        return { ok: false, error: 'Maximum marks must be greater than zero.' };
+      }
+      setDb((prev) => ({
+        ...prev,
+        subjects: prev.subjects.map((s) =>
+          s.id === id ? { ...s, ...patch, updatedAt: new Date().toISOString() } : s
+        ),
+        auditLogs: appendAudit(prev.auditLogs, 'UPDATE_SUBJECT', 'subject', id, patch),
+      }));
+      notify('success', 'Subject updated', 'Totals recalculated automatically.');
+      return { ok: true };
+    },
+    [notify]
+  );
+
+  const deleteSubject = useCallback(
+    (id: string) => {
+      setDb((prev) => ({
+        ...prev,
+        subjects: prev.subjects.filter((s) => s.id !== id),
+        studentMarks: prev.studentMarks.filter((m) => m.subjectId !== id),
+        auditLogs: appendAudit(prev.auditLogs, 'DELETE_SUBJECT', 'subject', id),
+      }));
+      notify('info', 'Subject deleted', 'Results recalculated.');
+    },
+    [notify]
+  );
+
+  const reorderSubject = useCallback((id: string, direction: 'up' | 'down') => {
+    setDb((prev) => {
+      const sorted = [...prev.subjects].sort((a, b) => a.displayOrder - b.displayOrder);
+      const idx = sorted.findIndex((s) => s.id === id);
+      if (idx === -1) return prev;
+      const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (swapIdx < 0 || swapIdx >= sorted.length) return prev;
+      const tempOrder = sorted[idx].displayOrder;
+      sorted[idx] = { ...sorted[idx], displayOrder: sorted[swapIdx].displayOrder };
+      sorted[swapIdx] = { ...sorted[swapIdx], displayOrder: tempOrder };
+      return { ...prev, subjects: sorted };
+    });
+  }, []);
+
+  const upsertStudentMark = useCallback(
+    (studentId: string, subjectId: string, obtainedMarks: number | null, isAbsent = false, remarks?: string) => {
+      const subject = db.subjects.find((s) => s.id === subjectId);
+      if (!subject) return { ok: false, error: 'Subject not found.' };
+      if (!isAbsent) {
+        const err = validateObtainedMarks(obtainedMarks, subject.maxMarks);
+        if (err) return { ok: false, error: err };
+      }
+      const now = new Date().toISOString();
+      setDb((prev) => {
+        const existing = prev.studentMarks.find(
+          (m) => m.sessionId === currentSession.id && m.studentId === studentId && m.subjectId === subjectId
+        );
+        const marks = existing
+          ? prev.studentMarks.map((m) =>
+              m.id === existing.id
+                ? { ...m, obtainedMarks: isAbsent ? 0 : obtainedMarks, isAbsent, remarks, updatedAt: now }
+                : m
+            )
+          : [
+              ...prev.studentMarks,
+              {
+                id: generateId(),
+                sessionId: currentSession.id,
+                studentId,
+                subjectId,
+                obtainedMarks: isAbsent ? 0 : obtainedMarks,
+                isAbsent,
+                remarks,
+                updatedAt: now,
+              } as StudentMark,
+            ];
+        return { ...prev, studentMarks: marks };
+      });
+      return { ok: true };
+    },
+    [db.subjects, currentSession]
+  );
+
+  const ensureFeeAccount = useCallback(
+    (studentId: string, applicableFee?: number): FeeAccount => {
+      const existing = db.feeAccounts.find(
+        (f) => f.sessionId === currentSession.id && f.studentId === studentId
+      );
+      if (existing) return existing;
+      const student = db.students.find((s) => s.id === studentId);
+      const cls = db.classes.find((c) => c.id === student?.classId);
+      const now = new Date().toISOString();
+      const created: FeeAccount = {
+        id: generateId(),
+        sessionId: currentSession.id,
+        studentId,
+        totalApplicableFee: applicableFee ?? cls?.defaultFee ?? currentSession.defaultAnnualFee,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setDb((prev) => ({
+        ...prev,
+        feeAccounts: [...prev.feeAccounts, created],
+      }));
+      return created;
+    },
+    [db.feeAccounts, db.students, db.classes, currentSession]
+  );
+
+  const updateApplicableFee = useCallback(
+    (studentId: string, totalApplicableFee: number, notes?: string) => {
+      if (!Number.isFinite(totalApplicableFee) || totalApplicableFee < 0) {
+        return { ok: false, error: 'Applicable fee cannot be negative.' };
+      }
+      const now = new Date().toISOString();
+      setDb((prev) => {
+        const existing = prev.feeAccounts.find(
+          (f) => f.sessionId === currentSession.id && f.studentId === studentId
+        );
+        const accounts = existing
+          ? prev.feeAccounts.map((f) =>
+              f.id === existing.id ? { ...f, totalApplicableFee, notes: notes ?? f.notes, updatedAt: now } : f
+            )
+          : [
+              ...prev.feeAccounts,
+              {
+                id: generateId(),
+                sessionId: currentSession.id,
+                studentId,
+                totalApplicableFee,
+                notes,
+                createdAt: now,
+                updatedAt: now,
+              },
+            ];
+        return {
+          ...prev,
+          feeAccounts: accounts,
+          auditLogs: appendAudit(prev.auditLogs, 'UPDATE_APPLICABLE_FEE', 'fee_account', studentId, { totalApplicableFee }),
+        };
+      });
+      notify('success', 'Fee account updated', 'Ranking eligibility recalculated automatically.');
+      return { ok: true };
+    },
+    [currentSession, notify]
+  );
+
+  const recordFeePayment = useCallback(
+    (input: {
+      studentId: string;
+      amount: number;
+      paymentDate: string;
+      paymentMethod: PaymentMethod;
+      notes?: string;
+      allowOverpayment?: boolean;
+    }) => {
+      if (!Number.isFinite(input.amount) || input.amount <= 0) {
+        return { ok: false, error: 'Payment amount must be greater than zero.' };
+      }
+      const student = db.students.find((s) => s.id === input.studentId);
+      if (!student) return { ok: false, error: 'Student not found.' };
+      const cls = db.classes.find((c) => c.id === student.classId);
+
+      const existingAccount = db.feeAccounts.find(
+        (f) => f.sessionId === currentSession.id && f.studentId === input.studentId
+      );
+      const totalApplicable = existingAccount?.totalApplicableFee ?? cls?.defaultFee ?? currentSession.defaultAnnualFee;
+      const paidSoFar = existingAccount
+        ? db.feePayments.filter((p) => p.feeAccountId === existingAccount.id).reduce((sum, p) => sum + p.amount, 0)
+        : 0;
+      const waivedSoFar = existingAccount
+        ? db.feeWaivers.filter((w) => w.feeAccountId === existingAccount.id && w.status === 'approved').reduce((sum, w) => sum + w.amount, 0)
+        : 0;
+      const outstanding = Math.max(0, totalApplicable - paidSoFar - waivedSoFar);
+
+      if (!input.allowOverpayment && input.amount > outstanding + 0.001) {
+        return {
+          ok: false,
+          error: `Payment (${input.amount}) exceeds outstanding balance (${outstanding.toFixed(2)}). Check "Allow overpayment" only with admin approval.`,
+        };
+      }
+
+      const now = new Date().toISOString();
+      const accountId = existingAccount?.id ?? generateId();
+      const payment: FeePayment = {
+        id: generateId(),
+        feeAccountId: accountId,
+        sessionId: currentSession.id,
+        studentId: input.studentId,
+        receiptNumber: generateReceiptNumber(db.feePayments.length + 1),
+        amount: input.amount,
+        paymentDate: input.paymentDate,
+        paymentMethod: input.paymentMethod,
+        entryType: 'payment',
+        notes: input.notes?.trim(),
+        createdAt: now,
+      };
+
+      setDb((prev) => ({
+        ...prev,
+        feeAccounts: existingAccount
+          ? prev.feeAccounts
+          : [
+              ...prev.feeAccounts,
+              {
+                id: accountId,
+                sessionId: currentSession.id,
+                studentId: input.studentId,
+                totalApplicableFee: totalApplicable,
+                createdAt: now,
+                updatedAt: now,
+              },
+            ],
+        feePayments: [payment, ...prev.feePayments],
+        auditLogs: appendAudit(prev.auditLogs, 'RECORD_FEE_PAYMENT', 'fee_payment', payment.id, {
+          receiptNumber: payment.receiptNumber,
+          studentId: input.studentId,
+          amount: input.amount,
+        }),
+      }));
+      notify('success', 'Payment recorded', `Receipt ${payment.receiptNumber} generated. Class rankings updated automatically.`);
+      return { ok: true, payment };
+    },
+    [db.students, db.classes, db.feeAccounts, db.feePayments, db.feeWaivers, currentSession, notify]
+  );
+
+  const recordPaymentCorrection = useCallback(
+    (originalPaymentId: string, reason: string) => {
+      const original = db.feePayments.find((p) => p.id === originalPaymentId);
+      if (!original) return { ok: false, error: 'Original payment not found.' };
+      if (original.amount <= 0) return { ok: false, error: 'Only positive payments can be reversed.' };
+      const alreadyReversed = db.feePayments.some((p) => p.correctsPaymentId === originalPaymentId);
+      if (alreadyReversed) return { ok: false, error: 'This payment has already been reversed.' };
+
+      const reversal: FeePayment = {
+        id: generateId(),
+        feeAccountId: original.feeAccountId,
+        sessionId: original.sessionId,
+        studentId: original.studentId,
+        receiptNumber: `REV-${original.receiptNumber}`,
+        amount: -original.amount,
+        paymentDate: new Date().toISOString().slice(0, 10),
+        paymentMethod: original.paymentMethod,
+        entryType: 'reversal',
+        correctsPaymentId: original.id,
+        notes: `Reversal: ${reason.trim()}`,
+        createdAt: new Date().toISOString(),
+      };
+
+      setDb((prev) => ({
+        ...prev,
+        feePayments: [reversal, ...prev.feePayments],
+        auditLogs: appendAudit(prev.auditLogs, 'REVERSE_FEE_PAYMENT', 'fee_payment', reversal.id, {
+          originalPaymentId,
+          reason,
+        }),
+      }));
+      notify('warning', 'Payment reversed', 'Original entry preserved in audit history. Rankings recalculated.');
+      return { ok: true };
+    },
+    [db.feePayments, notify]
+  );
+
+  const addFeeWaiver = useCallback(
+    (input: { studentId: string; amount: number; reason: string; approvedDate: string; notes?: string }) => {
+      if (!Number.isFinite(input.amount) || input.amount <= 0) {
+        return { ok: false, error: 'Waiver amount must be greater than zero.' };
+      }
+      if (!input.reason.trim()) return { ok: false, error: 'Waiver reason is required.' };
+      const existingAccount = db.feeAccounts.find(
+        (f) => f.sessionId === currentSession.id && f.studentId === input.studentId
+      );
+      const student = db.students.find((s) => s.id === input.studentId);
+      const cls = db.classes.find((c) => c.id === student?.classId);
+      const now = new Date().toISOString();
+      const accountId = existingAccount?.id ?? generateId();
+
+      const waiver: FeeWaiver = {
+        id: generateId(),
+        feeAccountId: accountId,
+        sessionId: currentSession.id,
+        studentId: input.studentId,
+        amount: input.amount,
+        reason: input.reason.trim(),
+        approvedDate: input.approvedDate,
+        status: 'approved',
+        notes: input.notes?.trim(),
+        createdAt: now,
+      };
+
+      setDb((prev) => ({
+        ...prev,
+        feeAccounts: existingAccount
+          ? prev.feeAccounts
+          : [
+              ...prev.feeAccounts,
+              {
+                id: accountId,
+                sessionId: currentSession.id,
+                studentId: input.studentId,
+                totalApplicableFee: cls?.defaultFee ?? currentSession.defaultAnnualFee,
+                createdAt: now,
+                updatedAt: now,
+              },
+            ],
+        feeWaivers: [waiver, ...prev.feeWaivers],
+        auditLogs: appendAudit(prev.auditLogs, 'APPROVE_FEE_WAIVER', 'fee_waiver', waiver.id, {
+          studentId: input.studentId,
+          amount: input.amount,
+          reason: input.reason,
+        }),
+      }));
+      notify('success', 'Fee waiver approved', 'Fee balance and official class rankings updated.');
+      return { ok: true };
+    },
+    [db.feeAccounts, db.students, db.classes, currentSession, notify]
+  );
+
+  const revokeFeeWaiver = useCallback(
+    (waiverId: string) => {
+      setDb((prev) => ({
+        ...prev,
+        feeWaivers: prev.feeWaivers.map((w) => (w.id === waiverId ? { ...w, status: 'revoked' } : w)),
+        auditLogs: appendAudit(prev.auditLogs, 'REVOKE_FEE_WAIVER', 'fee_waiver', waiverId),
+      }));
+      notify('info', 'Fee waiver revoked', 'Rankings recalculated.');
+    },
+    [notify]
+  );
+
+  const exportBackupJson = useCallback(() => {
+    const now = new Date().toISOString();
+    const payload = {
+      format: 'ASWJ_MAKTAB_BACKUP_V1',
+      exportedAt: now,
+      organization: db.settings.organizationName,
+      data: db,
+    };
+    setDb((prev) => ({
+      ...prev,
+      settings: { ...prev.settings, lastBackupAt: now, updatedAt: now },
+      auditLogs: appendAudit(prev.auditLogs, 'EXPORT_BACKUP', 'backup', null, { exportedAt: now }),
+    }));
+    return JSON.stringify(payload, null, 2);
+  }, [db]);
+
+  const restoreBackupJson = useCallback(
+    (jsonText: string) => {
+      try {
+        const parsed = JSON.parse(jsonText);
+        const candidate: PortalDatabase = parsed?.data ?? parsed;
+        if (
+          !candidate ||
+          !candidate.settings ||
+          !Array.isArray(candidate.sessions) ||
+          !Array.isArray(candidate.classes) ||
+          !Array.isArray(candidate.students) ||
+          !Array.isArray(candidate.feePayments)
+        ) {
+          return { ok: false, error: 'Invalid backup structure. Required Maktab tables are missing.' };
+        }
+        setDb(candidate);
+        const targetSession = candidate.sessions.find((s) => s.isCurrent)?.id ?? candidate.sessions[0]?.id;
+        if (targetSession) setActiveSessionId(targetSession);
+        notify('success', 'Backup restored successfully', `${candidate.students.length} students restored.`);
+        return {
+          ok: true,
+          stats: {
+            sessions: candidate.sessions.length,
+            classes: candidate.classes.length,
+            students: candidate.students.length,
+            payments: candidate.feePayments.length,
+            subjects: candidate.subjects.length,
+          },
+        };
+      } catch {
+        return { ok: false, error: 'Could not parse backup JSON file.' };
+      }
+    },
+    [notify]
+  );
+
+  const resetPortalData = useCallback(() => {
+    const fresh = createInitialDatabase();
+    setDb(fresh);
+    setActiveSessionId(fresh.sessions[0].id);
+    notify('info', 'Portal reset to clean state');
+  }, [notify]);
+
+  const value = useMemo<PortalContextValue>(
+    () => ({
+      db,
+      currentSession,
+      activeSessionId,
+      setActiveSessionId,
+      isSupabaseConnected: isSupabaseConfigured,
+      storageMode: isSupabaseConfigured ? 'supabase' : 'local',
+      toasts,
+      dismissToast,
+      notify,
+      getClassResults,
+      getAllSessionResults,
+      updateSettings,
+      createSession,
+      updateSession,
+      setCurrentSession,
+      addClass,
+      updateClass,
+      toggleArchiveClass,
+      addStudent,
+      updateStudent,
+      transferStudent,
+      archiveStudent,
+      addAttendancePeriod,
+      updateAttendancePeriod,
+      deleteAttendancePeriod,
+      addHoliday,
+      deleteHoliday,
+      upsertAttendanceRecord,
+      addExamGroup,
+      deleteExamGroup,
+      addSubject,
+      updateSubject,
+      deleteSubject,
+      reorderSubject,
+      upsertStudentMark,
+      ensureFeeAccount,
+      updateApplicableFee,
+      recordFeePayment,
+      recordPaymentCorrection,
+      addFeeWaiver,
+      revokeFeeWaiver,
+      exportBackupJson,
+      restoreBackupJson,
+      resetPortalData,
+    }),
+    [
+      db,
+      currentSession,
+      activeSessionId,
+      toasts,
+      dismissToast,
+      notify,
+      getClassResults,
+      getAllSessionResults,
+      updateSettings,
+      createSession,
+      updateSession,
+      setCurrentSession,
+      addClass,
+      updateClass,
+      toggleArchiveClass,
+      addStudent,
+      updateStudent,
+      transferStudent,
+      archiveStudent,
+      addAttendancePeriod,
+      updateAttendancePeriod,
+      deleteAttendancePeriod,
+      addHoliday,
+      deleteHoliday,
+      upsertAttendanceRecord,
+      addExamGroup,
+      deleteExamGroup,
+      addSubject,
+      updateSubject,
+      deleteSubject,
+      reorderSubject,
+      upsertStudentMark,
+      ensureFeeAccount,
+      updateApplicableFee,
+      recordFeePayment,
+      recordPaymentCorrection,
+      addFeeWaiver,
+      revokeFeeWaiver,
+      exportBackupJson,
+      restoreBackupJson,
+      resetPortalData,
+    ]
+  );
+
+  return <PortalContext.Provider value={value}>{children}</PortalContext.Provider>;
+};
+
+export function usePortal(): PortalContextValue {
+  const ctx = useContext(PortalContext);
+  if (!ctx) throw new Error('usePortal must be used inside PortalProvider');
+  return ctx;
+}

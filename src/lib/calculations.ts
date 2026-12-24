@@ -1,0 +1,528 @@
+import type {
+  AcademicSession,
+  ApplicationSettings,
+  AttendancePeriod,
+  AttendanceRecord,
+  AttendanceSummary,
+  ComputedStudentResult,
+  ExamSummary,
+  FeeAccount,
+  FeePayment,
+  FeeStatus,
+  FeeSummary,
+  FeeWaiver,
+  GradeBoundary,
+  Holiday,
+  MaktabClass,
+  RankingBasis,
+  Student,
+  StudentMark,
+  Subject,
+  TieStrategy,
+} from '@/types/database';
+
+export function round2(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+export const MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+export const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+/**
+ * Returns the exact number of calendar days in a given (year, month) where month is 1..12.
+ * Correctly handles 30-day months, 31-day months, and leap-year Februaries.
+ */
+export function getCalendarDaysInMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+/**
+ * Computes exact working day breakdown for a month given weekly off days (0=Sun..6=Sat)
+ * and a list of holiday dates (YYYY-MM-DD). Holidays falling on a weekly off day are NOT double-counted.
+ */
+export function calculateMonthWorkingDays(
+  year: number,
+  month: number,
+  weeklyOffDays: number[],
+  holidays: Holiday[],
+  manualWorkingDays: number | null = null
+): {
+  calendarDays: number;
+  weeklyOffCount: number;
+  holidayCount: number;
+  calculatedWorkingDays: number;
+  effectiveWorkingDays: number;
+} {
+  const calendarDays = getCalendarDaysInMonth(year, month);
+  const offSet = new Set(weeklyOffDays);
+
+  const monthPrefix = `${year}-${String(month).padStart(2, '0')}-`;
+  const holidayDatesInMonth = new Set(
+    holidays
+      .filter((h) => h.holidayDate.startsWith(monthPrefix))
+      .map((h) => h.holidayDate)
+  );
+
+  let weeklyOffCount = 0;
+  let effectiveHolidayCount = 0;
+
+  for (let day = 1; day <= calendarDays; day++) {
+    const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+    const dateStr = `${monthPrefix}${String(day).padStart(2, '0')}`;
+    if (offSet.has(weekday)) {
+      weeklyOffCount++;
+    } else if (holidayDatesInMonth.has(dateStr)) {
+      effectiveHolidayCount++;
+    }
+  }
+
+  const calculatedWorkingDays = Math.max(0, calendarDays - weeklyOffCount - effectiveHolidayCount);
+  const effectiveWorkingDays =
+    manualWorkingDays !== null && Number.isFinite(manualWorkingDays)
+      ? Math.max(0, Math.min(calendarDays, Math.round(manualWorkingDays)))
+      : calculatedWorkingDays;
+
+  return {
+    calendarDays,
+    weeklyOffCount,
+    holidayCount: effectiveHolidayCount,
+    calculatedWorkingDays,
+    effectiveWorkingDays,
+  };
+}
+
+export function getEffectiveWorkingDays(period: AttendancePeriod): number {
+  if (period.manualWorkingDays !== null && Number.isFinite(period.manualWorkingDays)) {
+    return Math.max(0, period.manualWorkingDays);
+  }
+  return Math.max(0, period.calculatedWorkingDays);
+}
+
+/**
+ * Validates a monthly present-days entry against working days.
+ */
+export function validatePresentDays(
+  presentDays: number | null,
+  workingDays: number
+): string | null {
+  if (presentDays === null) return null; // Missing is allowed and tracked
+  if (!Number.isFinite(presentDays)) return 'Enter a valid number.';
+  if (presentDays < 0) return 'Present days cannot be negative.';
+  if (presentDays > workingDays) {
+    return `Present days (${presentDays}) cannot exceed working days (${workingDays}).`;
+  }
+  return null;
+}
+
+/**
+ * Computes full attendance summary for a student across all session attendance periods.
+ */
+export function calculateAttendanceSummary(
+  studentId: string,
+  periods: AttendancePeriod[],
+  records: AttendanceRecord[],
+  attendanceMaxMarks: number = 100
+): AttendanceSummary {
+  const sortedPeriods = [...periods].sort((a, b) => a.displayOrder - b.displayOrder);
+  const recordMap = new Map(
+    records
+      .filter((r) => r.studentId === studentId)
+      .map((r) => [r.attendancePeriodId, r])
+  );
+
+  let totalWorkingDays = 0;
+  let totalPresentDays = 0;
+  let enteredPeriodsCount = 0;
+
+  const breakdown = sortedPeriods.map((period) => {
+    const workingDays = getEffectiveWorkingDays(period);
+    const rec = recordMap.get(period.id);
+    const presentDays = rec && rec.presentDays !== null && Number.isFinite(rec.presentDays)
+      ? rec.presentDays
+      : null;
+
+    totalWorkingDays += workingDays;
+    if (presentDays !== null) {
+      totalPresentDays += presentDays;
+      enteredPeriodsCount++;
+    }
+
+    return {
+      periodId: period.id,
+      label: period.label,
+      year: period.year,
+      month: period.month,
+      workingDays,
+      presentDays,
+      absentDays: presentDays !== null ? round2(Math.max(0, workingDays - presentDays)) : null,
+    };
+  });
+
+  const totalAbsentDays = round2(Math.max(0, totalWorkingDays - totalPresentDays));
+  const attendancePercentage =
+    totalWorkingDays > 0 ? round2((totalPresentDays / totalWorkingDays) * 100) : 0;
+  const attendanceMarks =
+    totalWorkingDays > 0
+      ? round2((totalPresentDays / totalWorkingDays) * attendanceMaxMarks)
+      : 0;
+
+  const hasMissingEntries =
+    sortedPeriods.length > 0 && enteredPeriodsCount < sortedPeriods.length;
+
+  return {
+    totalWorkingDays: round2(totalWorkingDays),
+    totalPresentDays: round2(totalPresentDays),
+    totalAbsentDays,
+    attendancePercentage,
+    attendanceMarks,
+    attendanceMaxMarks: round2(attendanceMaxMarks),
+    enteredPeriodsCount,
+    totalPeriodsCount: sortedPeriods.length,
+    hasMissingEntries,
+    breakdown,
+  };
+}
+
+/**
+ * Validates obtained marks against subject max marks.
+ */
+export function validateObtainedMarks(
+  obtainedMarks: number | null,
+  maxMarks: number
+): string | null {
+  if (obtainedMarks === null) return null;
+  if (!Number.isFinite(obtainedMarks)) return 'Enter a valid number.';
+  if (obtainedMarks < 0) return 'Marks cannot be negative.';
+  if (obtainedMarks > maxMarks) {
+    return `Marks (${obtainedMarks}) cannot exceed maximum marks (${maxMarks}).`;
+  }
+  return null;
+}
+
+/**
+ * Returns active subjects applicable to a given class & session.
+ */
+export function getApplicableSubjects(
+  subjects: Subject[],
+  sessionId: string,
+  classId: string
+): Subject[] {
+  return subjects
+    .filter(
+      (s) =>
+        s.isActive &&
+        s.sessionId === sessionId &&
+        (!s.classId || s.classId === classId)
+    )
+    .sort((a, b) => a.displayOrder - b.displayOrder);
+}
+
+/**
+ * Computes examination summary for a student across applicable subjects.
+ */
+export function calculateExamSummary(
+  studentId: string,
+  applicableSubjects: Subject[],
+  marks: StudentMark[],
+  configuredExamMaxMarks: number = 200
+): ExamSummary {
+  const markMap = new Map(
+    marks.filter((m) => m.studentId === studentId).map((m) => [m.subjectId, m])
+  );
+
+  let examMaxMarks = 0;
+  let examObtained = 0;
+  let enteredSubjectsCount = 0;
+
+  const breakdown = applicableSubjects.map((subject) => {
+    const mark = markMap.get(subject.id);
+    const isAbsent = Boolean(mark?.isAbsent);
+    const obtainedMarks =
+      isAbsent
+        ? 0
+        : mark && mark.obtainedMarks !== null && Number.isFinite(mark.obtainedMarks)
+          ? mark.obtainedMarks
+          : null;
+
+    examMaxMarks += subject.maxMarks;
+    if (obtainedMarks !== null) {
+      examObtained += obtainedMarks;
+      enteredSubjectsCount++;
+    }
+
+    return {
+      subjectId: subject.id,
+      subjectName: subject.name,
+      groupId: subject.groupId,
+      maxMarks: subject.maxMarks,
+      obtainedMarks,
+      isAbsent,
+      passMarks: subject.passMarks ?? null,
+    };
+  });
+
+  const roundedMax = round2(examMaxMarks);
+  const roundedObtained = round2(examObtained);
+  const examPercentage = roundedMax > 0 ? round2((roundedObtained / roundedMax) * 100) : 0;
+  const hasMaxMarksMismatch =
+    applicableSubjects.length > 0 && Math.abs(roundedMax - configuredExamMaxMarks) > 0.01;
+  const hasMissingMarks =
+    applicableSubjects.length === 0 || enteredSubjectsCount < applicableSubjects.length;
+
+  return {
+    examObtained: roundedObtained,
+    examMaxMarks: roundedMax,
+    configuredExamMaxMarks: round2(configuredExamMaxMarks),
+    examPercentage,
+    hasMaxMarksMismatch,
+    enteredSubjectsCount,
+    totalSubjectsCount: applicableSubjects.length,
+    hasMissingMarks,
+    breakdown,
+  };
+}
+
+/**
+ * Computes fee summary for a student's fee account in a session.
+ * Formula: Outstanding Fee = Total Applicable Fee - Total Paid - Approved Waiver.
+ */
+export function calculateFeeSummary(
+  feeAccount: FeeAccount | undefined,
+  payments: FeePayment[],
+  waivers: FeeWaiver[],
+  defaultApplicableFee: number = 0
+): FeeSummary {
+  const totalApplicableFee = round2(feeAccount?.totalApplicableFee ?? defaultApplicableFee);
+  const accountPayments = feeAccount
+    ? payments.filter((p) => p.feeAccountId === feeAccount.id)
+    : [];
+  const accountWaivers = feeAccount
+    ? waivers.filter((w) => w.feeAccountId === feeAccount.id && w.status === 'approved')
+    : [];
+
+  const totalPaid = round2(accountPayments.reduce((sum, p) => sum + p.amount, 0));
+  const totalWaived = round2(accountWaivers.reduce((sum, w) => sum + w.amount, 0));
+  const rawOutstanding = round2(totalApplicableFee - totalPaid - totalWaived);
+  const outstandingFee = Math.max(0, rawOutstanding);
+
+  let status: FeeStatus;
+  if (outstandingFee <= 0 && totalWaived > 0 && totalPaid < totalApplicableFee) {
+    status = 'WAIVED';
+  } else if (outstandingFee <= 0) {
+    status = 'CLEARED';
+  } else if (totalPaid > 0 || totalWaived > 0) {
+    status = 'PARTIALLY_PAID';
+  } else {
+    status = 'DUE';
+  }
+
+  return {
+    feeAccountId: feeAccount?.id,
+    totalApplicableFee,
+    totalPaid,
+    totalWaived,
+    outstandingFee,
+    status,
+    paymentCount: accountPayments.length,
+  };
+}
+
+export function isFeeClearedOrWaived(status: FeeStatus): boolean {
+  return status === 'CLEARED' || status === 'WAIVED';
+}
+
+export function resolveGrade(
+  percentage: number,
+  boundaries: GradeBoundary[]
+): { grade: string; remarks: string } {
+  const sorted = [...boundaries].sort((a, b) => b.minPercentage - a.minPercentage);
+  for (const b of sorted) {
+    if (percentage >= b.minPercentage) {
+      return { grade: b.grade, remarks: b.remarks };
+    }
+  }
+  return { grade: 'F', remarks: 'Needs Improvement' };
+}
+
+function getRankingMetric(result: ComputedStudentResult, basis: RankingBasis): number {
+  switch (basis) {
+    case 'exam_total':
+      return result.exam.examObtained;
+    case 'percentage':
+      return result.percentage;
+    case 'grand_total':
+    default:
+      return result.grandTotal;
+  }
+}
+
+/**
+ * Central eligibility-based ranking engine for a single class and session.
+ * Academic marks are ALWAYS preserved regardless of fee status.
+ * Only students who are fee-cleared/waived AND have complete results receive an official rank.
+ * Supports competition (1, 2, 2, 4), dense (1, 2, 2, 3), and ordinal (1, 2, 3, 4) tie handling.
+ */
+export function calculateClassResults(params: {
+  students: Student[];
+  maktabClass: MaktabClass;
+  session: AcademicSession;
+  settings: ApplicationSettings;
+  periods: AttendancePeriod[];
+  attendanceRecords: AttendanceRecord[];
+  subjects: Subject[];
+  studentMarks: StudentMark[];
+  feeAccounts: FeeAccount[];
+  feePayments: FeePayment[];
+  feeWaivers: FeeWaiver[];
+  tieStrategy?: TieStrategy;
+  rankingBasis?: RankingBasis;
+}): ComputedStudentResult[] {
+  const {
+    students,
+    maktabClass,
+    session,
+    settings,
+    periods,
+    attendanceRecords,
+    subjects,
+    studentMarks,
+    feeAccounts,
+    feePayments,
+    feeWaivers,
+  } = params;
+
+  const tieStrategy = params.tieStrategy ?? settings.rankingTieStrategy ?? 'competition';
+  const rankingBasis = params.rankingBasis ?? settings.rankingBasis ?? 'grand_total';
+
+  const classStudents = students.filter(
+    (s) =>
+      s.sessionId === session.id &&
+      s.classId === maktabClass.id &&
+      s.status !== 'archived' &&
+      s.status !== 'transferred'
+  );
+
+  const sessionPeriods = periods.filter((p) => p.sessionId === session.id);
+  const applicableSubjects = getApplicableSubjects(subjects, session.id, maktabClass.id);
+  const sessionAttendance = attendanceRecords.filter((r) => r.sessionId === session.id);
+  const sessionMarks = studentMarks.filter((m) => m.sessionId === session.id);
+  const sessionFeeAccounts = feeAccounts.filter((f) => f.sessionId === session.id);
+  const sessionFeePayments = feePayments.filter((p) => p.sessionId === session.id);
+  const sessionFeeWaivers = feeWaivers.filter((w) => w.sessionId === session.id);
+
+  const computed: ComputedStudentResult[] = classStudents.map((student) => {
+    const attendance = calculateAttendanceSummary(
+      student.id,
+      sessionPeriods,
+      sessionAttendance,
+      session.attendanceMaxMarks
+    );
+    const exam = calculateExamSummary(
+      student.id,
+      applicableSubjects,
+      sessionMarks,
+      session.examMaxMarks
+    );
+    const feeAccount = sessionFeeAccounts.find((f) => f.studentId === student.id);
+    const fee = calculateFeeSummary(
+      feeAccount,
+      sessionFeePayments,
+      sessionFeeWaivers,
+      maktabClass.defaultFee || session.defaultAnnualFee
+    );
+
+    const grandTotal = round2(exam.examObtained + attendance.attendanceMarks);
+    const effectiveExamMax = exam.examMaxMarks > 0 ? exam.examMaxMarks : session.examMaxMarks;
+    const grandMaxMarks = round2(effectiveExamMax + session.attendanceMaxMarks);
+    const percentage = grandMaxMarks > 0 ? round2((grandTotal / grandMaxMarks) * 100) : 0;
+
+    const { grade, remarks: gradeRemarks } = resolveGrade(percentage, settings.gradeBoundaries);
+    const isComplete = !exam.hasMissingMarks && !attendance.hasMissingEntries;
+    const isPass = isComplete && percentage >= session.passingPercentage;
+
+    const feeEligible = isFeeClearedOrWaived(fee.status);
+    let isRankingEligible = true;
+    let ineligibilityReason: string | null = null;
+
+    if (!feeEligible && !isComplete) {
+      isRankingEligible = false;
+      ineligibilityReason = 'Outstanding fee & incomplete marks/attendance';
+    } else if (!feeEligible) {
+      isRankingEligible = false;
+      ineligibilityReason = 'Not eligible for official class ranking due to outstanding fees.';
+    } else if (!isComplete) {
+      isRankingEligible = false;
+      ineligibilityReason = 'Incomplete examination marks or attendance entries.';
+    }
+
+    return {
+      student,
+      className: maktabClass.name,
+      attendance,
+      exam,
+      fee,
+      grandTotal,
+      grandMaxMarks,
+      percentage,
+      grade,
+      gradeRemarks,
+      isComplete,
+      isPass,
+      isRankingEligible,
+      ineligibilityReason,
+      officialRank: null,
+    };
+  });
+
+  // Sort eligible students strictly by ranking basis descending
+  const eligible = computed
+    .filter((r) => r.isRankingEligible)
+    .sort((a, b) => {
+      const diff = getRankingMetric(b, rankingBasis) - getRankingMetric(a, rankingBasis);
+      if (Math.abs(diff) > 0.001) return diff;
+      // Stable tie-breaker display order (doesn't change tied rank in competition/dense)
+      return a.student.rollNumber.localeCompare(b.student.rollNumber, undefined, { numeric: true });
+    });
+
+  let prevScore: number | null = null;
+  let prevRank = 0;
+
+  eligible.forEach((entry, index) => {
+    const score = round2(getRankingMetric(entry, rankingBasis));
+    if (tieStrategy === 'ordinal') {
+      entry.officialRank = index + 1;
+    } else if (tieStrategy === 'dense') {
+      if (prevScore === null || Math.abs(score - prevScore) > 0.001) {
+        prevRank = prevRank + 1;
+      }
+      entry.officialRank = prevRank;
+    } else {
+      // Default competition ranking: 1, 2, 2, 4
+      if (prevScore === null || Math.abs(score - prevScore) > 0.001) {
+        prevRank = index + 1;
+      }
+      entry.officialRank = prevRank;
+    }
+    prevScore = score;
+  });
+
+  // Return sorted by roll number for general table clarity (UI can sort by rank, score, etc.)
+  return computed.sort((a, b) =>
+    a.student.rollNumber.localeCompare(b.student.rollNumber, undefined, { numeric: true })
+  );
+}

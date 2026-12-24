@@ -4,12 +4,13 @@ import { ArrowLeft, Award, Printer, Save, Wallet } from 'lucide-react';
 import { usePortal } from '@/context/PortalContext';
 import { Badge, FeeStatusBadge } from '@/components/ui/Badge';
 import { calculateStandardizedTotals, validateStandardizedMarks } from '@/lib/maktabModel';
+import { getCurrentKolkataMonthKey, type FeePaymentMode } from '@/lib/feeMode';
 import { UMBRELLA_NAME } from '@/lib/seedData';
-import { formatCurrency, formatNumber } from '@/lib/utils';
+import { formatCurrency, formatDate, formatNumber } from '@/lib/utils';
 
 export const StudentProfilePage: React.FC = () => {
   const { studentId } = useParams<{ studentId: string }>();
-  const { db, currentSession, getClassResults, notify } = usePortal();
+  const { db, currentSession, getClassResults, updateStudent, notify } = usePortal();
 
   const student = db.students.find((s) => s.id === studentId);
   const [tab, setTab] = useState<'exams' | 'fees'>('exams');
@@ -26,10 +27,14 @@ export const StudentProfilePage: React.FC = () => {
   const [deeniyaatSyllabus, setDeeniyaatSyllabus] = useState('');
   const [formErrors, setFormErrors] = useState<string[]>([]);
 
-  // Auto-deduct preferences (UI scaffold synced cleanly)
-  const [autoDeduct, setAutoDeduct] = useState(false);
-  const [monthlyFee, setMonthlyFee] = useState('500');
-  const [deductDay, setDeductDay] = useState('1');
+  // 006 Fee Plan fields (synced to student record)
+  const [feeMode, setFeeMode] = useState<FeePaymentMode>(student?.feePaymentMode === 'auto' ? 'auto' : 'monthly');
+  const [monthlyFee, setMonthlyFee] = useState(String(student?.monthlyFeeAmount ?? 500));
+  const [autoStartMonth, setAutoStartMonth] = useState(student?.autoStartMonth || getCurrentKolkataMonthKey());
+  const [deductDay, setDeductDay] = useState(String(student?.autoDeductDay ?? 1));
+  const [pendingFrom, setPendingFrom] = useState(student?.feePendingFromDate || '');
+  const [pendingTill, setPendingTill] = useState(student?.feePendingTillDate || '');
+  const [legacyArrears, setLegacyArrears] = useState(String(student?.legacyArrearsAmount ?? 0));
 
   if (!student) {
     return (
@@ -242,26 +247,110 @@ export const StudentProfilePage: React.FC = () => {
           )}
 
           <div className="rounded-xl border border-cream-300 bg-cream-50 p-4 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="text-sm font-bold text-navy-900">Monthly Auto-Deduct (Internal Advance Ledger)</p>
+                <p className="text-sm font-bold text-navy-900">Fee Payment Mode (Monthly Base vs Auto-Collect)</p>
                 <p className="text-xs text-navy-500">
-                  Deducts monthly fee from the student's prepaid advance balance inside the portal — not an external bank/UPI AutoPay debit.
+                  Internal monthly ledger auto-posting (not bank/UPI AutoPay debit).
                 </p>
               </div>
-              <input type="checkbox" checked={autoDeduct} onChange={(e) => setAutoDeduct(e.target.checked)} className="h-5 w-5" />
-            </div>
-            {autoDeduct && (
-              <div className="grid grid-cols-2 gap-3 pt-2">
-                <div>
-                  <label className="label">Monthly Amount (INR)</label>
-                  <input type="number" min="0" value={monthlyFee} onChange={(e) => setMonthlyFee(e.target.value)} className="input" />
-                </div>
-                <div>
-                  <label className="label">Deduction Day (1–28)</label>
-                  <input type="number" min="1" max="28" value={deductDay} onChange={(e) => setDeductDay(e.target.value)} className="input" />
-                </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setFeeMode('monthly')}
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-bold ${
+                    feeMode === 'monthly' ? 'bg-navy-800 text-gold-300 border-navy-800' : 'bg-white text-navy-600 border-cream-300'
+                  }`}
+                >
+                  Monthly Base
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFeeMode('auto')}
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-bold ${
+                    feeMode === 'auto' ? 'bg-emerald-700 text-white border-emerald-700' : 'bg-white text-navy-600 border-cream-300'
+                  }`}
+                >
+                  Auto-Collect
+                </button>
               </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
+              <div>
+                <label className="label">Monthly Fee (INR)</label>
+                <input type="number" min="0" value={monthlyFee} onChange={(e) => setMonthlyFee(e.target.value)} className="input" />
+              </div>
+              {feeMode === 'monthly' ? (
+                <>
+                  <div>
+                    <label className="label">Pending From</label>
+                    <input type="date" value={pendingFrom} onChange={(e) => setPendingFrom(e.target.value)} className="input" />
+                  </div>
+                  <div>
+                    <label className="label">Pending Till</label>
+                    <input type="date" value={pendingTill} onChange={(e) => setPendingTill(e.target.value)} className="input" />
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div>
+                    <label className="label">Auto Start Month</label>
+                    <input type="month" value={autoStartMonth} onChange={(e) => setAutoStartMonth(e.target.value)} className="input" />
+                  </div>
+                  <div>
+                    <label className="label">Collection Day (1–28)</label>
+                    <input type="number" min="1" max="28" value={deductDay} onChange={(e) => setDeductDay(e.target.value)} className="input" />
+                  </div>
+                </>
+              )}
+            </div>
+
+            {feeMode === 'auto' && (
+              <div className="sm:w-1/3">
+                <label className="label">Legacy Arrears (Optional INR)</label>
+                <input type="number" min="0" value={legacyArrears} onChange={(e) => setLegacyArrears(e.target.value)} className="input" />
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                updateStudent(student.id, {
+                  feePaymentMode: feeMode,
+                  monthlyFeeAmount: monthlyFee.trim() === '' ? null : Number(monthlyFee),
+                  autoStartMonth: feeMode === 'auto' ? autoStartMonth : null,
+                  autoDeductDay: Math.max(1, Math.min(28, Number(deductDay) || 1)),
+                  feePendingFromDate: feeMode === 'monthly' && pendingFrom ? pendingFrom : null,
+                  feePendingTillDate: feeMode === 'monthly' && pendingTill ? pendingTill : null,
+                  legacyArrearsAmount: feeMode === 'auto' ? Math.max(0, Number(legacyArrears) || 0) : 0,
+                });
+              }}
+              className="btn-gold py-2 text-xs"
+            >
+              <Save className="h-3.5 w-3.5" /> Save Fee Plan
+            </button>
+          </div>
+
+          <div className="space-y-2">
+            <p className="text-xs font-bold uppercase text-navy-500">Recent Payment History</p>
+            {db.feePayments.filter((p) => p.studentId === student.id).length === 0 ? (
+              <p className="text-xs text-navy-400">No payments recorded yet.</p>
+            ) : (
+              db.feePayments
+                .filter((p) => p.studentId === student.id)
+                .map((p) => (
+                  <div key={p.id} className="flex items-center justify-between rounded-xl border border-cream-200 bg-white px-4 py-2 text-xs">
+                    <div>
+                      <span className="font-mono font-bold text-navy-800">{p.receiptNumber}</span>
+                      <span className="ml-2 text-navy-500">{formatDate(p.paymentDate)}</span>
+                      <Badge variant={p.entrySource === 'auto_deduct' ? 'green' : 'gold'} className="ml-2">
+                        {p.entrySource === 'auto_deduct' ? 'Auto' : 'Manual'}
+                      </Badge>
+                    </div>
+                    <span className="font-extrabold text-emerald-700">{formatCurrency(p.amount)}</span>
+                  </div>
+                ))
             )}
           </div>
 

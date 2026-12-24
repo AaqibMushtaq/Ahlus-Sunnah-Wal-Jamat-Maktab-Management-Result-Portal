@@ -59,4 +59,57 @@ describe('Backup & Restore Validation (V2)', () => {
     expect(validated.bundle?.checksumValid).toBeNull();
     expect(validated.warnings.length).toBeGreaterThan(0);
   });
+
+  it('round-trips all 006 fee mode fields and covered dates with valid checksum', () => {
+    const db = createInitialDatabase();
+    db.students.push({
+      id: 'st-006',
+      studentCode: 'ASWJ-2026-0006',
+      rollNumber: '6',
+      fullName: 'Ikhlas Riyaz',
+      fatherName: 'Riyaz Ahmad',
+      classId: db.classes[0].id,
+      sessionId: db.sessions[0].id,
+      admissionDate: '2026-09-01',
+      quranProgress: 'Nazra',
+      status: 'active',
+      feePaymentMode: 'auto',
+      monthlyFeeAmount: 200,
+      autoStartMonth: '2026-12',
+      autoDeductDay: 1,
+      feePendingFromDate: null,
+      feePendingTillDate: null,
+      legacyArrearsAmount: 0,
+      createdAt: '2026-09-01T00:00:00Z',
+      updatedAt: '2026-09-01T00:00:00Z',
+    });
+    db.feePayments.push({
+      id: 'fp-006',
+      feeAccountId: 'fa-006',
+      sessionId: db.sessions[0].id,
+      studentId: 'st-006',
+      receiptNumber: 'AUTO-202612-ASWJ-2026-0006',
+      amount: 200,
+      paymentDate: '2026-12-01',
+      paymentMethod: 'other',
+      entryType: 'payment',
+      entrySource: 'auto_deduct',
+      feeMonth: '2026-12',
+      coveredFromDate: '2026-12-01',
+      coveredTillDate: '2026-12-31',
+      createdAt: '2026-12-01T00:00:00Z',
+    });
+
+    const bundle = buildBackupBundle(db, '2026-12-24T12:00:00Z', {
+      scope: 'single_maktab',
+      maktabId: 'maktab-lone-masjid',
+    });
+    const validated = validateBackupJson(JSON.stringify(bundle));
+    expect(validated.ok).toBe(true);
+    expect(validated.bundle?.checksumValid).toBe(true);
+    expect(validated.bundle?.data.students[0].feePaymentMode).toBe('auto');
+    expect(validated.bundle?.data.students[0].autoStartMonth).toBe('2026-12');
+    expect(validated.bundle?.data.feePayments[0].entrySource).toBe('auto_deduct');
+    expect(validated.bundle?.data.feePayments[0].coveredFromDate).toBe('2026-12-01');
+  });
 });

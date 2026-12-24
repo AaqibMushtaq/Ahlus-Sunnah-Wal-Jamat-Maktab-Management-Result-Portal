@@ -34,7 +34,15 @@ export const ExpensesPage: React.FC = () => {
   const manualFeesThisMonth = useMemo(
     () =>
       db.feePayments
-        .filter((p) => p.sessionId === currentSession?.id && p.paymentDate.startsWith(monthKey))
+        .filter((p) => p.sessionId === currentSession?.id && p.paymentDate.startsWith(monthKey) && p.entrySource !== 'auto_deduct')
+        .reduce((sum, p) => sum + p.amount, 0),
+    [db.feePayments, currentSession, monthKey]
+  );
+
+  const autoFeesThisMonth = useMemo(
+    () =>
+      db.feePayments
+        .filter((p) => p.sessionId === currentSession?.id && p.paymentDate.startsWith(monthKey) && p.entrySource === 'auto_deduct')
         .reduce((sum, p) => sum + p.amount, 0),
     [db.feePayments, currentSession, monthKey]
   );
@@ -43,11 +51,11 @@ export const ExpensesPage: React.FC = () => {
     () =>
       calculateMonthlyFinanceSummary({
         manualFees: manualFeesThisMonth,
-        autoDeductFees: 0,
+        autoDeductFees: autoFeesThisMonth,
         expenses,
         monthKey,
       }),
-    [manualFeesThisMonth, expenses, monthKey]
+    [manualFeesThisMonth, autoFeesThisMonth, expenses, monthKey]
   );
 
   const monthExpenses = expenses.filter((e) => e.monthKey === monthKey);
@@ -125,7 +133,13 @@ export const ExpensesPage: React.FC = () => {
 
       {/* KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <StatCard label="Fees Collected" value={formatCurrency(summary.feeCollectedTotal)} subtitle={`Manual + Auto (${monthKey})`} icon={TrendingUp} accent="green" />
+        <StatCard
+          label="Fees Collected"
+          value={formatCurrency(summary.feeCollectedTotal)}
+          subtitle={`Manual ${formatCurrency(summary.feeCollectedManual)} • Auto ${formatCurrency(summary.feeCollectedAuto)}`}
+          icon={TrendingUp}
+          accent="green"
+        />
         <StatCard label="Active Expenses" value={formatCurrency(summary.expenseTotal)} subtitle="Voided items excluded" icon={TrendingDown} accent="red" />
         <StatCard label="Net Balance" value={formatCurrency(summary.netBalance)} subtitle={summary.netBalance >= 0 ? 'Surplus' : 'Deficit'} icon={Wallet} accent={summary.netBalance >= 0 ? 'gold' : 'red'} />
         <StatCard label="Expense Entries" value={monthExpenses.length} subtitle="Auditable void-only ledger" icon={Receipt} accent="navy" />

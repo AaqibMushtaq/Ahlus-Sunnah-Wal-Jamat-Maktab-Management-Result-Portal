@@ -39,16 +39,24 @@ export const SuperAdminPage: React.FC = () => {
     const pending = maktabs.filter((m) => m.status === 'pending').length;
     const totalCollected = allResults.reduce((s, r) => s + r.fee.totalPaid, 0);
     const totalDues = allResults.reduce((s, r) => s + r.fee.outstandingFee, 0);
+    const manualCollected = db.feePayments
+      .filter((p) => p.entrySource !== 'auto_deduct')
+      .reduce((s, p) => s + p.amount, 0);
+    const autoCollected = db.feePayments
+      .filter((p) => p.entrySource === 'auto_deduct')
+      .reduce((s, p) => s + p.amount, 0);
     return {
       totalMaktabs: maktabs.length,
       active,
       pending,
       totalStudents: allResults.length,
       totalCollected,
+      manualCollected,
+      autoCollected,
       totalDues,
       pendingUsers: pendingRequests.filter((p) => p.status === 'pending').length,
     };
-  }, [maktabs, allResults, pendingRequests]);
+  }, [maktabs, allResults, pendingRequests, db.feePayments]);
 
   const handleAddMaktab = (e: React.FormEvent) => {
     e.preventDefault();
@@ -127,7 +135,7 @@ export const SuperAdminPage: React.FC = () => {
         <StatCard
           label="Fees Collected"
           value={formatCurrency(totals.totalCollected)}
-          subtitle={`Outstanding: ${formatCurrency(totals.totalDues)}`}
+          subtitle={`Manual ${formatCurrency(totals.manualCollected)} • Auto ${formatCurrency(totals.autoCollected)} • Due ${formatCurrency(totals.totalDues)}`}
           icon={Wallet}
           accent="green"
         />

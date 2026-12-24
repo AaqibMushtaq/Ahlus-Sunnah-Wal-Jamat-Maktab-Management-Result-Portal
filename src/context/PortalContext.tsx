@@ -28,7 +28,7 @@ import {
   validatePresentDays,
 } from '@/lib/calculations';
 import { buildAttendancePeriod, createInitialDatabase } from '@/lib/seedData';
-import { applySavedExamResultsToClassResults } from '@/lib/maktabModel';
+import { applySavedExamResultsToClassResults, sortClassesNaturally } from '@/lib/maktabModel';
 import { buildBackupBundle, validateBackupJson } from '@/lib/backup';
 import { computeIncomingAutoCollections, getCurrentKolkataMonthKey } from '@/lib/feeMode';
 import { isSupabaseConfigured } from '@/lib/supabase';
@@ -73,6 +73,7 @@ interface PortalContextValue {
   addClass: (input: { name: string; code: string; description: string; defaultFee: number }) => { ok: boolean; error?: string };
   updateClass: (id: string, patch: Partial<MaktabClass>) => { ok: boolean; error?: string };
   toggleArchiveClass: (id: string) => void;
+  deleteClass: (id: string, reassignToClassId?: string) => { ok: boolean; error?: string };
 
   // Students
   addStudent: (input: {
@@ -315,11 +316,16 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     (sessionId?: string): ComputedStudentResult[] => {
       const targetSessionId = sessionId ?? currentSession?.id;
       if (!targetSessionId) return [];
-      return db.classes
-        .filter((c) => !c.isArchived)
-        .flatMap((c) => getClassResults(c.id, targetSessionId));
+      const studentClassIds = new Set(
+        db.students
+          .filter((s) => s.sessionId === targetSessionId && s.status !== 'archived')
+          .map((s) => s.classId)
+      );
+      return sortClassesNaturally(
+        db.classes.filter((c) => !c.isArchived || studentClassIds.has(c.id))
+      ).flatMap((c) => getClassResults(c.id, targetSessionId));
     },
-    [db.classes, currentSession, getClassResults]
+    [db.classes, db.students, currentSession, getClassResults]
   );
 
   const updateSettings = useCallback(
@@ -485,10 +491,72 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (isSupabaseConfigured) {
         runLiveSync(prevSnapshot, () => liveSync.upsertClass(updated, 'TOGGLE_ARCHIVE_CLASS'), 'Archive class');
       } else {
-        notify('info', 'Class status updated');
+        notify('info', existing.isArchived ? 'Class restored' : 'Class archived');
       }
     },
     [db, notify, runLiveSync]
+  );
+
+  const deleteClass = useCallback(
+    (id: string, reassignToClassId?: string) => {
+      const existing = db.classes.find((c) => c.id === id);
+      if (!existing) return { ok: false, error: 'Class not found.' };
+
+      const assignedStudents = db.students.filter((s) => s.classId === id && s.status !== 'archived');
+      if (assignedStudents.length > 0 && !reassignToClassId) {
+        return {
+          ok: false,
+          error: `This class still has ${assignedStudents.length} student(s). Reassign them to another class or archive this class instead.`,
+        };
+      }
+
+      if (reassignToClassId) {
+        if (reassignToClassId === id) {
+          return { ok: false, error: 'Please select a different target class.' };
+        }
+        const targetClass = db.classes.find((c) => c.id === reassignToClassId);
+        if (!targetClass) {
+          return { ok: false, error: 'Selected target class does not exist.' };
+        }
+      }
+
+      const now = new Date().toISOString();
+      setDb((prev) => ({
+        ...prev,
+        classes: prev.classes.filter((c) => c.id !== id),
+        students: reassignToClassId
+          ? prev.students.map((s) =>
+              s.classId === id ? { ...s, classId: reassignToClassId, updatedAt: now } : s
+            )
+          : prev.students,
+        examResults: reassignToClassId
+          ? (prev.examResults ?? []).map((er) =>
+              er.classId === id ? { ...er, classId: reassignToClassId, updatedAt: now } : er
+            )
+          : prev.examResults,
+        auditLogs: appendAudit(
+          prev.auditLogs,
+          reassignToClassId ? 'REASSIGN_AND_DELETE_CLASS' : 'DELETE_CLASS',
+          'class',
+          id,
+          {
+            deletedClassName: existing.name,
+            reassignedCount: assignedStudents.length,
+            reassignToClassId: reassignToClassId ?? null,
+          }
+        ),
+      }));
+
+      notify(
+        'success',
+        'Class deleted',
+        reassignToClassId
+          ? `${assignedStudents.length} student(s) reassigned and "${existing.name}" removed.`
+          : `"${existing.name}" removed successfully.`
+      );
+      return { ok: true };
+    },
+    [db, notify]
   );
 
   const addStudent = useCallback(
@@ -1588,6 +1656,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       addClass,
       updateClass,
       toggleArchiveClass,
+      deleteClass,
       addStudent,
       updateStudent,
       transferStudent,
@@ -1636,6 +1705,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       addClass,
       updateClass,
       toggleArchiveClass,
+      deleteClass,
       addStudent,
       updateStudent,
       transferStudent,

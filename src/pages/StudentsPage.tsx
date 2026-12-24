@@ -16,6 +16,7 @@ import { usePortal } from '@/context/PortalContext';
 import { Modal } from '@/components/ui/Modal';
 import { Badge, FeeStatusBadge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/StatCard';
+import { isClassArchived, sortClassesNaturally } from '@/lib/maktabModel';
 import { formatDate } from '@/lib/utils';
 import type { Student } from '@/types/database';
 
@@ -55,7 +56,10 @@ export const StudentsPage: React.FC = () => {
   const [applicableFee, setApplicableFee] = useState('');
   const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
 
-  const activeClasses = db.classes.filter((c) => !c.isArchived);
+  const activeClasses = useMemo(
+    () => sortClassesNaturally(db.classes.filter((c) => !isClassArchived(c))),
+    [db.classes]
+  );
 
   useEffect(() => {
     if (searchParams.get('new') === '1') {

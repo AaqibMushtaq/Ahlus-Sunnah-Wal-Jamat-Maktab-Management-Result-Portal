@@ -1,18 +1,25 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Archive, Award, BookOpen, Edit3, Plus, RotateCcw, Users } from 'lucide-react';
+import { Archive, Award, BookOpen, Edit3, Plus, RotateCcw, Trash2, Users } from 'lucide-react';
 import { usePortal } from '@/context/PortalContext';
 import { Modal } from '@/components/ui/Modal';
 import { Badge } from '@/components/ui/Badge';
+import { isClassArchived, sortClassesNaturally, type ClassSortMode } from '@/lib/maktabModel';
 import { formatCurrency, formatNumber } from '@/lib/utils';
 import type { MaktabClass } from '@/types/database';
 
 export const ClassesPage: React.FC = () => {
-  const { db, addClass, updateClass, toggleArchiveClass, getClassResults, notify } = usePortal();
+  const { db, addClass, updateClass, toggleArchiveClass, deleteClass, getClassResults } = usePortal();
   const [searchParams, setSearchParams] = useSearchParams();
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<MaktabClass | null>(null);
   const [showArchived, setShowArchived] = useState(false);
+  const [sortMode, setSortMode] = useState<ClassSortMode>('natural');
+
+  // Safe Delete / Reassign modal state
+  const [deletingClass, setDeletingClass] = useState<MaktabClass | null>(null);
+  const [reassignTargetId, setReassignTargetId] = useState('');
+  const [deleteError, setDeleteError] = useState('');
 
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
@@ -48,6 +55,30 @@ export const ClassesPage: React.FC = () => {
     setModalOpen(true);
   };
 
+  const openDelete = (cls: MaktabClass) => {
+    setDeletingClass(cls);
+    setDeleteError('');
+    const candidates = sortClassesNaturally(
+      db.classes.filter((c) => c.id !== cls.id && !isClassArchived(c))
+    );
+    setReassignTargetId(candidates[0]?.id || '');
+  };
+
+  const handleConfirmDelete = () => {
+    if (!deletingClass) return;
+    const count = getClassResults(deletingClass.id).length;
+    if (count > 0 && !reassignTargetId) {
+      setDeleteError('Select a target class to reassign students, or archive this class instead.');
+      return;
+    }
+    const res = deleteClass(deletingClass.id, count > 0 ? reassignTargetId : undefined);
+    if (!res.ok) {
+      setDeleteError(res.error || 'Could not delete class.');
+      return;
+    }
+    setDeletingClass(null);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !code.trim()) {
@@ -76,7 +107,31 @@ export const ClassesPage: React.FC = () => {
     setModalOpen(false);
   };
 
-  const visibleClasses = db.classes.filter((c) => (showArchived ? true : !c.isArchived));
+  const archivedCount = useMemo(
+    () => db.classes.filter((c) => isClassArchived(c)).length,
+    [db.classes]
+  );
+
+  const studentCountsByClassId = useMemo(() => {
+    const counts: Record<string, number> = {};
+    db.classes.forEach((c) => {
+      counts[c.id] = getClassResults(c.id).length;
+    });
+    return counts;
+  }, [db.classes, getClassResults]);
+
+  const visibleClasses = useMemo(() => {
+    const filtered = db.classes.filter((c) => (showArchived ? true : !isClassArchived(c)));
+    return sortClassesNaturally(filtered, sortMode, studentCountsByClassId);
+  }, [db.classes, showArchived, sortMode, studentCountsByClassId]);
+
+  const deletingStudentCount = deletingClass ? studentCountsByClassId[deletingClass.id] ?? 0 : 0;
+  const reassignOptions = useMemo(() => {
+    if (!deletingClass) return [];
+    return sortClassesNaturally(
+      db.classes.filter((c) => c.id !== deletingClass.id && !isClassArchived(c))
+    );
+  }, [db.classes, deletingClass]);
 
   return (
     <div className="space-y-6">
@@ -87,10 +142,21 @@ export const ClassesPage: React.FC = () => {
             Manage Maktab classes. Every class maintains separate academic results and official rankings.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={sortMode}
+            onChange={(e) => setSortMode(e.target.value as ClassSortMode)}
+            className="input py-2 w-44 text-xs font-semibold"
+            aria-label="Sort classes"
+          >
+            <option value="natural">Class Order (1→N)</option>
+            <option value="name_asc">Name (A–Z)</option>
+            <option value="code_asc">Code</option>
+            <option value="students_desc">Most Students</option>
+          </select>
           <button onClick={() => setShowArchived((v) => !v)} className="btn-secondary">
             <Archive className="h-4 w-4" />
-            {showArchived ? 'Hide Archived' : 'Show Archived'}
+            {showArchived ? `Hide Archived (${archivedCount})` : `Show Archived (${archivedCount})`}
           </button>
           <button onClick={openCreate} className="btn-gold">
             <Plus className="h-4 w-4" /> Add Class
@@ -101,7 +167,6 @@ export const ClassesPage: React.FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
         {visibleClasses.map((cls) => {
           const results = getClassResults(cls.id);
-          const avgExam = results.length > 0 ? results.reduce((s, r) => s + r.exam.examPercentage, 0) / results.length : 0;
           const avgAtt = results.length > 0 ? results.reduce((s, r) => s + r.attendance.attendancePercentage, 0) / results.length : 0;
           const eligibleCount = results.filter((r) => r.isRankingEligible).length;
 
@@ -120,7 +185,7 @@ export const ClassesPage: React.FC = () => {
                       <span className="block text-xs font-semibold text-navy-400">{cls.code}</span>
                     </div>
                   </div>
-                  {cls.isArchived ? <Badge variant="slate">Archived</Badge> : <Badge variant="green">Active</Badge>}
+                  {isClassArchived(cls) ? <Badge variant="slate">Archived</Badge> : <Badge variant="green">Active</Badge>}
                 </div>
 
                 <p className="mt-3 text-xs text-navy-600 min-h-[32px]">
@@ -170,14 +235,18 @@ export const ClassesPage: React.FC = () => {
                     <Edit3 className="h-4 w-4" />
                   </button>
                   <button
-                    onClick={() => {
-                      toggleArchiveClass(cls.id);
-                      notify('info', cls.isArchived ? 'Class restored' : 'Class archived');
-                    }}
+                    onClick={() => toggleArchiveClass(cls.id)}
                     className="rounded-lg p-1.5 text-navy-600 hover:bg-cream-200"
-                    title={cls.isArchived ? 'Restore class' : 'Archive class'}
+                    title={isClassArchived(cls) ? 'Restore class' : 'Archive class'}
                   >
-                    {cls.isArchived ? <RotateCcw className="h-4 w-4" /> : <Archive className="h-4 w-4" />}
+                    {isClassArchived(cls) ? <RotateCcw className="h-4 w-4" /> : <Archive className="h-4 w-4" />}
+                  </button>
+                  <button
+                    onClick={() => openDelete(cls)}
+                    className="rounded-lg p-1.5 text-navy-500 hover:bg-red-50 hover:text-red-600"
+                    title="Delete class"
+                  >
+                    <Trash2 className="h-4 w-4" />
                   </button>
                 </div>
               </div>
@@ -186,6 +255,7 @@ export const ClassesPage: React.FC = () => {
         })}
       </div>
 
+      {/* Add / Edit Class Modal */}
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
@@ -217,6 +287,90 @@ export const ClassesPage: React.FC = () => {
             <button type="submit" className="btn-primary">{editing ? 'Save Changes' : 'Create Class'}</button>
           </div>
         </form>
+      </Modal>
+
+      {/* Safe Delete / Reassign Class Modal */}
+      <Modal
+        open={Boolean(deletingClass)}
+        onClose={() => setDeletingClass(null)}
+        title={deletingClass ? `Delete "${deletingClass.name}"` : 'Delete Class'}
+        subtitle={
+          deletingStudentCount > 0
+            ? `This class currently has ${deletingStudentCount} enrolled student(s).`
+            : 'This class has no enrolled students and can be safely removed.'
+        }
+      >
+        <div className="space-y-4">
+          {deleteError && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-700">
+              {deleteError}
+            </div>
+          )}
+
+          {deletingStudentCount > 0 ? (
+            <>
+              <p className="text-sm text-navy-700">
+                Choose a target class to reassign all <strong>{deletingStudentCount}</strong> student(s) (and their saved exam records), or archive this class instead to keep history intact.
+              </p>
+              <div>
+                <label className="label">Reassign Students To</label>
+                <select
+                  value={reassignTargetId}
+                  onChange={(e) => setReassignTargetId(e.target.value)}
+                  className="input"
+                >
+                  {reassignOptions.length === 0 ? (
+                    <option value="">No other active classes available</option>
+                  ) : (
+                    reassignOptions.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({c.code})
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+              <div className="flex flex-wrap justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setDeletingClass(null)} className="btn-secondary">
+                  Cancel
+                </button>
+                {deletingClass && !isClassArchived(deletingClass) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      toggleArchiveClass(deletingClass.id);
+                      setDeletingClass(null);
+                    }}
+                    className="btn-secondary"
+                  >
+                    <Archive className="h-4 w-4" /> Archive Instead
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleConfirmDelete}
+                  disabled={!reassignTargetId}
+                  className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                >
+                  <Trash2 className="h-4 w-4" /> Reassign &amp; Delete
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setDeletingClass(null)} className="btn-secondary">
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDelete}
+                className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-700"
+              >
+                <Trash2 className="h-4 w-4" /> Confirm Delete
+              </button>
+            </div>
+          )}
+        </div>
       </Modal>
     </div>
   );

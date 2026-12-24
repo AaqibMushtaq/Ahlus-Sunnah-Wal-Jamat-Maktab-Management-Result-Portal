@@ -30,13 +30,17 @@ import {
 import { usePortal } from '@/context/PortalContext';
 import { StatCard, EmptyState } from '@/components/ui/StatCard';
 import { Badge } from '@/components/ui/Badge';
+import { isClassArchived, sortClassesNaturally } from '@/lib/maktabModel';
 import { formatCurrency, formatNumber, ordinalSuffix } from '@/lib/utils';
 
 export const DashboardPage: React.FC = () => {
   const { db, currentSession, getAllSessionResults, getClassResults } = usePortal();
 
   const allResults = useMemo(() => getAllSessionResults(), [getAllSessionResults]);
-  const activeClasses = useMemo(() => db.classes.filter((c) => !c.isArchived), [db.classes]);
+  const activeClasses = useMemo(
+    () => sortClassesNaturally(db.classes.filter((c) => !isClassArchived(c))),
+    [db.classes]
+  );
 
   const metrics = useMemo(() => {
     const totalStudents = allResults.length;

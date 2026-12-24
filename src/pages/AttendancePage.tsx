@@ -10,6 +10,7 @@ import {
 import { Modal } from '@/components/ui/Modal';
 import { Badge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/StatCard';
+import { isClassArchived, sortClassesNaturally } from '@/lib/maktabModel';
 import { formatDate, formatNumber } from '@/lib/utils';
 
 export const AttendancePage: React.FC = () => {
@@ -25,7 +26,10 @@ export const AttendancePage: React.FC = () => {
     notify,
   } = usePortal();
 
-  const activeClasses = db.classes.filter((c) => !c.isArchived);
+  const activeClasses = useMemo(
+    () => sortClassesNaturally(db.classes.filter((c) => !isClassArchived(c))),
+    [db.classes]
+  );
   const [selectedClassId, setSelectedClassId] = useState(activeClasses[0]?.id || '');
   const [periodModalOpen, setPeriodModalOpen] = useState(false);
   const [holidayModalOpen, setHolidayModalOpen] = useState(false);

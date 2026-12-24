@@ -868,3 +868,74 @@ export function applySavedExamResultsToClassResults(params: {
 
   return overlaid;
 }
+
+// -----------------------------------------------------------------------------
+// SHARED NATURAL CLASS SORTING & ARCHIVED STATUS HELPERS
+// -----------------------------------------------------------------------------
+
+export type ClassSortMode = 'natural' | 'name_asc' | 'code_asc' | 'students_desc';
+
+export function isClassArchived(
+  cls?: { isArchived?: boolean; status?: string; isActive?: boolean } | null
+): boolean {
+  if (!cls) return false;
+  if (cls.isArchived === true) return true;
+  if (cls.status === 'archived') return true;
+  if (cls.isActive === false) return true;
+  return false;
+}
+
+export function extractFirstNumber(text?: string | null): number | null {
+  if (!text) return null;
+  const match = text.match(/\d+/);
+  if (!match) return null;
+  const n = Number(match[0]);
+  return Number.isFinite(n) ? n : null;
+}
+
+export function sortClassesNaturally<
+  T extends { id?: string; name: string; code?: string; displayOrder?: number; sortOrder?: number },
+>(
+  classes: readonly T[],
+  mode: ClassSortMode = 'natural',
+  studentCountsByClassId?: Record<string, number>
+): T[] {
+  const copy = [...classes];
+
+  const compareNatural = (a: T, b: T): number => {
+    const aNum = extractFirstNumber(a.name) ?? extractFirstNumber(a.code);
+    const bNum = extractFirstNumber(b.name) ?? extractFirstNumber(b.code);
+
+    if (aNum !== null && bNum !== null) {
+      if (aNum !== bNum) return aNum - bNum;
+    } else if (aNum !== null) {
+      return -1;
+    } else if (bNum !== null) {
+      return 1;
+    }
+
+    const byName = a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+    if (byName !== 0) return byName;
+    return (a.code ?? '').localeCompare(b.code ?? '', undefined, { numeric: true, sensitivity: 'base' });
+  };
+
+  return copy.sort((a, b) => {
+    if (mode === 'name_asc') {
+      return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+    }
+    if (mode === 'code_asc') {
+      const byCode = (a.code ?? '').localeCompare(b.code ?? '', undefined, {
+        numeric: true,
+        sensitivity: 'base',
+      });
+      return byCode !== 0 ? byCode : compareNatural(a, b);
+    }
+    if (mode === 'students_desc') {
+      const aCount = a.id ? (studentCountsByClassId?.[a.id] ?? 0) : 0;
+      const bCount = b.id ? (studentCountsByClassId?.[b.id] ?? 0) : 0;
+      if (bCount !== aCount) return bCount - aCount;
+      return compareNatural(a, b);
+    }
+    return compareNatural(a, b);
+  });
+}

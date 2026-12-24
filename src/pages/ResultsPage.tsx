@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Award, Download, Edit3, FileSpreadsheet, Plus, Printer, Search, Settings2, Trash2 } from 'lucide-react';
 import { usePortal } from '@/context/PortalContext';
@@ -9,6 +9,8 @@ import { downloadClassResultsPdf } from '@/lib/pdfExport';
 import {
   DEFAULT_DEENIYAAT_FIELDS,
   DEFAULT_QURAN_FIELDS,
+  isClassArchived,
+  sortClassesNaturally,
   validateExamFieldTemplate,
   type ExamFieldDefinition,
 } from '@/lib/maktabModel';
@@ -26,7 +28,22 @@ export const ResultsPage: React.FC = () => {
     updateExamFieldTemplate,
   } = usePortal();
   const [searchParams] = useSearchParams();
-  const activeClasses = db.classes.filter((c) => !c.isArchived);
+
+  const sortedActiveClasses = useMemo(
+    () => sortClassesNaturally(db.classes.filter((c) => !isClassArchived(c))),
+    [db.classes]
+  );
+
+  const archivedWithStudents = useMemo(() => {
+    const studentClassIds = new Set(
+      db.students
+        .filter((s) => s.sessionId === currentSession?.id && s.status !== 'archived')
+        .map((s) => s.classId)
+    );
+    return sortClassesNaturally(
+      db.classes.filter((c) => isClassArchived(c) && studentClassIds.has(c.id))
+    );
+  }, [db.classes, db.students, currentSession?.id]);
 
   // Default to 'all' so students in Class 2 - Nazra / Class 3 - Hifz always render immediately!
   const [selectedClassId, setSelectedClassId] = useState(
@@ -34,7 +51,26 @@ export const ResultsPage: React.FC = () => {
   );
   const [search, setSearch] = useState('');
   const [eligibilityFilter, setEligibilityFilter] = useState<'all' | 'eligible' | 'ineligible'>('all');
-  const [sortBy, setSortBy] = useState<'roll' | 'rank' | 'grand_desc' | 'name'>('roll');
+  const [sortBy, setSortBy] = useState<'class' | 'roll' | 'rank' | 'grand_desc' | 'name'>('class');
+
+  // Reset stale class filter if deleted
+  useEffect(() => {
+    if (selectedClassId !== 'all' && !db.classes.some((c) => c.id === selectedClassId)) {
+      setSelectedClassId('all');
+    }
+  }, [selectedClassId, db.classes]);
+
+  const classById = useMemo(() => {
+    const map = new Map<string, (typeof db.classes)[number]>();
+    db.classes.forEach((c) => map.set(c.id, c));
+    return map;
+  }, [db.classes]);
+
+  const classOrderIndex = useMemo(() => {
+    const map = new Map<string, number>();
+    sortClassesNaturally(db.classes).forEach((c, idx) => map.set(c.id, idx));
+    return map;
+  }, [db.classes]);
 
   // Customizable Exam Fields Modal state (synced to PortalContext!)
   const [fieldsModalOpen, setFieldsModalOpen] = useState(false);
@@ -94,6 +130,12 @@ export const ResultsPage: React.FC = () => {
       });
 
     return [...list].sort((a, b) => {
+      if (sortBy === 'class') {
+        const aIdx = classOrderIndex.get(a.student.classId) ?? 9999;
+        const bIdx = classOrderIndex.get(b.student.classId) ?? 9999;
+        if (aIdx !== bIdx) return aIdx - bIdx;
+        return a.student.rollNumber.localeCompare(b.student.rollNumber, undefined, { numeric: true });
+      }
       if (sortBy === 'rank') {
         if (a.officialRank !== null && b.officialRank !== null) return a.officialRank - b.officialRank;
         if (a.officialRank !== null) return -1;
@@ -104,16 +146,17 @@ export const ResultsPage: React.FC = () => {
       if (sortBy === 'name') return a.student.fullName.localeCompare(b.student.fullName);
       return a.student.rollNumber.localeCompare(b.student.rollNumber, undefined, { numeric: true });
     });
-  }, [rawResults, eligibilityFilter, search, sortBy]);
+  }, [rawResults, eligibilityFilter, search, sortBy, classOrderIndex]);
 
   const handleExportCsv = () => {
     exportToCsv(
-      ['Roll', 'Student ID', 'Name', 'Father Name', 'Exam Marks', 'Exam Max', 'Attendance Marks', 'Grand Total', 'Grand Max', 'Percentage', 'Grade', 'Fee Status', 'Eligibility', 'Official Rank', 'Result'],
+      ['Roll', 'Student ID', 'Name', 'Father Name', 'Class', 'Exam Marks', 'Exam Max', 'Attendance Marks', 'Grand Total', 'Grand Max', 'Percentage', 'Grade', 'Fee Status', 'Eligibility', 'Official Rank', 'Result'],
       filteredResults.map((r) => [
         r.student.rollNumber,
         r.student.studentCode,
         r.student.fullName,
         r.student.fatherName,
+        r.className,
         r.exam.examObtained,
         r.exam.examMaxMarks,
         r.attendance.attendanceMarks,
@@ -187,9 +230,16 @@ export const ResultsPage: React.FC = () => {
       <div className="card p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 no-print">
         <select value={selectedClassId} onChange={(e) => setSelectedClassId(e.target.value)} className="input">
           <option value="all">All Classes</option>
-          {activeClasses.map((c) => (
+          {sortedActiveClasses.map((c) => (
             <option key={c.id} value={c.id}>{c.name}</option>
           ))}
+          {archivedWithStudents.length > 0 && (
+            <optgroup label="Archived Classes (With Students)">
+              {archivedWithStudents.map((c) => (
+                <option key={c.id} value={c.id}>{c.name} (Archived)</option>
+              ))}
+            </optgroup>
+          )}
         </select>
         <div className="relative">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-navy-400" />
@@ -200,7 +250,8 @@ export const ResultsPage: React.FC = () => {
           <option value="eligible">Ranking Eligible Only</option>
           <option value="ineligible">Ineligible Only</option>
         </select>
-        <select value={sortBy} onChange={(e) => setSortBy(e.target.value as 'roll' | 'rank' | 'grand_desc' | 'name')} className="input">
+        <select value={sortBy} onChange={(e) => setSortBy(e.target.value as 'class' | 'roll' | 'rank' | 'grand_desc' | 'name')} className="input">
+          <option value="class">Sort by Class (1 → N)</option>
           <option value="roll">Sort by Roll Number</option>
           <option value="rank">Sort by Official Rank</option>
           <option value="grand_desc">Sort by Grand Total (High → Low)</option>
@@ -220,40 +271,65 @@ export const ResultsPage: React.FC = () => {
             <table className="w-full text-sm">
               <thead className="table-header">
                 <tr>
-                  <th className="px-4 py-3">Roll</th>
-                  <th className="px-4 py-3">Student</th>
-                  <th className="px-3 py-3 text-center">Exam</th>
-                  <th className="px-3 py-3 text-center">Attendance</th>
-                  <th className="px-3 py-3 text-center">Grand Total</th>
-                  <th className="px-3 py-3 text-center">%</th>
-                  <th className="px-3 py-3 text-center">Grade</th>
-                  <th className="px-3 py-3 text-center">Fee</th>
-                  <th className="px-3 py-3 text-center">Rank</th>
-                  <th className="px-4 py-3 text-center">Status</th>
-                  <th className="px-4 py-3 text-right no-print">Card</th>
+                  <th className="px-3 py-3 text-left whitespace-nowrap">Roll</th>
+                  <th className="px-3 py-3 text-left whitespace-nowrap">Student</th>
+                  <th className="px-3 py-3 text-left whitespace-nowrap">Class</th>
+                  <th className="px-3 py-3 text-center whitespace-nowrap">Exam</th>
+                  <th className="px-3 py-3 text-center whitespace-nowrap">Attendance</th>
+                  <th className="px-3 py-3 text-center whitespace-nowrap">Grand Total</th>
+                  <th className="px-3 py-3 text-center whitespace-nowrap">%</th>
+                  <th className="px-3 py-3 text-center whitespace-nowrap">Grade</th>
+                  <th className="px-3 py-3 text-center whitespace-nowrap">Fee</th>
+                  <th className="px-3 py-3 text-center whitespace-nowrap">Rank</th>
+                  <th className="px-3 py-3 text-center whitespace-nowrap">Status</th>
+                  <th className="px-3 py-3 text-right no-print whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-cream-200">
-                {filteredResults.map((r) => (
+                {filteredResults.map((r) => {
+                  const cls = classById.get(r.student.classId);
+                  const clsArchived = isClassArchived(cls);
+                  return (
                   <tr key={r.student.id} className="hover:bg-cream-50/70">
-                    <td className="px-4 py-3 font-bold text-navy-700">{r.student.rollNumber}</td>
-                    <td className="px-4 py-3">
+                    <td className="px-3 py-3 font-bold text-navy-700 whitespace-nowrap">{r.student.rollNumber}</td>
+                    <td className="px-3 py-3 whitespace-nowrap">
                       <p className="font-bold text-navy-900">{r.student.fullName}</p>
                       <p className="text-[11px] text-navy-500">S/O {r.student.fatherName}</p>
                     </td>
-                    <td className="px-3 py-3 text-center font-semibold">
+                    <td className="px-3 py-3 whitespace-nowrap">
+                      {!cls ? (
+                        <span className="inline-flex items-center rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+                          Unassigned / Removed
+                        </span>
+                      ) : clsArchived ? (
+                        <Link
+                          to={`/classes/${cls.id}`}
+                          className="inline-flex items-center gap-1 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 transition"
+                        >
+                          {cls.name} <span className="text-[10px] font-bold uppercase text-amber-700">• Archived</span>
+                        </Link>
+                      ) : (
+                        <Link
+                          to={`/classes/${cls.id}`}
+                          className="inline-flex items-center rounded-lg bg-sky-50 border border-sky-200 px-2.5 py-0.5 text-xs font-semibold text-sky-900 hover:bg-sky-100 transition"
+                        >
+                          {cls.name}
+                        </Link>
+                      )}
+                    </td>
+                    <td className="px-3 py-3 text-center font-semibold whitespace-nowrap">
                       {r.exam.examObtained} / {r.exam.examMaxMarks}
                     </td>
-                    <td className="px-3 py-3 text-center font-semibold">
+                    <td className="px-3 py-3 text-center font-semibold whitespace-nowrap">
                       {formatNumber(r.attendance.attendanceMarks)} / {r.attendance.attendanceMaxMarks}
                     </td>
-                    <td className="px-3 py-3 text-center font-extrabold text-navy-900">
+                    <td className="px-3 py-3 text-center font-extrabold text-navy-900 whitespace-nowrap">
                       {formatNumber(r.grandTotal)} / {r.grandMaxMarks}
                     </td>
-                    <td className="px-3 py-3 text-center font-bold">{formatNumber(r.percentage)}%</td>
-                    <td className="px-3 py-3 text-center"><Badge variant="navy">{r.grade}</Badge></td>
-                    <td className="px-3 py-3 text-center"><FeeStatusBadge status={r.fee.status} /></td>
-                    <td className="px-3 py-3 text-center">
+                    <td className="px-3 py-3 text-center font-bold whitespace-nowrap">{formatNumber(r.percentage)}%</td>
+                    <td className="px-3 py-3 text-center whitespace-nowrap"><Badge variant="navy">{r.grade}</Badge></td>
+                    <td className="px-3 py-3 text-center whitespace-nowrap"><FeeStatusBadge status={r.fee.status} /></td>
+                    <td className="px-3 py-3 text-center whitespace-nowrap">
                       {r.isRankingEligible ? (
                         <span className="inline-flex items-center rounded-lg bg-gold-100 border border-gold-300 px-2.5 py-0.5 text-xs font-extrabold text-gold-900">
                           {ordinalSuffix(r.officialRank)}
@@ -264,7 +340,7 @@ export const ResultsPage: React.FC = () => {
                         </span>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-center">
+                    <td className="px-3 py-3 text-center whitespace-nowrap">
                       {r.savedExam?.examStatus === 'draft' ? (
                         <Badge variant="gold">Draft</Badge>
                       ) : r.savedExam?.examStatus === 'pending' ? (
@@ -277,7 +353,7 @@ export const ResultsPage: React.FC = () => {
                         <Badge variant="red">Fail</Badge>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-right no-print whitespace-nowrap space-x-2">
+                    <td className="px-3 py-3 text-right no-print whitespace-nowrap space-x-2">
                       {r.savedExam && r.savedExam.examStatus !== 'published' && (
                         <button
                           type="button"
@@ -316,7 +392,8 @@ export const ResultsPage: React.FC = () => {
                       </Link>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

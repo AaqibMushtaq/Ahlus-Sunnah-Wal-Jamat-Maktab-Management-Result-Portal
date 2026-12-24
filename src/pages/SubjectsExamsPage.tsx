@@ -14,6 +14,7 @@ import { getApplicableSubjects } from '@/lib/calculations';
 import { Modal } from '@/components/ui/Modal';
 import { Badge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/StatCard';
+import { isClassArchived, sortClassesNaturally } from '@/lib/maktabModel';
 import { formatNumber } from '@/lib/utils';
 import type { Subject } from '@/types/database';
 
@@ -30,7 +31,10 @@ export const SubjectsExamsPage: React.FC = () => {
   } = usePortal();
 
   const [searchParams, setSearchParams] = useSearchParams();
-  const activeClasses = db.classes.filter((c) => !c.isArchived);
+  const activeClasses = useMemo(
+    () => sortClassesNaturally(db.classes.filter((c) => !isClassArchived(c))),
+    [db.classes]
+  );
   const [selectedClassId, setSelectedClassId] = useState(activeClasses[0]?.id || '');
 
   const [subjectModalOpen, setSubjectModalOpen] = useState(false);

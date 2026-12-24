@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { FileBarChart2, FileSpreadsheet, Printer } from 'lucide-react';
 import { usePortal } from '@/context/PortalContext';
 import { Badge, FeeStatusBadge } from '@/components/ui/Badge';
+import { isClassArchived, sortClassesNaturally } from '@/lib/maktabModel';
 import { exportToCsv, formatCurrency, formatDate, formatNumber, getFeeStatusLabel, ordinalSuffix } from '@/lib/utils';
 
 type ReportType =
@@ -17,7 +18,10 @@ type ReportType =
 
 export const ReportsPage: React.FC = () => {
   const { db, currentSession, getClassResults, getAllSessionResults } = usePortal();
-  const activeClasses = db.classes.filter((c) => !c.isArchived);
+  const activeClasses = useMemo(
+    () => sortClassesNaturally(db.classes.filter((c) => !isClassArchived(c))),
+    [db.classes]
+  );
   const [selectedClassId, setSelectedClassId] = useState(activeClasses[0]?.id || '');
   const [reportType, setReportType] = useState<ReportType>('class_results');
 

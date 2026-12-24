@@ -250,10 +250,11 @@ export function downloadClassResultsPdf(
 
   autoTable(doc, {
     startY: 30,
-    head: [['Roll', 'Student Name', 'Exam Marks', 'Attendance', 'Grand Total', '%', 'Grade', 'Fee Status', 'Eligibility', 'Rank']],
+    head: [['Roll', 'Student Name', 'Class', 'Exam Marks', 'Attendance', 'Grand Total', '%', 'Grade', 'Fee Status', 'Eligibility', 'Rank']],
     body: results.map((r) => [
       r.student.rollNumber,
       r.student.fullName,
+      r.className,
       `${r.exam.examObtained}/${r.exam.examMaxMarks}`,
       `${r.attendance.attendanceMarks.toFixed(2)}/${r.attendance.attendanceMaxMarks}`,
       `${r.grandTotal.toFixed(2)}/${r.grandMaxMarks}`,

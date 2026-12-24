@@ -5,12 +5,16 @@ import { usePortal } from '@/context/PortalContext';
 import { Badge, FeeStatusBadge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/StatCard';
 import { downloadClassResultsPdf } from '@/lib/pdfExport';
+import { isClassArchived, sortClassesNaturally } from '@/lib/maktabModel';
 import { formatCurrency, formatNumber, ordinalSuffix } from '@/lib/utils';
 
 export const MeritListPage: React.FC = () => {
   const { db, currentSession, getClassResults } = usePortal();
   const [searchParams] = useSearchParams();
-  const activeClasses = db.classes.filter((c) => !c.isArchived);
+  const activeClasses = useMemo(
+    () => sortClassesNaturally(db.classes.filter((c) => !isClassArchived(c))),
+    [db.classes]
+  );
   const [selectedClassId, setSelectedClassId] = useState(
     searchParams.get('classId') || activeClasses[0]?.id || ''
   );

@@ -11,9 +11,11 @@ import {
   countSundaysInMonth,
   getDaysInMonth,
   getNextMonthKey,
+  isClassArchived,
   rankStandardizedExamResults,
   resolveStudentExamRow,
   simulateMonthlyAutoDeduct,
+  sortClassesNaturally,
   validateExamFieldTemplate,
   validateStandardizedMarks,
   type MaktabExpense,
@@ -404,5 +406,45 @@ describe('Ikhlas Riyaz Saved Exam Sync Regression (StudentProfile -> ResultsPage
     expect(draft.isRankingEligible).toBe(false);
     expect(draft.officialRank).toBeNull();
     expect(draft.ineligibilityReason).toContain('Draft exam');
+  });
+});
+
+describe('Natural Class Sorting & Archived Status Helpers', () => {
+  it('sorts classes numerically (1 -> 2 -> 3 -> 4 -> 10 -> Hifz) without mutating input', () => {
+    const input = [
+      { id: 'c4', name: 'Class 4', code: 'CLS-4' },
+      { id: 'ch', name: 'Hifz', code: 'HIFZ' },
+      { id: 'c10', name: 'Class 10', code: 'CLS-10' },
+      { id: 'c3', name: 'class 3rd', code: 'CLS-3' },
+      { id: 'c1', name: 'Class 1 - Qaida', code: 'CLS-1' },
+      { id: 'c2', name: 'Class 2 - Nazra', code: 'CLS-2' },
+    ];
+    const snapshot = [...input];
+
+    const sorted = sortClassesNaturally(input, 'natural');
+    expect(sorted.map((c) => c.id)).toEqual(['c1', 'c2', 'c3', 'c4', 'c10', 'ch']);
+    // Original array untouched
+    expect(input).toEqual(snapshot);
+
+    // Code mode
+    const byCode = sortClassesNaturally(input, 'code_asc');
+    expect(byCode[0].code).toBe('CLS-1');
+    expect(byCode[1].code).toBe('CLS-2');
+
+    // Students desc mode
+    const byStudents = sortClassesNaturally(input, 'students_desc', {
+      c2: 12,
+      c4: 5,
+    });
+    expect(byStudents[0].id).toBe('c2');
+    expect(byStudents[1].id).toBe('c4');
+  });
+
+  it('detects archived status across isArchived, status, and isActive flags', () => {
+    expect(isClassArchived({ isArchived: true })).toBe(true);
+    expect(isClassArchived({ status: 'archived' })).toBe(true);
+    expect(isClassArchived({ isActive: false })).toBe(true);
+    expect(isClassArchived({ isArchived: false, status: 'active', isActive: true })).toBe(false);
+    expect(isClassArchived(undefined)).toBe(false);
   });
 });

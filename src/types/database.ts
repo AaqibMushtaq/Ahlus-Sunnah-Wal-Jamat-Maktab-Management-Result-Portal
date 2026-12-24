@@ -346,6 +346,8 @@ export interface SavedExamResultRecord {
   percentage: number;
   quranSyllabusCovered?: string;
   deeniyaatSyllabusCovered?: string;
+  customScoresByFieldId?: Record<string, number>;
+  fieldSchemaSnapshot?: SavedExamFieldTemplate;
   updatedAt: string;
 }
 

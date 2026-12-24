@@ -939,3 +939,128 @@ export function sortClassesNaturally<
     return compareNatural(a, b);
   });
 }
+
+// -----------------------------------------------------------------------------
+// 360° STUDENT PROFILE: COMBINED EXAMS SUMMARY & SAFE DELETE GUARD
+// -----------------------------------------------------------------------------
+
+export interface CombinedExamsSummary {
+  recordedCount: number; // distinct exam types recorded (0..3)
+  totalSlots: 3;
+  recordedTypes: ExamType[];
+  missingTypes: ExamType[];
+  combinedObtained: number;
+  combinedMax: number;
+  combinedPercentage: number;
+  avgObtained: number;
+  avgMax: number;
+  examCount: number;
+  hasExams: boolean;
+}
+
+const STANDARD_EXAM_TYPES: ExamType[] = ['monthly', 'six_month', 'yearly'];
+
+export function calculateCombinedExamsSummary(
+  examResults: readonly Pick<SavedExamResultRecord, 'examType' | 'grandObtained' | 'grandMax'>[]
+): CombinedExamsSummary {
+  if (!examResults || examResults.length === 0) {
+    return {
+      recordedCount: 0,
+      totalSlots: 3,
+      recordedTypes: [],
+      missingTypes: [...STANDARD_EXAM_TYPES],
+      combinedObtained: 0,
+      combinedMax: 0,
+      combinedPercentage: 0,
+      avgObtained: 0,
+      avgMax: 0,
+      examCount: 0,
+      hasExams: false,
+    };
+  }
+
+  const typeSet = new Set<ExamType>();
+  let sumObtained = 0;
+  let sumMax = 0;
+
+  for (const ex of examResults) {
+    typeSet.add(ex.examType);
+    sumObtained += Number.isFinite(ex.grandObtained) ? ex.grandObtained : 0;
+    sumMax += Number.isFinite(ex.grandMax) ? ex.grandMax : 0;
+  }
+
+  const recordedTypes = STANDARD_EXAM_TYPES.filter((t) => typeSet.has(t));
+  const missingTypes = STANDARD_EXAM_TYPES.filter((t) => !typeSet.has(t));
+  const combinedObtained = round2(sumObtained);
+  const combinedMax = round2(sumMax);
+  const combinedPercentage = combinedMax > 0 ? round2((combinedObtained / combinedMax) * 100) : 0;
+  const examCount = examResults.length;
+  const avgObtained = round2(combinedObtained / examCount);
+  const avgMax = round2(combinedMax / examCount);
+
+  return {
+    recordedCount: recordedTypes.length,
+    totalSlots: 3,
+    recordedTypes,
+    missingTypes,
+    combinedObtained,
+    combinedMax,
+    combinedPercentage,
+    avgObtained,
+    avgMax,
+    examCount,
+    hasExams: true,
+  };
+}
+
+export interface StudentDeleteGuardResult {
+  canHardDelete: boolean;
+  feePaymentCount: number;
+  examResultCount: number;
+  legacyMarkCount: number;
+  attendanceCount: number;
+  totalLinked: number;
+  reason: string | null;
+}
+
+export function getStudentDeleteGuard(params: {
+  studentId: string;
+  feePayments: readonly { studentId: string }[];
+  examResults: readonly { studentId: string }[];
+  studentMarks: readonly { studentId: string }[];
+  attendanceRecords: readonly { studentId: string }[];
+}): StudentDeleteGuardResult {
+  const feePaymentCount = params.feePayments.filter((p) => p.studentId === params.studentId).length;
+  const examResultCount = params.examResults.filter((e) => e.studentId === params.studentId).length;
+  const legacyMarkCount = params.studentMarks.filter((m) => m.studentId === params.studentId).length;
+  const attendanceCount = params.attendanceRecords.filter((a) => a.studentId === params.studentId).length;
+  const totalLinked = feePaymentCount + examResultCount + legacyMarkCount + attendanceCount;
+
+  if (totalLinked === 0) {
+    return {
+      canHardDelete: true,
+      feePaymentCount,
+      examResultCount,
+      legacyMarkCount,
+      attendanceCount,
+      totalLinked,
+      reason: null,
+    };
+  }
+
+  const parts: string[] = [];
+  if (examResultCount > 0) parts.push(`${examResultCount} exam result${examResultCount === 1 ? '' : 's'}`);
+  if (feePaymentCount > 0) parts.push(`${feePaymentCount} fee payment${feePaymentCount === 1 ? '' : 's'}`);
+  if (legacyMarkCount > 0) parts.push(`${legacyMarkCount} subject mark${legacyMarkCount === 1 ? '' : 's'}`);
+  if (attendanceCount > 0) parts.push(`${attendanceCount} attendance record${attendanceCount === 1 ? '' : 's'}`);
+
+  return {
+    canHardDelete: false,
+    feePaymentCount,
+    examResultCount,
+    legacyMarkCount,
+    attendanceCount,
+    totalLinked,
+    reason: `Hard delete blocked to preserve history (${parts.join(' • ')}). Archive the student instead.`,
+  };
+}

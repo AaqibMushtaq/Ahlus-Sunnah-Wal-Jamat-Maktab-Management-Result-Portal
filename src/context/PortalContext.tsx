@@ -28,7 +28,7 @@ import {
   validatePresentDays,
 } from '@/lib/calculations';
 import { buildAttendancePeriod, createInitialDatabase } from '@/lib/seedData';
-import { applySavedExamResultsToClassResults, sortClassesNaturally } from '@/lib/maktabModel';
+import { applySavedExamResultsToClassResults, getStudentDeleteGuard, sortClassesNaturally } from '@/lib/maktabModel';
 import { buildBackupBundle, validateBackupJson } from '@/lib/backup';
 import { computeIncomingAutoCollections, getCurrentKolkataMonthKey } from '@/lib/feeMode';
 import { isSupabaseConfigured } from '@/lib/supabase';
@@ -92,6 +92,7 @@ interface PortalContextValue {
   updateStudent: (id: string, patch: Partial<Student>) => { ok: boolean; error?: string };
   transferStudent: (studentId: string, targetClassId: string, newRollNumber: string) => { ok: boolean; error?: string };
   archiveStudent: (studentId: string) => void;
+  deleteStudent: (studentId: string) => { ok: boolean; error?: string };
 
   // Attendance
   addAttendancePeriod: (year: number, month: number, label?: string, weeklyOffDays?: number[]) => { ok: boolean; error?: string };
@@ -796,6 +797,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const archiveStudent = useCallback(
     (studentId: string) => {
+      const target = db.students.find((s) => s.id === studentId);
+      const nextStatus = target?.status === 'archived' ? 'active' : 'archived';
       setDb((prev) => ({
         ...prev,
         students: prev.students.map((s) =>
@@ -803,11 +806,48 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             ? { ...s, status: s.status === 'archived' ? 'active' : 'archived', updatedAt: new Date().toISOString() }
             : s
         ),
-        auditLogs: appendAudit(prev.auditLogs, 'ARCHIVE_STUDENT', 'student', studentId),
+        auditLogs: appendAudit(
+          prev.auditLogs,
+          nextStatus === 'archived' ? 'STUDENT_ARCHIVED' : 'STUDENT_RESTORED',
+          'student',
+          studentId
+        ),
       }));
-      notify('info', 'Student status updated');
+      notify('info', nextStatus === 'archived' ? 'Student archived' : 'Student restored');
     },
-    [notify]
+    [db.students, notify]
+  );
+
+  const deleteStudent = useCallback(
+    (studentId: string) => {
+      const target = db.students.find((s) => s.id === studentId);
+      if (!target) return { ok: false, error: 'Student not found.' };
+
+      const guard = getStudentDeleteGuard({
+        studentId,
+        feePayments: db.feePayments,
+        examResults: db.examResults ?? [],
+        studentMarks: db.studentMarks,
+        attendanceRecords: db.attendanceRecords,
+      });
+
+      if (!guard.canHardDelete) {
+        return { ok: false, error: guard.reason || 'Cannot delete student with linked records.' };
+      }
+
+      setDb((prev) => ({
+        ...prev,
+        students: prev.students.filter((s) => s.id !== studentId),
+        feeAccounts: prev.feeAccounts.filter((f) => f.studentId !== studentId),
+        auditLogs: appendAudit(prev.auditLogs, 'STUDENT_DELETED', 'student', studentId, {
+          studentName: target.fullName,
+          studentCode: target.studentCode,
+        }),
+      }));
+      notify('success', 'Student deleted', `"${target.fullName}" removed permanently.`);
+      return { ok: true };
+    },
+    [db, notify]
   );
 
   const addAttendancePeriod = useCallback(
@@ -1661,6 +1701,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       updateStudent,
       transferStudent,
       archiveStudent,
+      deleteStudent,
       addAttendancePeriod,
       updateAttendancePeriod,
       deleteAttendancePeriod,
@@ -1710,6 +1751,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       updateStudent,
       transferStudent,
       archiveStudent,
+      deleteStudent,
       addAttendancePeriod,
       updateAttendancePeriod,
       deleteAttendancePeriod,

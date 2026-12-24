@@ -217,7 +217,7 @@ student_att AS (
 ),
 subject_totals AS (
   SELECT
-    s.session_id,
+    s.id AS session_id,
     c.id AS class_id,
     COUNT(sub.id) AS total_subjects,
     COALESCE(SUM(sub.max_marks), 0)::NUMERIC(8,2) AS exam_max_marks
@@ -227,7 +227,7 @@ subject_totals AS (
     ON sub.session_id = s.id
    AND sub.is_active = TRUE
    AND (sub.class_id IS NULL OR sub.class_id = c.id)
-  GROUP BY s.session_id, c.id
+  GROUP BY s.id, c.id
 ),
 student_exam AS (
   SELECT

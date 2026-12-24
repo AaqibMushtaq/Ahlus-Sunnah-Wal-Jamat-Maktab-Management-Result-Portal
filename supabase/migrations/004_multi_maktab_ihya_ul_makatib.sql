@@ -611,7 +611,11 @@ CREATE TRIGGER trg_fee_waivers_same_maktab
 -- -----------------------------------------------------------------------------
 -- 10. MULTI-MAKTAB FEE BALANCE & MERIT RANKING VIEWS (security_invoker = true)
 -- Ranks strictly partitioned by (maktab_id, session_id, class_id, is_ranking_eligible).
+-- Drop dependent views first so adding leading column `maktab_id` succeeds cleanly.
 -- -----------------------------------------------------------------------------
+DROP VIEW IF EXISTS public.v_class_merit_rankings;
+DROP VIEW IF EXISTS public.v_student_fee_balances;
+
 CREATE OR REPLACE VIEW public.v_student_fee_balances
 WITH (security_invoker = true)
 AS
@@ -847,6 +851,9 @@ SELECT
     ELSE NULL
   END::INTEGER AS official_rank
 FROM base b;
+
+GRANT SELECT ON public.v_student_fee_balances TO authenticated;
+GRANT SELECT ON public.v_class_merit_rankings TO authenticated;
 
 -- -----------------------------------------------------------------------------
 -- 11. ATOMIC SUPER ADMIN APPROVAL RPC

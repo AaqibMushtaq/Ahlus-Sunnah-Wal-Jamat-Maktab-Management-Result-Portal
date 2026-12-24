@@ -375,3 +375,131 @@ export function calculateMultiMonthAttendance(rows: ExamAttendanceMonth[]): Atte
     errors,
   };
 }
+
+// -----------------------------------------------------------------------------
+// MIGRATION 008: CUSTOMIZABLE EXAM FIELDS & DYNAMIC MARKSHEET ENGINE
+// -----------------------------------------------------------------------------
+
+export type ExamFieldGroup = 'quran' | 'deeniyaat' | 'attendance';
+
+export interface ExamFieldDefinition {
+  id: string;
+  key: string;
+  group: ExamFieldGroup;
+  label: string;
+  maxMarks: number;
+  order: number;
+}
+
+export interface ExamFieldTemplate {
+  id: string;
+  maktabId: string;
+  scopeKey: string; // 'default' or classId
+  quranFields: ExamFieldDefinition[];
+  deeniyaatFields: ExamFieldDefinition[];
+  attendanceLabel: string;
+  attendanceMaxMarks: number;
+  updatedAt: string;
+}
+
+export const DEFAULT_QURAN_FIELDS: ExamFieldDefinition[] = [
+  { id: 'qf-adayegi', key: 'adayegi', group: 'quran', label: 'Adayegi', maxMarks: 30, order: 1 },
+  { id: 'qf-rawanee', key: 'rawanee', group: 'quran', label: 'Rawanee', maxMarks: 25, order: 2 },
+  { id: 'qf-makharij', key: 'makharij', group: 'quran', label: 'Makharij', maxMarks: 25, order: 3 },
+  { id: 'qf-lehja', key: 'lehja', group: 'quran', label: 'Lehja', maxMarks: 20, order: 4 },
+];
+
+export const DEFAULT_DEENIYAAT_FIELDS: ExamFieldDefinition[] = [
+  { id: 'df-deeniyaat', key: 'deeniyaat', group: 'deeniyaat', label: 'Deeniyaat', maxMarks: 100, order: 1 },
+];
+
+export function validateExamFieldTemplate(
+  quranFields: ExamFieldDefinition[],
+  deeniyaatFields: ExamFieldDefinition[],
+  attendanceMaxMarks: number
+): { ok: boolean; errors: string[] } {
+  const errors: string[] = [];
+  if (quranFields.length === 0) errors.push('Quran & Qaida must have at least one field.');
+  if (deeniyaatFields.length === 0) errors.push('Deeniyaat must have at least one field.');
+  if (!Number.isFinite(attendanceMaxMarks) || attendanceMaxMarks <= 0) {
+    errors.push('Attendance max marks must be greater than 0.');
+  }
+
+  const checkGroup = (groupName: string, fields: ExamFieldDefinition[]) => {
+    const labels = new Set<string>();
+    for (const f of fields) {
+      const clean = f.label.trim().toLowerCase();
+      if (!clean) errors.push(`${groupName}: field label cannot be empty.`);
+      else if (labels.has(clean)) errors.push(`${groupName}: duplicate field label "${f.label}".`);
+      labels.add(clean);
+      if (!Number.isFinite(f.maxMarks) || f.maxMarks <= 0) {
+        errors.push(`${groupName} ("${f.label || 'Unnamed'}"): max marks must be greater than 0.`);
+      }
+    }
+  };
+
+  checkGroup('Quran & Qaida', quranFields);
+  checkGroup('Deeniyaat', deeniyaatFields);
+  return { ok: errors.length === 0, errors };
+}
+
+export function calculateDynamicExamTotals(params: {
+  quranFields: ExamFieldDefinition[];
+  deeniyaatFields: ExamFieldDefinition[];
+  attendanceMaxMarks: number;
+  scoresByFieldId: Record<string, number>;
+  attendanceObtained: number;
+}): {
+  quranObtained: number;
+  quranMax: number;
+  deeniyaatObtained: number;
+  deeniyaatMax: number;
+  attendanceObtained: number;
+  attendanceMax: number;
+  grandObtained: number;
+  grandMax: number;
+  percentage: number;
+  errors: string[];
+} {
+  const errors: string[] = [];
+  const sumGroup = (fields: ExamFieldDefinition[]) => {
+    let obtained = 0;
+    let max = 0;
+    for (const f of fields) {
+      const raw = params.scoresByFieldId[f.id] ?? 0;
+      if (!Number.isFinite(raw) || raw < 0) {
+        errors.push(`${f.label}: score cannot be negative.`);
+      } else if (raw > f.maxMarks) {
+        errors.push(`${f.label}: score (${raw}) cannot exceed max marks (${f.maxMarks}).`);
+      }
+      obtained += Number.isFinite(raw) ? raw : 0;
+      max += f.maxMarks;
+    }
+    return { obtained: round2(obtained), max: round2(max) };
+  };
+
+  const q = sumGroup(params.quranFields);
+  const d = sumGroup(params.deeniyaatFields);
+  const attMax = round2(params.attendanceMaxMarks);
+  const attObt = round2(params.attendanceObtained);
+  if (attObt < 0 || attObt > attMax) {
+    errors.push(`Attendance (${attObt}) must be between 0 and ${attMax}.`);
+  }
+
+  const grandObtained = round2(q.obtained + d.obtained + attObt);
+  const grandMax = round2(q.max + d.max + attMax);
+  const percentage = grandMax > 0 ? round2((grandObtained / grandMax) * 100) : 0;
+
+  return {
+    quranObtained: q.obtained,
+    quranMax: q.max,
+    deeniyaatObtained: d.obtained,
+    deeniyaatMax: d.max,
+    attendanceObtained: attObt,
+    attendanceMax: attMax,
+    grandObtained,
+    grandMax,
+    percentage,
+    errors,
+  };
+}

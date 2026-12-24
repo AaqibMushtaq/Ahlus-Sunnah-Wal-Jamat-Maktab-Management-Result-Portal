@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_DEENIYAAT_FIELDS,
+  DEFAULT_QURAN_FIELDS,
   calculateCombinedExamTotals,
+  calculateDynamicExamTotals,
   calculateMonthlyFinanceSummary,
   calculateMultiMonthAttendance,
   calculateStandardizedTotals,
@@ -9,6 +12,7 @@ import {
   getNextMonthKey,
   rankStandardizedExamResults,
   simulateMonthlyAutoDeduct,
+  validateExamFieldTemplate,
   validateStandardizedMarks,
   type MaktabExpense,
   type StandardizedExamResult,
@@ -164,5 +168,44 @@ describe('Multi-Month Attendance Calculator Incl. Sundays (007)', () => {
     expect(zero.attendanceMarks).toBe(0);
     expect(Number.isNaN(zero.attendanceMarks)).toBe(false);
     expect(zero.errors).toHaveLength(0);
+  });
+});
+
+describe('Customizable Exam Fields Engine (008)', () => {
+  it('defaults Quran fields to Adayegi(30) + Rawanee(25) + Makharij(25) + Lehja(20) = 100', () => {
+    const check = validateExamFieldTemplate(DEFAULT_QURAN_FIELDS, DEFAULT_DEENIYAAT_FIELDS, 100);
+    expect(check.ok).toBe(true);
+    expect(DEFAULT_QURAN_FIELDS.reduce((s, f) => s + f.maxMarks, 0)).toBe(100);
+  });
+
+  it('computes dynamic totals for custom out-of marks and flags out-of-range scores', () => {
+    const customTotals = calculateDynamicExamTotals({
+      quranFields: DEFAULT_QURAN_FIELDS,
+      deeniyaatFields: [{ id: 'd1', key: 'fiqh', group: 'deeniyaat', label: 'Fiqh', maxMarks: 50, order: 1 }],
+      attendanceMaxMarks: 100,
+      scoresByFieldId: {
+        'qf-adayegi': 25,
+        'qf-rawanee': 20,
+        'qf-makharij': 22,
+        'qf-lehja': 18,
+        d1: 45,
+      },
+      attendanceObtained: 70,
+    });
+    expect(customTotals.errors).toHaveLength(0);
+    expect(customTotals.quranObtained).toBe(85);
+    expect(customTotals.deeniyaatObtained).toBe(45);
+    expect(customTotals.grandObtained).toBe(200);
+    expect(customTotals.grandMax).toBe(250);
+    expect(customTotals.percentage).toBe(80);
+
+    const invalid = calculateDynamicExamTotals({
+      quranFields: DEFAULT_QURAN_FIELDS,
+      deeniyaatFields: DEFAULT_DEENIYAAT_FIELDS,
+      attendanceMaxMarks: 100,
+      scoresByFieldId: { 'qf-adayegi': 35 }, // max 30!
+      attendanceObtained: 80,
+    });
+    expect(invalid.errors.some((e) => e.includes('Adayegi'))).toBe(true);
   });
 });

@@ -16,6 +16,8 @@ export function generateId(): string {
   });
 }
 
+export const generateIdSafe = generateId;
+
 export function formatCurrency(amount: number): string {
   const safe = Number.isFinite(amount) ? amount : 0;
   return new Intl.NumberFormat('en-IN', {

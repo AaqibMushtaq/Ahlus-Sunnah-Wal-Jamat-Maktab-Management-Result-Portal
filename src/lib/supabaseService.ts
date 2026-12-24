@@ -1094,6 +1094,66 @@ export async function fetchMonthlyFinanceSummarySupabase(
   return { ok: true, rows: (data ?? []) as MonthlyFinanceRow[] };
 }
 
+// -----------------------------------------------------------------------------
+// MIGRATION 006 HELPERS: FEE PAYMENT MODE (monthly vs auto) & INCOMING SYNC
+// -----------------------------------------------------------------------------
+
+export async function updateStudentFeePlanSupabase(
+  input: {
+    studentId: string;
+    feePaymentMode: 'monthly' | 'auto';
+    monthlyFeeAmount: number | null;
+    autoStartMonth?: string | null;
+    autoDeductDay?: number;
+    feePendingFromDate?: string | null;
+    feePendingTillDate?: string | null;
+    legacyArrearsAmount?: number;
+  },
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const { error } = await client
+    .from('students')
+    .update({
+      fee_payment_mode: input.feePaymentMode,
+      auto_deduct_fee: input.feePaymentMode === 'auto',
+      monthly_fee_amount: input.monthlyFeeAmount,
+      auto_start_month: input.autoStartMonth ?? null,
+      auto_deduct_day: input.autoDeductDay ?? 1,
+      fee_pending_from_date: input.feePendingFromDate ?? null,
+      fee_pending_till_date: input.feePendingTillDate ?? null,
+      legacy_arrears_amount: input.legacyArrearsAmount ?? 0,
+    })
+    .eq('id', input.studentId);
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export interface IncomingAutoCollectResponse {
+  up_to_month: string;
+  current_ist_month: string;
+  months_checked: number;
+  payments_posted: number;
+  amount_posted: number;
+  skipped_existing: number;
+  missing_fee_amount: number;
+}
+
+export async function runIncomingAutoCollectionsSupabase(
+  maktabId: string,
+  upToMonth?: string,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; result?: IncomingAutoCollectResponse; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const { data, error } = await client.rpc('run_incoming_auto_collections', {
+    p_maktab_id: maktabId,
+    p_up_to_month: upToMonth ?? null,
+  });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, result: data as IncomingAutoCollectResponse };
+}
+
 export interface MigrationPreview {
   sourceCounts: {
     sessions: number;

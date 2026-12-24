@@ -5,8 +5,10 @@ import {
   Download,
   History,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
+  Settings2,
   ShieldCheck,
   Wallet,
 } from 'lucide-react';
@@ -15,6 +17,12 @@ import { Modal } from '@/components/ui/Modal';
 import { Badge, FeeStatusBadge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/StatCard';
 import { downloadFeeReceiptPdf } from '@/lib/pdfExport';
+import {
+  calculateMonthlyPendingPreview,
+  computeIncomingAutoCollections,
+  getCurrentKolkataMonthKey,
+  type FeePaymentMode,
+} from '@/lib/feeMode';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import type { ComputedStudentResult, PaymentMethod } from '@/types/database';
 
@@ -28,16 +36,28 @@ export const FeesPage: React.FC = () => {
     addFeeWaiver,
     revokeFeeWaiver,
     updateApplicableFee,
+    updateStudent,
+    notify,
   } = usePortal();
 
   const [searchParams] = useSearchParams();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [modeFilter, setModeFilter] = useState<'all' | FeePaymentMode>('all');
 
   const [payTarget, setPayTarget] = useState<ComputedStudentResult | null>(null);
   const [waiverTarget, setWaiverTarget] = useState<ComputedStudentResult | null>(null);
   const [historyTarget, setHistoryTarget] = useState<ComputedStudentResult | null>(null);
   const [editFeeTarget, setEditFeeTarget] = useState<ComputedStudentResult | null>(null);
+  const [planTarget, setPlanTarget] = useState<ComputedStudentResult | null>(null);
+
+  const [planMode, setPlanMode] = useState<FeePaymentMode>('monthly');
+  const [planMonthlyFee, setPlanMonthlyFee] = useState('');
+  const [planFromDate, setPlanFromDate] = useState('');
+  const [planTillDate, setPlanTillDate] = useState('');
+  const [planAutoStartMonth, setPlanAutoStartMonth] = useState(getCurrentKolkataMonthKey());
+  const [planAutoDay, setPlanAutoDay] = useState('1');
+  const [planLegacyArrears, setPlanLegacyArrears] = useState('0');
 
   const [amount, setAmount] = useState('');
   const [paymentDate, setPaymentDate] = useState(new Date().toISOString().slice(0, 10));
@@ -57,6 +77,10 @@ export const FeesPage: React.FC = () => {
       .filter((r) => (urlStudentId ? r.student.id === urlStudentId : true))
       .filter((r) => (statusFilter === 'all' ? true : r.fee.status === statusFilter))
       .filter((r) => {
+        const mode: FeePaymentMode = r.student.feePaymentMode === 'auto' ? 'auto' : 'monthly';
+        return modeFilter === 'all' ? true : mode === modeFilter;
+      })
+      .filter((r) => {
         if (!search.trim()) return true;
         const q = search.toLowerCase();
         return (
@@ -65,7 +89,18 @@ export const FeesPage: React.FC = () => {
           r.className.toLowerCase().includes(q)
         );
       });
-  }, [allResults, statusFilter, search, urlStudentId]);
+  }, [allResults, statusFilter, modeFilter, search, urlStudentId]);
+
+  const paidSplit = useMemo(() => {
+    const sessionPayments = db.feePayments.filter((p) => p.sessionId === currentSession?.id);
+    const manual = sessionPayments
+      .filter((p) => p.entrySource !== 'auto_deduct')
+      .reduce((s, p) => s + p.amount, 0);
+    const auto = sessionPayments
+      .filter((p) => p.entrySource === 'auto_deduct')
+      .reduce((s, p) => s + p.amount, 0);
+    return { manual, auto };
+  }, [db.feePayments, currentSession]);
 
   const totals = useMemo(
     () => ({
@@ -76,6 +111,60 @@ export const FeesPage: React.FC = () => {
     }),
     [allResults]
   );
+
+  const handleSyncAutoMonths = () => {
+    const currentMonth = getCurrentKolkataMonthKey();
+    const existingAutoKeys = new Set(
+      db.feePayments
+        .filter((p) => p.entrySource === 'auto_deduct' && p.feeMonth)
+        .map((p) => `${p.studentId}:${p.feeMonth}`)
+    );
+    const res = computeIncomingAutoCollections({
+      students: allResults.map((r) => ({
+        id: r.student.id,
+        studentCode: r.student.studentCode,
+        feePaymentMode: r.student.feePaymentMode === 'auto' ? 'auto' : 'monthly',
+        autoStartMonth: r.student.autoStartMonth ?? currentMonth,
+        autoDeductDay: r.student.autoDeductDay ?? 1,
+        monthlyFeeAmount: r.student.monthlyFeeAmount ?? r.fee.totalApplicableFee,
+        isActive: r.student.status === 'active',
+      })),
+      existingAutoKeys,
+      upToMonth: currentMonth,
+    });
+    if (!res.ok) {
+      notify('error', 'Auto-collect sync failed', res.error);
+      return;
+    }
+    notify(
+      res.paymentsPosted.length > 0 ? 'success' : 'info',
+      `Auto-Collect Check (${res.upToMonth})`,
+      `${res.paymentsPosted.length} month(s) ready (${formatCurrency(res.amountPosted)}), ${res.skippedExisting} already posted.`
+    );
+  };
+
+  const handleSaveFeePlan = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!planTarget) return;
+    const feeVal = planMonthlyFee.trim() === '' ? null : Number(planMonthlyFee);
+    const arrearsVal = Number(planLegacyArrears) || 0;
+    updateStudent(planTarget.student.id, {
+      feePaymentMode: planMode,
+      monthlyFeeAmount: feeVal,
+      autoStartMonth: planMode === 'auto' ? planAutoStartMonth : null,
+      autoDeductDay: Math.max(1, Math.min(28, Number(planAutoDay) || 1)),
+      feePendingFromDate: planMode === 'monthly' && planFromDate ? planFromDate : null,
+      feePendingTillDate: planMode === 'monthly' && planTillDate ? planTillDate : null,
+      legacyArrearsAmount: planMode === 'auto' ? Math.max(0, arrearsVal) : 0,
+    });
+    if (planMode === 'monthly' && feeVal !== null && planFromDate && planTillDate) {
+      const preview = calculateMonthlyPendingPreview(feeVal, planFromDate, planTillDate);
+      if (preview.totalDue > 0) {
+        updateApplicableFee(planTarget.student.id, preview.totalDue, `Period ${planFromDate} → ${planTillDate}`);
+      }
+    }
+    setPlanTarget(null);
+  };
 
   const handleRecordPayment = (e: React.FormEvent) => {
     e.preventDefault();
@@ -164,6 +253,9 @@ export const FeesPage: React.FC = () => {
         <div className="card p-4">
           <p className="text-xs font-semibold uppercase text-emerald-600">Total Collected</p>
           <p className="mt-1 text-xl font-extrabold text-emerald-700">{formatCurrency(totals.collected)}</p>
+          <p className="mt-0.5 text-[11px] font-medium text-navy-500">
+            Manual {formatCurrency(paidSplit.manual)} • Auto {formatCurrency(paidSplit.auto)}
+          </p>
         </div>
         <div className="card p-4">
           <p className="text-xs font-semibold uppercase text-gold-600">Approved Waivers</p>
@@ -186,13 +278,21 @@ export const FeesPage: React.FC = () => {
             className="input pl-10"
           />
         </div>
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="input sm:w-48">
+        <select value={modeFilter} onChange={(e) => setModeFilter(e.target.value as 'all' | FeePaymentMode)} className="input sm:w-44">
+          <option value="all">All Modes</option>
+          <option value="monthly">Monthly Base</option>
+          <option value="auto">Auto-Collect</option>
+        </select>
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="input sm:w-44">
           <option value="all">All Statuses</option>
           <option value="CLEARED">Cleared</option>
           <option value="WAIVED">Waived</option>
           <option value="PARTIALLY_PAID">Partially Paid</option>
           <option value="DUE">Due</option>
         </select>
+        <button type="button" onClick={handleSyncAutoMonths} className="btn-secondary whitespace-nowrap">
+          <RefreshCw className="h-4 w-4 text-emerald-700" /> Sync Auto Months
+        </button>
       </div>
 
       {/* Fee Accounts Table */}
@@ -210,6 +310,8 @@ export const FeesPage: React.FC = () => {
                 <tr>
                   <th className="px-4 py-3">Student</th>
                   <th className="px-4 py-3">Class</th>
+                  <th className="px-3 py-3 text-center">Mode</th>
+                  <th className="px-3 py-3">Period (From → Till)</th>
                   <th className="px-4 py-3 text-right">Applicable</th>
                   <th className="px-4 py-3 text-right">Paid</th>
                   <th className="px-4 py-3 text-right">Waived</th>
@@ -226,6 +328,27 @@ export const FeesPage: React.FC = () => {
                       <p className="text-[11px] font-mono text-navy-400">{r.student.studentCode}</p>
                     </td>
                     <td className="px-4 py-3"><Badge variant="navy">{r.className}</Badge></td>
+                    <td className="px-3 py-3 text-center">
+                      {r.student.feePaymentMode === 'auto' ? (
+                        <Badge variant="green">Auto</Badge>
+                      ) : (
+                        <Badge variant="gold">Monthly</Badge>
+                      )}
+                    </td>
+                    <td className="px-3 py-3 text-xs text-navy-600 whitespace-nowrap">
+                      {r.student.feePaymentMode === 'auto' ? (
+                        <div>
+                          <p className="font-semibold text-emerald-700">Auto from {r.student.autoStartMonth || getCurrentKolkataMonthKey()}</p>
+                          <p className="text-[10px] text-navy-400">Day {r.student.autoDeductDay ?? 1}</p>
+                        </div>
+                      ) : r.student.feePendingFromDate && r.student.feePendingTillDate ? (
+                        <span>
+                          {formatDate(r.student.feePendingFromDate)} → {formatDate(r.student.feePendingTillDate)}
+                        </span>
+                      ) : (
+                        <span className="text-navy-400">—</span>
+                      )}
+                    </td>
                     <td className="px-4 py-3 text-right font-semibold">
                       <button
                         onClick={() => {
@@ -276,6 +399,22 @@ export const FeesPage: React.FC = () => {
                           title="Approve Fee Waiver"
                         >
                           <ShieldCheck className="h-4 w-4" />
+                        </button>
+                        <button
+                          onClick={() => {
+                            setPlanTarget(r);
+                            setPlanMode(r.student.feePaymentMode === 'auto' ? 'auto' : 'monthly');
+                            setPlanMonthlyFee(String(r.student.monthlyFeeAmount ?? r.fee.totalApplicableFee));
+                            setPlanFromDate(r.student.feePendingFromDate || '');
+                            setPlanTillDate(r.student.feePendingTillDate || '');
+                            setPlanAutoStartMonth(r.student.autoStartMonth || getCurrentKolkataMonthKey());
+                            setPlanAutoDay(String(r.student.autoDeductDay ?? 1));
+                            setPlanLegacyArrears(String(r.student.legacyArrearsAmount ?? 0));
+                          }}
+                          className="rounded-lg border border-cream-300 bg-white p-1.5 text-navy-700 hover:bg-cream-100"
+                          title="Edit Fee Plan (Monthly / Auto)"
+                        >
+                          <Settings2 className="h-4 w-4" />
                         </button>
                         <button
                           onClick={() => setHistoryTarget(r)}
@@ -389,6 +528,89 @@ export const FeesPage: React.FC = () => {
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setEditFeeTarget(null)} className="btn-secondary">Cancel</button>
             <button type="submit" className="btn-primary">Update Fee</button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Edit Fee Plan Modal (Monthly vs Auto) */}
+      <Modal
+        open={Boolean(planTarget)}
+        onClose={() => setPlanTarget(null)}
+        title="Edit Fee Plan"
+        subtitle={planTarget ? `${planTarget.student.fullName} (${planTarget.student.studentCode})` : ''}
+        size="sm"
+      >
+        <form onSubmit={handleSaveFeePlan} className="space-y-4">
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setPlanMode('monthly')}
+              className={`flex-1 rounded-xl border px-3 py-2 text-xs font-bold ${
+                planMode === 'monthly' ? 'bg-navy-800 text-gold-300 border-navy-800' : 'bg-cream-50 text-navy-600 border-cream-300'
+              }`}
+            >
+              Monthly Base
+            </button>
+            <button
+              type="button"
+              onClick={() => setPlanMode('auto')}
+              className={`flex-1 rounded-xl border px-3 py-2 text-xs font-bold ${
+                planMode === 'auto' ? 'bg-emerald-700 text-white border-emerald-700' : 'bg-cream-50 text-navy-600 border-cream-300'
+              }`}
+            >
+              Auto-Collect
+            </button>
+          </div>
+
+          <div>
+            <label className="label">Monthly Fee (INR)</label>
+            <input type="number" min="0" step="1" value={planMonthlyFee} onChange={(e) => setPlanMonthlyFee(e.target.value)} className="input" required />
+          </div>
+
+          {planMode === 'monthly' ? (
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="label">Pending From</label>
+                  <input type="date" value={planFromDate} onChange={(e) => setPlanFromDate(e.target.value)} className="input" />
+                </div>
+                <div>
+                  <label className="label">Pending Till</label>
+                  <input type="date" value={planTillDate} onChange={(e) => setPlanTillDate(e.target.value)} className="input" />
+                </div>
+              </div>
+              {planFromDate && planTillDate && (
+                <div className="rounded-xl bg-cream-50 border border-cream-200 px-3 py-2 text-xs text-navy-700">
+                  Preview: <strong>{calculateMonthlyPendingPreview(Number(planMonthlyFee) || 0, planFromDate, planTillDate).months} month(s)</strong> × {formatCurrency(Number(planMonthlyFee) || 0)} ={' '}
+                  <strong className="text-red-700">{formatCurrency(calculateMonthlyPendingPreview(Number(planMonthlyFee) || 0, planFromDate, planTillDate).totalDue)}</strong>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="label">Auto Start Month</label>
+                  <input type="month" value={planAutoStartMonth} onChange={(e) => setPlanAutoStartMonth(e.target.value)} className="input" required />
+                </div>
+                <div>
+                  <label className="label">Collection Day (1–28)</label>
+                  <input type="number" min="1" max="28" value={planAutoDay} onChange={(e) => setPlanAutoDay(e.target.value)} className="input" required />
+                </div>
+              </div>
+              <div>
+                <label className="label">Legacy Arrears (Optional INR)</label>
+                <input type="number" min="0" value={planLegacyArrears} onChange={(e) => setPlanLegacyArrears(e.target.value)} className="input" />
+              </div>
+              <p className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-[11px] text-emerald-900">
+                Internal monthly ledger auto-posting (not bank/UPI AutoPay debit). Posts each elapsed month up to the current Asia/Kolkata month once.
+              </p>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setPlanTarget(null)} className="btn-secondary">Cancel</button>
+            <button type="submit" className="btn-gold">Save Fee Plan</button>
           </div>
         </form>
       </Modal>

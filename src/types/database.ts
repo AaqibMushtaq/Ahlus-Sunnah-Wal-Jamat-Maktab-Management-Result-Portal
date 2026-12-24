@@ -107,6 +107,14 @@ export interface Student {
   status: StudentStatus;
   photoDataUrl?: string | null; // Used in local mode or signed URL cache
   photoStoragePath?: string | null;
+  // Fee plan fields (Migration 005/006)
+  feePaymentMode?: 'monthly' | 'auto';
+  monthlyFeeAmount?: number | null;
+  autoStartMonth?: string | null;
+  autoDeductDay?: number;
+  feePendingFromDate?: string | null;
+  feePendingTillDate?: string | null;
+  legacyArrearsAmount?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -205,6 +213,10 @@ export interface FeePayment {
   paymentDate: string;
   paymentMethod: PaymentMethod;
   entryType: PaymentEntryType;
+  entrySource?: 'manual' | 'auto_deduct' | 'advance_topup' | 'reversal';
+  feeMonth?: string | null;
+  coveredFromDate?: string | null;
+  coveredTillDate?: string | null;
   correctsPaymentId?: string | null;
   notes?: string;
   createdAt: string;

@@ -90,3 +90,13 @@ FROM pg_tables
 WHERE schemaname = 'public'
   AND tablename IN ('class_syllabi', 'exams', 'exam_results', 'expenses')
 ORDER BY tablename;
+
+-- 10. Confirm 006 columns & trigger exist on students and fee_payments
+SELECT column_name, data_type, is_nullable
+FROM information_schema.columns
+WHERE table_schema = 'public'
+  AND (
+    (table_name = 'students' AND column_name IN ('fee_payment_mode', 'auto_start_month', 'fee_pending_from_date', 'fee_pending_till_date', 'legacy_arrears_amount'))
+    OR (table_name = 'fee_payments' AND column_name IN ('covered_from_date', 'covered_till_date', 'fee_month', 'entry_source'))
+  )
+ORDER BY table_name, column_name;

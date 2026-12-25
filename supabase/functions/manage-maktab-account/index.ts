@@ -48,6 +48,10 @@ Deno.serve(async (req) => {
     }
 
     const adminClient = createClient(supabaseUrl, serviceRoleKey);
+    // Caller-scoped JWT client so auth.uid() is the verified super_admin inside prevent_profile_privilege_escalation().
+    const callerClient = createClient(supabaseUrl, anonKey, {
+      global: { headers: { Authorization: `Bearer ${token}` } },
+    });
     const { data: userData, error: userErr } = await adminClient.auth.getUser(token);
     if (userErr || !userData?.user) {
       return new Response(
@@ -100,7 +104,7 @@ Deno.serve(async (req) => {
         });
       }
 
-      const { error: upsertErr } = await adminClient.from('profiles').upsert({
+      const { error: upsertErr } = await callerClient.from('profiles').upsert({
         id: created.user.id,
         full_name: body.fullName.trim(),
         email: body.email.trim().toLowerCase(),
@@ -155,7 +159,7 @@ Deno.serve(async (req) => {
       if (body.email) patch.email = body.email.trim().toLowerCase();
       if (body.maktabId) patch.maktab_id = body.maktabId;
 
-      const { error: updErr } = await adminClient.from('profiles').update(patch).eq('id', body.profileId);
+      const { error: updErr } = await callerClient.from('profiles').update(patch).eq('id', body.profileId);
       if (updErr) {
         return new Response(JSON.stringify({ error: updErr.message }), {
           status: 400,
@@ -196,7 +200,7 @@ Deno.serve(async (req) => {
         .eq('id', body.profileId)
         .single();
       const nextCount = Number(existing?.password_reset_count ?? 0) + 1;
-      await adminClient
+      await callerClient
         .from('profiles')
         .update({
           last_password_reset_at: new Date().toISOString(),
@@ -226,7 +230,7 @@ Deno.serve(async (req) => {
         });
       }
       const isActive = body.status === 'active';
-      const { error: stErr } = await adminClient
+      const { error: stErr } = await callerClient
         .from('profiles')
         .update({
           status: body.status,

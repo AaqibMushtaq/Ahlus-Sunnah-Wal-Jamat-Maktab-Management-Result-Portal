@@ -692,11 +692,12 @@ export async function upsertClassSupabase(
 
 export async function upsertStudentSupabase(
   student: Student,
-  clientOverride?: SupabaseClient
+  clientOverride?: SupabaseClient,
+  maktabId?: string | null
 ): Promise<{ ok: boolean; error?: string }> {
   const client = clientOverride ?? getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
-  const { error } = await client.from('students').upsert({
+  const payload: Record<string, unknown> = {
     id: student.id,
     student_code: student.studentCode,
     roll_number: student.rollNumber,
@@ -710,7 +711,15 @@ export async function upsertStudentSupabase(
     guardian_address: student.guardianAddress || null,
     notes: student.notes || null,
     status: student.status,
-  });
+  };
+  if (maktabId !== undefined) {
+    const clean = maktabId?.trim() || null;
+    if (!clean || !isValidUuid(clean)) {
+      return { ok: false, error: 'A valid Maktab must be selected before saving a student.' };
+    }
+    payload.maktab_id = clean;
+  }
+  const { error } = await client.from('students').upsert(payload);
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 
@@ -801,20 +810,28 @@ export async function upsertStudentMarkSupabase(
 
 export async function upsertFeeAccountSupabase(
   account: FeeAccount,
-  clientOverride?: SupabaseClient
+  clientOverride?: SupabaseClient,
+  maktabId?: string | null
 ): Promise<{ ok: boolean; error?: string }> {
   const client = clientOverride ?? getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
-  const { error } = await client.from('fee_accounts').upsert(
-    {
-      id: account.id,
-      session_id: account.sessionId,
-      student_id: account.studentId,
-      total_applicable_fee: account.totalApplicableFee,
-      notes: account.notes ?? null,
-    },
-    { onConflict: 'session_id,student_id' }
-  );
+  const payload: Record<string, unknown> = {
+    id: account.id,
+    session_id: account.sessionId,
+    student_id: account.studentId,
+    total_applicable_fee: account.totalApplicableFee,
+    notes: account.notes ?? null,
+  };
+  if (maktabId !== undefined) {
+    const clean = maktabId?.trim() || null;
+    if (!clean || !isValidUuid(clean)) {
+      return { ok: false, error: 'A valid Maktab must be selected before saving a fee account.' };
+    }
+    payload.maktab_id = clean;
+  }
+  const { error } = await client.from('fee_accounts').upsert(payload, {
+    onConflict: 'session_id,student_id',
+  });
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 

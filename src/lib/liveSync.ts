@@ -124,16 +124,17 @@ export const liveSync = {
     student: Student,
     action: string,
     feeAccount?: FeeAccount,
-    client?: SupabaseClient
+    client?: SupabaseClient,
+    maktabId?: string | null
   ): Promise<SyncResult<{ photoStoragePath?: string }>> => {
-    const res = await upsertStudentSupabase(student, client);
+    const res = await upsertStudentSupabase(student, client, maktabId);
     if (!res.ok) return { ok: false, error: res.error };
 
     let photoStoragePath: string | undefined;
     if (student.photoDataUrl && student.photoDataUrl.startsWith('data:image/')) {
       const file = dataUrlToFile(student.photoDataUrl, student.studentCode);
       if (file) {
-        const up = await uploadStudentPhotoToSupabase(student.id, file, client);
+        const up = await uploadStudentPhotoToSupabase(student.id, file, client, maktabId ?? undefined);
         if (!up.ok) {
           return { ok: false, error: `Student saved, but photo upload failed: ${up.error}` };
         }
@@ -142,7 +143,7 @@ export const liveSync = {
     }
 
     if (feeAccount) {
-      const feeRes = await upsertFeeAccountSupabase(feeAccount, client);
+      const feeRes = await upsertFeeAccountSupabase(feeAccount, client, maktabId);
       if (!feeRes.ok) return { ok: false, error: `Student saved, but fee account failed: ${feeRes.error}` };
     }
 

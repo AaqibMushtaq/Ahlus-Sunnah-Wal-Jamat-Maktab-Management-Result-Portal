@@ -666,10 +666,24 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       photoDataUrl?: string | null;
       applicableFee?: number;
     }) => {
+      const sessionId = currentSession?.id;
+      if (!sessionId) {
+        return {
+          ok: false,
+          error: 'No active academic session found for this Maktab. Create one in Settings → Sessions first.',
+        };
+      }
+      const targetMaktabId = activeMaktabId || assignedMaktabId || null;
+      if (isSupabaseConfigured && (!targetMaktabId || !isValidUuid(targetMaktabId))) {
+        return {
+          ok: false,
+          error: 'Please select a specific Maktab from the header switcher before enrolling a student.',
+        };
+      }
       const roll = input.rollNumber.trim();
       const dup = db.students.find(
         (s) =>
-          s.sessionId === currentSession.id &&
+          s.sessionId === sessionId &&
           s.classId === input.classId &&
           s.rollNumber.toLowerCase() === roll.toLowerCase() &&
           s.status !== 'archived'
@@ -688,7 +702,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         fullName: input.fullName.trim(),
         fatherName: input.fatherName.trim(),
         classId: input.classId,
-        sessionId: currentSession.id,
+        sessionId,
         admissionDate: input.admissionDate,
         quranProgress: input.quranProgress.trim(),
         contactPhone: input.contactPhone?.trim(),
@@ -701,9 +715,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       };
       const feeAccount: FeeAccount = {
         id: generateId(),
-        sessionId: currentSession.id,
+        sessionId,
         studentId: student.id,
-        totalApplicableFee: input.applicableFee ?? cls?.defaultFee ?? currentSession.defaultAnnualFee,
+        totalApplicableFee: input.applicableFee ?? cls?.defaultFee ?? currentSession?.defaultAnnualFee ?? 0,
         createdAt: now,
         updatedAt: now,
       };
@@ -720,7 +734,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (isSupabaseConfigured) {
         runLiveSync(
           prevSnapshot,
-          () => liveSync.upsertStudent(student, 'CREATE_STUDENT', feeAccount),
+          () => liveSync.upsertStudent(student, 'CREATE_STUDENT', feeAccount, undefined, targetMaktabId),
           'Enroll student'
         );
       } else {
@@ -728,7 +742,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       return { ok: true, student };
     },
-    [db, currentSession, notify, runLiveSync]
+    [db, currentSession, activeMaktabId, assignedMaktabId, notify, runLiveSync]
   );
 
   const updateStudent = useCallback(

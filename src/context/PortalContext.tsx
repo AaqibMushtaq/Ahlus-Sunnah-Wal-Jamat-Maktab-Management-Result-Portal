@@ -43,7 +43,7 @@ import {
   loadPortalDatabaseFromSupabase,
 } from '@/lib/supabaseService';
 import { liveSync, type SyncResult } from '@/lib/liveSync';
-import { generateId, generateReceiptNumber, generateStudentCode } from '@/lib/utils';
+import { generateId, generateReceiptNumber, generateUniqueStudentCode } from '@/lib/utils';
 
 const STORAGE_KEY = 'aswj_maktab_portal_db_v1';
 const ACTIVE_MAKTAB_SESSION_KEY = 'ihya_active_maktab_id';
@@ -427,65 +427,90 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const createSession = useCallback(
     (input: Omit<AcademicSession, 'id' | 'createdAt' | 'updatedAt'>): AcademicSession => {
       const now = new Date().toISOString();
+      const targetMaktabId = activeMaktabId || assignedMaktabId || null;
       const newSession: AcademicSession = {
         ...input,
         id: generateId(),
         createdAt: now,
         updatedAt: now,
       };
+      const prevSnapshot = db;
       setDb((prev) => {
         const sessions = input.isCurrent
           ? prev.sessions.map((s) => ({ ...s, isCurrent: false }))
           : prev.sessions;
-        // Auto-create 4 default attendance periods starting from startDate
-        const start = new Date(input.startDate);
-        const startYear = Number.isNaN(start.getTime()) ? new Date().getFullYear() : start.getUTCFullYear();
-        const startMonth = Number.isNaN(start.getTime()) ? 1 : start.getUTCMonth() + 1;
-        const defaultPeriods: AttendancePeriod[] = [];
-        for (let i = 0; i < 4; i++) {
-          const totalM = startMonth - 1 + i;
-          const y = startYear + Math.floor(totalM / 12);
-          const m = (totalM % 12) + 1;
-          defaultPeriods.push(buildAttendancePeriod(newSession.id, y, m, prev.settings.defaultWeeklyOffDays, i + 1));
-        }
+        // Do NOT auto-create 4 default attendance periods — respect explicit user dates/periods only.
         return {
           ...prev,
           sessions: [...sessions, newSession],
-          attendancePeriods: [...prev.attendancePeriods, ...defaultPeriods],
           auditLogs: appendAudit(prev.auditLogs, 'CREATE_SESSION', 'academic_session', newSession.id, { name: newSession.name }),
         };
       });
       setActiveSessionId(newSession.id);
-      notify('success', 'Academic session created', `${newSession.name} is now available.`);
+      if (isSupabaseConfigured) {
+        if (!targetMaktabId || !isValidUuid(targetMaktabId)) {
+          notify('error', 'Select a Maktab', 'Please select a specific Maktab before creating a session.');
+        } else {
+          runLiveSync(
+            prevSnapshot,
+            () => liveSync.upsertSession(newSession, 'CREATE_SESSION', undefined, targetMaktabId),
+            'Create session'
+          );
+        }
+      } else {
+        notify('success', 'Academic session created', `${newSession.name} is now available.`);
+      }
       return newSession;
     },
-    [notify]
+    [db, activeMaktabId, assignedMaktabId, notify, runLiveSync]
   );
 
   const updateSession = useCallback(
     (id: string, patch: Partial<AcademicSession>) => {
+      const existing = db.sessions.find((s) => s.id === id);
+      if (!existing) return;
+      const targetMaktabId = activeMaktabId || assignedMaktabId || null;
+      const updated: AcademicSession = { ...existing, ...patch, updatedAt: new Date().toISOString() };
+      const prevSnapshot = db;
       setDb((prev) => ({
         ...prev,
-        sessions: prev.sessions.map((s) =>
-          s.id === id ? { ...s, ...patch, updatedAt: new Date().toISOString() } : s
-        ),
+        sessions: prev.sessions.map((s) => (s.id === id ? updated : s)),
         auditLogs: appendAudit(prev.auditLogs, 'UPDATE_SESSION', 'academic_session', id, patch),
       }));
-      notify('success', 'Session updated');
+      if (isSupabaseConfigured && targetMaktabId && isValidUuid(targetMaktabId)) {
+        runLiveSync(
+          prevSnapshot,
+          () => liveSync.upsertSession(updated, 'UPDATE_SESSION', undefined, targetMaktabId),
+          'Update session'
+        );
+      } else {
+        notify('success', 'Session updated');
+      }
     },
-    [notify]
+    [db, activeMaktabId, assignedMaktabId, notify, runLiveSync]
   );
 
   const setCurrentSession = useCallback(
     (id: string) => {
+      const target = db.sessions.find((s) => s.id === id);
+      const targetMaktabId = activeMaktabId || assignedMaktabId || null;
+      const prevSnapshot = db;
       setDb((prev) => ({
         ...prev,
         sessions: prev.sessions.map((s) => ({ ...s, isCurrent: s.id === id })),
       }));
       setActiveSessionId(id);
-      notify('success', 'Active session changed');
+      if (isSupabaseConfigured && target && targetMaktabId && isValidUuid(targetMaktabId)) {
+        runLiveSync(
+          prevSnapshot,
+          () => liveSync.upsertSession({ ...target, isCurrent: true }, 'SET_CURRENT_SESSION', undefined, targetMaktabId),
+          'Switch active session'
+        );
+      } else {
+        notify('success', 'Active session changed');
+      }
     },
-    [notify]
+    [db, activeMaktabId, assignedMaktabId, notify, runLiveSync]
   );
 
   const addClass = useCallback(
@@ -694,7 +719,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const cls = db.classes.find((c) => c.id === input.classId);
       const now = new Date().toISOString();
       const year = new Date().getFullYear();
-      const studentCode = generateStudentCode(year, db.students.length + 1);
+      const studentCode = generateUniqueStudentCode(
+        year,
+        db.students.map((s) => s.studentCode),
+        isSupabaseConfigured && targetMaktabId ? targetMaktabId.slice(0, 4).toUpperCase() : undefined
+      );
       const student: Student = {
         id: generateId(),
         studentCode,

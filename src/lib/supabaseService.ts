@@ -637,13 +637,50 @@ export async function saveSettingsSupabase(
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 
+export function formatPostgresConflictError(error: {
+  code?: string;
+  message?: string;
+  details?: string;
+}): string {
+  const msg = error.message || 'Database error';
+  const details = error.details || '';
+  const combined = `${msg} ${details}`.toLowerCase();
+
+  if (error.code === '23505' || combined.includes('duplicate key') || combined.includes('409')) {
+    if (combined.includes('student_code')) {
+      return 'Student ID/code already exists. Please retry enrolling to generate a unique code.';
+    }
+    if (combined.includes('roll_number') || combined.includes('uq_student_roll_class_session')) {
+      return 'That roll number is already assigned to another student in this class and session.';
+    }
+    if (combined.includes('academic_sessions') || combined.includes('name')) {
+      return 'A record with this name already exists in the selected Maktab.';
+    }
+    return `Duplicate record conflict: ${msg}`;
+  }
+  if (error.code === '23503' || combined.includes('foreign key')) {
+    if (combined.includes('session_id')) {
+      return 'Selected academic session does not exist in Supabase yet. Save/create the session first.';
+    }
+    if (combined.includes('class_id')) {
+      return 'Selected class does not exist in Supabase yet. Save/create the class first.';
+    }
+    if (combined.includes('maktab_id')) {
+      return 'Selected Maktab does not exist in Supabase.';
+    }
+    return `Linked record missing: ${msg}`;
+  }
+  return msg;
+}
+
 export async function upsertSessionSupabase(
   session: AcademicSession,
-  clientOverride?: SupabaseClient
+  clientOverride?: SupabaseClient,
+  maktabId?: string | null
 ): Promise<{ ok: boolean; error?: string }> {
   const client = clientOverride ?? getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
-  const { error } = await client.from('academic_sessions').upsert({
+  const payload: Record<string, unknown> = {
     id: session.id,
     name: session.name,
     start_date: session.startDate,
@@ -659,8 +696,16 @@ export async function upsertSessionSupabase(
     status: session.status,
     is_current: session.isCurrent,
     results_published: session.resultsPublished,
-  });
-  return error ? { ok: false, error: error.message } : { ok: true };
+  };
+  if (maktabId !== undefined) {
+    const clean = maktabId?.trim() || null;
+    if (!clean || !isValidUuid(clean)) {
+      return { ok: false, error: 'A valid Maktab must be selected before saving an academic session.' };
+    }
+    payload.maktab_id = clean;
+  }
+  const { error } = await client.from('academic_sessions').upsert(payload);
+  return error ? { ok: false, error: formatPostgresConflictError(error) } : { ok: true };
 }
 
 export async function upsertClassSupabase(
@@ -720,7 +765,7 @@ export async function upsertStudentSupabase(
     payload.maktab_id = clean;
   }
   const { error } = await client.from('students').upsert(payload);
-  return error ? { ok: false, error: error.message } : { ok: true };
+  return error ? { ok: false, error: formatPostgresConflictError(error) } : { ok: true };
 }
 
 export async function upsertAttendancePeriodSupabase(

@@ -48,6 +48,23 @@ export function generateStudentCode(year: number, sequenceNumber: number): strin
   return `ASWJ-${year}-${String(sequenceNumber).padStart(4, '0')}`;
 }
 
+export function generateUniqueStudentCode(
+  year: number,
+  existingCodes: readonly string[],
+  scopePrefix?: string
+): string {
+  const existing = new Set(existingCodes.map((c) => c.trim().toUpperCase()));
+  const prefix = scopePrefix ? `ASWJ-${scopePrefix.toUpperCase()}-${year}-` : `ASWJ-${year}-`;
+  let seq = existingCodes.length + 1;
+  while (seq < existingCodes.length + 500) {
+    const candidate = `${prefix}${String(seq).padStart(4, '0')}`;
+    if (!existing.has(candidate)) return candidate;
+    seq++;
+  }
+  const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
+  return `${prefix}${suffix}`;
+}
+
 export function generateReceiptNumber(sequenceNumber: number): string {
   const year = new Date().getFullYear();
   return `RCPT-${year}-${String(sequenceNumber).padStart(5, '0')}`;

@@ -7,11 +7,13 @@ import {
   approveSignupRequestSupabase,
   createMaktabSupabase,
   evaluateProfileAccess,
+  formatPostgresConflictError,
   listActiveMaktabsForSignup,
   updateMaktabStatusSupabase,
   uploadStudentPhotoToSupabase,
   upsertClassSupabase,
 } from './supabaseService';
+import { generateUniqueStudentCode } from './utils';
 
 describe('Ihya-ul-Makatib Khrew Multi-Maktab Platform', () => {
   it('seeds the exact 3 Khrew Maktabs under the umbrella brand', () => {
@@ -219,5 +221,22 @@ describe('Ihya-ul-Makatib Khrew Multi-Maktab Platform', () => {
     const ok = await upsertClassSupabase(cls, client, validUuid);
     expect(ok.ok).toBe(true);
     expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ maktab_id: validUuid, code: 'CLS-1' }));
+  });
+
+  it('maps Postgres 409 / 23505 / 23503 errors clearly and generates unique scoped student codes', () => {
+    expect(
+      formatPostgresConflictError({ code: '23505', message: 'duplicate key value violates unique constraint "students_student_code_key"' })
+    ).toContain('Student ID/code already exists');
+
+    expect(
+      formatPostgresConflictError({ code: '23505', message: 'duplicate key value violates unique constraint "uq_student_roll_class_session"' })
+    ).toContain('roll number is already assigned');
+
+    expect(
+      formatPostgresConflictError({ code: '23503', message: 'insert or update violates foreign key constraint "students_session_id_fkey"' })
+    ).toContain('session does not exist');
+
+    const next = generateUniqueStudentCode(2026, ['ASWJ-550E-2026-0001', 'ASWJ-550E-2026-0002'], '550E');
+    expect(next).toBe('ASWJ-550E-2026-0003');
   });
 });

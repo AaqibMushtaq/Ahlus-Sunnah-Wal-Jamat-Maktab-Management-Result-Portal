@@ -108,8 +108,8 @@ export const liveSync = {
       client,
     }),
 
-  upsertSession: (session: AcademicSession, action: string, client?: SupabaseClient) =>
-    runWriteWithAudit(() => upsertSessionSupabase(session, client), {
+  upsertSession: (session: AcademicSession, action: string, client?: SupabaseClient, maktabId?: string | null) =>
+    runWriteWithAudit(() => upsertSessionSupabase(session, client, maktabId), {
       audit: { action, entityType: 'academic_session', entityId: session.id, details: { name: session.name } },
       client,
     }),

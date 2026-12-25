@@ -171,7 +171,7 @@ export const AppLayout: React.FC = () => {
             </button>
             <div className="hidden sm:block min-w-0">
               <h1 className="truncate text-base font-extrabold text-navy-900">
-                {db.settings.organizationName}
+                {activeMaktab ? activeMaktab.name : db.settings.organizationName}
               </h1>
               <p className="truncate text-xs text-navy-500">{db.settings.appName}</p>
             </div>

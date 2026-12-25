@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { evaluateSupabaseEnv } from './supabase';
+import { evaluateSupabaseEnv, isValidUuid } from './supabase';
 
 describe('Supabase Env Configuration & Safety Guard', () => {
   it('returns clean Local Demo Mode when neither URL nor key is set', () => {
@@ -62,5 +62,17 @@ describe('Supabase Env Configuration & Safety Guard', () => {
     });
     expect(res.isConfigured).toBe(false);
     expect(res.configError).toContain('valid HTTP(S) URL');
+  });
+});
+
+describe('UUID Validation Guard (isValidUuid)', () => {
+  it('accepts valid UUIDs and rejects seed slugs like maktab-sabir-shah', () => {
+    expect(isValidUuid('550e8400-e29b-41d4-a716-446655440000')).toBe(true);
+    expect(isValidUuid('123e4567-e89b-42d3-a456-426614174000')).toBe(true);
+    expect(isValidUuid('maktab-sabir-shah')).toBe(false);
+    expect(isValidUuid('maktab-lone-masjid')).toBe(false);
+    expect(isValidUuid('')).toBe(false);
+    expect(isValidUuid(null)).toBe(false);
+    expect(isValidUuid(undefined)).toBe(false);
   });
 });

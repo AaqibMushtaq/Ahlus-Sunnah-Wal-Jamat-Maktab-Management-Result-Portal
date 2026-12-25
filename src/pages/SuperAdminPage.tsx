@@ -33,6 +33,12 @@ export const SuperAdminPage: React.FC = () => {
   const [overviewStats, setOverviewStats] = useState<Record<string, unknown>[]>([]);
   const [statsError, setStatsError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (db.maktabs && db.maktabs.length > 0) {
+      setMaktabs(db.maktabs);
+    }
+  }, [db.maktabs]);
+
   // Students across Maktabs filter
   const [studentSearch, setStudentSearch] = useState('');
   const [studentMaktabFilter, setStudentMaktabFilter] = useState('all');

@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { getSupabaseClient } from '@/lib/supabase';
+import { getSupabaseClient, isValidUuid } from '@/lib/supabase';
 import type {
   AcademicSession,
   ApplicationSettings,
@@ -11,6 +11,7 @@ import type {
   FeePayment,
   FeeWaiver,
   Holiday,
+  Maktab,
   MaktabClass,
   PortalDatabase,
   Student,
@@ -242,8 +243,44 @@ export async function loadPortalDatabaseFromSupabase(
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
 
   const fallback = createInitialDatabase();
+
+  // Always load real maktabs rows from Postgres so UI uses real UUIDs (never seed slugs).
+  const maktabsRes = await client.from('maktabs').select('*').order('name', { ascending: true });
+  const maktabs: Maktab[] = maktabsRes.error
+    ? []
+    : (maktabsRes.data ?? []).map((r) => ({
+        id: r.id,
+        name: r.name,
+        slug: r.slug,
+        area: r.area || 'Khrew',
+        headName: r.head_name || null,
+        contactPhone: r.contact_phone || null,
+        status: r.status,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      }));
+
+  // Resolve non-UUID slug safely before sending .eq('maktab_id', ...) to PostgREST.
+  let resolvedMaktabId: string | null = maktabId ?? null;
+  if (resolvedMaktabId && !isValidUuid(resolvedMaktabId)) {
+    const normalized = resolvedMaktabId.trim().toLowerCase();
+    const matched = maktabs.find(
+      (m) => m.slug.toLowerCase() === normalized || `maktab-${m.slug.toLowerCase()}` === normalized
+    );
+    if (matched && isValidUuid(matched.id)) {
+      resolvedMaktabId = matched.id;
+    } else {
+      return {
+        ok: false,
+        error: `Invalid Maktab ID "${resolvedMaktabId}" (expected a UUID). Select a Maktab loaded from Supabase.`,
+      };
+    }
+  }
+
   const selectScoped = (table: string) =>
-    maktabId ? client.from(table).select('*').eq('maktab_id', maktabId) : client.from(table).select('*');
+    resolvedMaktabId
+      ? client.from(table).select('*').eq('maktab_id', resolvedMaktabId)
+      : client.from(table).select('*');
 
   const [
     settingsRes,
@@ -512,6 +549,7 @@ export async function loadPortalDatabaseFromSupabase(
   return {
     ok: true,
     data: {
+      maktabs: maktabs.length > 0 ? maktabs : undefined,
       settings,
       sessions,
       classes,

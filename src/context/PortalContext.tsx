@@ -37,7 +37,7 @@ import {
 } from '@/lib/maktabModel';
 import { buildBackupBundle, validateBackupJson } from '@/lib/backup';
 import { computeIncomingAutoCollections, getCurrentKolkataMonthKey } from '@/lib/feeMode';
-import { isSupabaseConfigured } from '@/lib/supabase';
+import { isSupabaseConfigured, isValidUuid } from '@/lib/supabase';
 import {
   fetchServerMeritRankings,
   loadPortalDatabaseFromSupabase,
@@ -209,7 +209,12 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [activeMaktabId, setActiveMaktabIdState] = useState<string | null>(() => {
     try {
-      return sessionStorage.getItem(ACTIVE_MAKTAB_SESSION_KEY) || null;
+      const saved = sessionStorage.getItem(ACTIVE_MAKTAB_SESSION_KEY) || null;
+      if (isSupabaseConfigured && saved && !isValidUuid(saved)) {
+        sessionStorage.removeItem(ACTIVE_MAKTAB_SESSION_KEY);
+        return null;
+      }
+      return saved;
     } catch {
       return null;
     }
@@ -222,31 +227,6 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const list = db.maktabs ?? DEFAULT_KHREW_MAKTABS;
     return activeMaktabId ? list.find((m) => m.id === activeMaktabId) ?? null : null;
   }, [db.maktabs, activeMaktabId]);
-
-  const setActiveMaktabId = useCallback(
-    (nextId: string | null): boolean => {
-      const role = isSuperAdmin ? 'super_admin' : 'maktab_admin';
-      if (!canSwitchActiveMaktab(role, nextId, assignedMaktabId)) {
-        return false;
-      }
-      setActiveMaktabIdState(nextId);
-      try {
-        if (nextId) sessionStorage.setItem(ACTIVE_MAKTAB_SESSION_KEY, nextId);
-        else sessionStorage.removeItem(ACTIVE_MAKTAB_SESSION_KEY);
-      } catch {
-        // Ignore sessionStorage errors gracefully
-      }
-      return true;
-    },
-    [isSuperAdmin, assignedMaktabId]
-  );
-
-  const openMaktab = useCallback(
-    (id: string) => {
-      setActiveMaktabId(id);
-    },
-    [setActiveMaktabId]
-  );
 
   useEffect(() => {
     if (isSupabaseConfigured) {
@@ -271,6 +251,46 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 4500);
   }, []);
+
+  const setActiveMaktabId = useCallback(
+    (nextId: string | null): boolean => {
+      const role = isSuperAdmin ? 'super_admin' : 'maktab_admin';
+      let resolvedId = nextId;
+
+      if (isSupabaseConfigured && resolvedId && !isValidUuid(resolvedId)) {
+        const norm = resolvedId.trim().toLowerCase();
+        const found = (db.maktabs ?? []).find(
+          (m) => m.slug.toLowerCase() === norm || `maktab-${m.slug.toLowerCase()}` === norm
+        );
+        if (found && isValidUuid(found.id)) {
+          resolvedId = found.id;
+        } else {
+          notify('error', 'Invalid Maktab selection', 'Wait for live Maktabs to finish loading before switching.');
+          return false;
+        }
+      }
+
+      if (!canSwitchActiveMaktab(role, resolvedId, assignedMaktabId)) {
+        return false;
+      }
+      setActiveMaktabIdState(resolvedId);
+      try {
+        if (resolvedId) sessionStorage.setItem(ACTIVE_MAKTAB_SESSION_KEY, resolvedId);
+        else sessionStorage.removeItem(ACTIVE_MAKTAB_SESSION_KEY);
+      } catch {
+        // Ignore sessionStorage errors gracefully
+      }
+      return true;
+    },
+    [isSuperAdmin, assignedMaktabId, db.maktabs, notify]
+  );
+
+  const openMaktab = useCallback(
+    (id: string) => {
+      setActiveMaktabId(id);
+    },
+    [setActiveMaktabId]
+  );
 
   /**
    * Executes a Supabase write in Live Mode and rolls back React state if the DB write rejects.

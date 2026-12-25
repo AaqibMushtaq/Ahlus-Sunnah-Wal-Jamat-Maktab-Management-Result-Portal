@@ -1465,3 +1465,53 @@ export async function changeOwnPasswordSupabase(
   const { error } = await client.auth.updateUser({ password: newPassword });
   return error ? { ok: false, error: error.message } : { ok: true };
 }
+
+/**
+ * Loads all students + class names across ALL Maktabs for Super Admin oversight,
+ * unaffected by the currently selected activeMaktabId in PortalContext.
+ */
+export async function listAllStudentsForSuperAdminSupabase(
+  clientOverride?: SupabaseClient
+): Promise<{
+  ok: boolean;
+  students: Student[];
+  classNamesById: Record<string, string>;
+  error?: string;
+}> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, students: [], classNamesById: {}, error: 'Supabase is not configured.' };
+
+  const [studentsRes, classesRes] = await Promise.all([
+    client.from('students').select('*').order('created_at', { ascending: false }),
+    client.from('classes').select('id, name'),
+  ]);
+
+  if (studentsRes.error) {
+    return { ok: false, students: [], classNamesById: {}, error: studentsRes.error.message };
+  }
+  const classNamesById: Record<string, string> = {};
+  (classesRes.data ?? []).forEach((c: { id: string; name: string }) => {
+    classNamesById[c.id] = c.name;
+  });
+
+  const students: Student[] = (studentsRes.data ?? []).map((r) => ({
+    id: r.id,
+    maktabId: r.maktab_id ?? null,
+    studentCode: r.student_code,
+    rollNumber: r.roll_number,
+    fullName: r.full_name,
+    fatherName: r.father_name,
+    classId: r.class_id,
+    sessionId: r.session_id,
+    admissionDate: r.admission_date,
+    quranProgress: r.quran_progress || '',
+    contactPhone: r.contact_phone || undefined,
+    guardianAddress: r.guardian_address || undefined,
+    notes: r.notes || undefined,
+    status: r.status,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  }));
+
+  return { ok: true, students, classNamesById };
+}

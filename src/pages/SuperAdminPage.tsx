@@ -25,10 +25,12 @@ import {
   computeMaktabAccountKpis,
   fetchMaktabOverviewStatsSupabase,
   invokeManageMaktabAccountSupabase,
+  listAllStudentsForSuperAdminSupabase,
   listMaktabAccountsSupabase,
   sendPasswordResetEmailSupabase,
   type MaktabAccountRow,
 } from '@/lib/supabaseService';
+import type { Student } from '@/types/database';
 import { DEFAULT_KHREW_MAKTABS, UMBRELLA_NAME } from '@/lib/seedData';
 import { Badge, FeeStatusBadge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
@@ -44,6 +46,8 @@ export const SuperAdminPage: React.FC = () => {
   const [maktabs, setMaktabs] = useState<Maktab[]>(() => db.maktabs ?? DEFAULT_KHREW_MAKTABS);
   const [overviewStats, setOverviewStats] = useState<Record<string, unknown>[]>([]);
   const [statsError, setStatsError] = useState<string | null>(null);
+  const [globalStudents, setGlobalStudents] = useState<Student[] | null>(null);
+  const [globalClassNames, setGlobalClassNames] = useState<Record<string, string>>({});
 
   // Maktab Accounts & Credentials state (ZERO plaintext passwords stored!)
   const [accounts, setAccounts] = useState<MaktabAccountRow[]>(() =>
@@ -115,6 +119,13 @@ export const SuperAdminPage: React.FC = () => {
       }
       setAccountsError(null);
       setAccounts(res.accounts);
+    });
+    listAllStudentsForSuperAdminSupabase().then((res) => {
+      if (!active) return;
+      if (res.ok) {
+        setGlobalStudents(res.students);
+        setGlobalClassNames(res.classNamesById);
+      }
     });
     return () => {
       active = false;
@@ -319,12 +330,13 @@ export const SuperAdminPage: React.FC = () => {
     });
   }, [maktabs, pendingRequests, overviewStats, allResults, db.feePayments, db.classes]);
 
-  // Single source of truth across ALL sessions & Maktabs (never drops students from another session or missing fee_accounts!)
+  // Single source of truth across ALL Maktabs & sessions (never scoped down to activeMaktabId!)
+  const sourceStudents = globalStudents ?? db.students;
   const allStudentsRows = useMemo(() => {
     const resultByStudentId = new Map(allResults.map((r) => [r.student.id, r]));
     const classById = new Map(db.classes.map((c) => [c.id, c]));
     const maktabById = new Map(maktabs.map((m) => [m.id, m]));
-    return db.students
+    return sourceStudents
       .filter((s) => (includeArchivedStudents ? true : s.status !== 'archived'))
       .map((student) => {
         const res = resultByStudentId.get(student.id);
@@ -333,12 +345,22 @@ export const SuperAdminPage: React.FC = () => {
         return {
           student,
           maktabName: mkt?.name || '—',
-          className: res?.className || cls?.name || 'Unassigned',
+          className: res?.className || cls?.name || globalClassNames[student.classId] || 'Unassigned',
           feeStatus: res?.fee.status ?? ('CLEARED' as const),
           outstandingFee: res?.fee.outstandingFee ?? 0,
         };
       });
-  }, [db.students, db.classes, maktabs, allResults, includeArchivedStudents]);
+  }, [sourceStudents, db.classes, globalClassNames, maktabs, allResults, includeArchivedStudents]);
+
+  const perMaktabStudentCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const m of maktabs) counts[m.id] = 0;
+    for (const row of allStudentsRows) {
+      const mId = row.student.maktabId;
+      if (mId) counts[mId] = (counts[mId] ?? 0) + 1;
+    }
+    return counts;
+  }, [maktabs, allStudentsRows]);
 
   const filteredStudents = useMemo(() => {
     const q = studentSearch.trim().toLowerCase();
@@ -444,7 +466,7 @@ export const SuperAdminPage: React.FC = () => {
         />
         <StatCard
           label="Total Students (All Maktabs)"
-          value={totals.totalStudents}
+          value={allStudentsRows.length}
           subtitle={`${totals.totalClasses} active classes`}
           icon={Users}
           accent="navy"
@@ -507,7 +529,7 @@ export const SuperAdminPage: React.FC = () => {
                       </td>
                       <td className="px-3 py-3.5 text-navy-700 whitespace-nowrap">{m.area || 'Khrew'}</td>
                       <td className="px-3 py-3.5 text-center font-bold text-navy-900 whitespace-nowrap">
-                        {rowStats?.studentCount ?? 0}
+                        {perMaktabStudentCounts[m.id] ?? 0}
                       </td>
                       <td className="px-3 py-3.5 text-center font-semibold text-navy-700 whitespace-nowrap">
                         {rowStats?.classCount ?? 0}
@@ -676,7 +698,7 @@ export const SuperAdminPage: React.FC = () => {
                 <option value="all">All Maktabs ({maktabs.length})</option>
                 {maktabs.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.name} ({totals.byMaktabId[m.id]?.studentCount ?? 0})
+                    {m.name} ({perMaktabStudentCounts[m.id] ?? 0})
                   </option>
                 ))}
               </select>
@@ -692,7 +714,7 @@ export const SuperAdminPage: React.FC = () => {
             <p className="text-xs text-navy-500">
               Showing <strong>{filteredStudents.length}</strong> of <strong>{allStudentsRows.length}</strong> student(s) across{' '}
               <strong>{maktabs.length}</strong> Maktabs:{' '}
-              {maktabs.map((m) => `${m.name}: ${totals.byMaktabId[m.id]?.studentCount ?? 0}`).join(' • ')}
+              {maktabs.map((m) => `${m.name}: ${perMaktabStudentCounts[m.id] ?? 0}`).join(' • ')}
             </p>
           </div>
 

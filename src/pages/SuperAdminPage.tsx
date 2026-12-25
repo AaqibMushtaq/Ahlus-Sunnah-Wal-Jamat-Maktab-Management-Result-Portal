@@ -41,7 +41,7 @@ import { formatCurrency, generateId } from '@/lib/utils';
 import type { Maktab, MaktabStatus } from '@/types/database';
 
 export const SuperAdminPage: React.FC = () => {
-  const { db, getAllSessionResults, openMaktab, notify } = usePortal();
+  const { db, isSuperAdmin, getAllSessionResults, openMaktab, notify } = usePortal();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
@@ -428,6 +428,21 @@ export const SuperAdminPage: React.FC = () => {
     notify('info', `Opened ${m.name}`, 'All portal pages are now strictly scoped to this Maktab.');
     navigate('/');
   };
+
+  if (!isSuperAdmin) {
+    return (
+      <div className="max-w-lg mx-auto card p-8 text-center space-y-4 mt-10">
+        <ShieldCheck className="h-10 w-10 text-red-600 mx-auto" />
+        <h2 className="text-xl font-extrabold text-navy-900">Access Restricted — Super Admin Only</h2>
+        <p className="text-sm text-navy-600">
+          Your account is scoped strictly to your assigned Maktab and cannot access umbrella administration or other Maktabs&apos; credentials.
+        </p>
+        <Link to="/" className="btn-primary inline-flex">
+          Return to Dashboard
+        </Link>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

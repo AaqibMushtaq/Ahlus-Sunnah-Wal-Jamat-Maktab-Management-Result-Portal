@@ -113,7 +113,9 @@ export const AppLayout: React.FC = () => {
 
         {/* Navigation Links */}
         <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
-          {navItems.map((item) => {
+          {navItems
+            .filter((item) => (item.to === '/super-admin' ? isSuperAdmin : true))
+            .map((item) => {
             const Icon = item.icon;
             return (
               <NavLink

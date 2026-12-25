@@ -38,6 +38,7 @@ import {
 import { buildBackupBundle, validateBackupJson } from '@/lib/backup';
 import { computeIncomingAutoCollections, getCurrentKolkataMonthKey } from '@/lib/feeMode';
 import { isSupabaseConfigured, isValidUuid } from '@/lib/supabase';
+import { useAuthProfile } from '@/components/auth/AuthGate';
 import {
   fetchServerMeritRankings,
   loadPortalDatabaseFromSupabase,
@@ -219,9 +220,19 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return null;
     }
   });
-  // In Local Demo Mode, allow switching across all 3 Khrew Maktabs; in Live Mode, derived from verified profile.
-  const isSuperAdmin = !isSupabaseConfigured || true;
-  const assignedMaktabId: string | null = null;
+  // In Local Demo Mode, allow switching across all 3 Khrew Maktabs; in Live Mode, derive strictly from verified profile.
+  const authProfile = useAuthProfile();
+  const isSuperAdmin = !isSupabaseConfigured
+    ? true
+    : authProfile?.role === 'super_admin' && authProfile?.status === 'active';
+  const assignedMaktabId: string | null = isSupabaseConfigured ? (authProfile?.maktab_id ?? null) : null;
+
+  // Hard-lock non-super_admin staff to their assigned Maktab in Live Mode
+  useEffect(() => {
+    if (isSupabaseConfigured && !isSuperAdmin && assignedMaktabId && activeMaktabId !== assignedMaktabId) {
+      setActiveMaktabIdState(assignedMaktabId);
+    }
+  }, [isSuperAdmin, assignedMaktabId, activeMaktabId]);
 
   const activeMaktab = useMemo(() => {
     const list = db.maktabs ?? DEFAULT_KHREW_MAKTABS;

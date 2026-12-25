@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { Award, CheckCircle2, Clock, Loader2, Lock, LogOut, RefreshCw, ShieldAlert, UserPlus } from 'lucide-react';
 import { getSupabaseClient, isSupabaseConfigured, supabaseConfigError } from '@/lib/supabase';
@@ -9,6 +9,12 @@ import {
   type StaffProfile,
 } from '@/lib/supabaseService';
 import { UMBRELLA_NAME } from '@/lib/seedData';
+
+const AuthProfileContext = createContext<StaffProfile | null>(null);
+
+export function useAuthProfile(): StaffProfile | null {
+  return useContext(AuthProfileContext);
+}
 
 interface AuthGateProps {
   children: React.ReactNode;
@@ -380,17 +386,19 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
   }
 
   return (
-    <div className="relative">
-      {children}
-      <button
-        type="button"
-        onClick={handleSignOut}
-        className="fixed bottom-4 left-4 z-40 inline-flex items-center gap-1.5 rounded-xl bg-navy-800/95 px-3 py-2 text-xs font-semibold text-cream-100 border border-navy-600 shadow-lg hover:bg-navy-700 no-print"
-        title={`Signed in as ${profile?.full_name || session.user.email}`}
-      >
-        <LogOut className="h-3.5 w-3.5 text-gold-400" />
-        Sign Out
-      </button>
-    </div>
+    <AuthProfileContext.Provider value={profile}>
+      <div className="relative">
+        {children}
+        <button
+          type="button"
+          onClick={handleSignOut}
+          className="fixed bottom-4 left-4 z-40 inline-flex items-center gap-1.5 rounded-xl bg-navy-800/95 px-3 py-2 text-xs font-semibold text-cream-100 border border-navy-600 shadow-lg hover:bg-navy-700 no-print"
+          title={`Signed in as ${profile?.full_name || session.user.email}`}
+        >
+          <LogOut className="h-3.5 w-3.5 text-gold-400" />
+          Sign Out
+        </button>
+      </div>
+    </AuthProfileContext.Provider>
   );
 };

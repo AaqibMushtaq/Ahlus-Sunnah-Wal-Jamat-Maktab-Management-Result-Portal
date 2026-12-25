@@ -39,18 +39,25 @@ Deno.serve(async (req) => {
     }
 
     const authHeader = req.headers.get('Authorization') ?? '';
-    const callerClient = createClient(supabaseUrl, anonKey, {
-      global: { headers: { Authorization: authHeader } },
-    });
-    const { data: userData, error: userErr } = await callerClient.auth.getUser();
-    if (userErr || !userData?.user) {
-      return new Response(JSON.stringify({ error: 'Unauthorized: valid session required.' }), {
-        status: 401,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+    const token = authHeader.replace(/^Bearer\s+/i, '').trim();
+    if (!token) {
+      return new Response(
+        JSON.stringify({ error: 'Unauthorized: missing Bearer access token.', code: 'MISSING_TOKEN' }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
     }
 
     const adminClient = createClient(supabaseUrl, serviceRoleKey);
+    const { data: userData, error: userErr } = await adminClient.auth.getUser(token);
+    if (userErr || !userData?.user) {
+      return new Response(
+        JSON.stringify({
+          error: `Unauthorized: invalid or expired session (${userErr?.message || 'no user'}). Please sign out and sign in again.`,
+          code: 'INVALID_SESSION',
+        }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
     const { data: callerProfile, error: profErr } = await adminClient
       .from('profiles')
       .select('id, role, status, is_active')

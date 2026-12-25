@@ -1426,8 +1426,37 @@ export async function invokeManageMaktabAccountSupabase(
   const client = clientOverride ?? getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
 
+  // Ensure a fresh access_token before calling the Edge Function (prevents stale/revoked JWT 401s).
+  let accessToken: string | undefined;
+  if (typeof client.auth?.getSession === 'function') {
+    const { data: sessionData, error: sessionErr } = await client.auth.getSession();
+    let session = sessionErr ? null : sessionData?.session ?? null;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const isNearExpiry = Boolean(session?.expires_at && session.expires_at <= nowSec + 60);
+
+    if ((!session?.access_token || isNearExpiry) && typeof client.auth?.refreshSession === 'function') {
+      const { data: refreshed, error: refreshErr } = await client.auth.refreshSession();
+      if (refreshErr || !refreshed?.session?.access_token) {
+        return {
+          ok: false,
+          error: 'Your session has expired. Please sign out and sign in again to continue.',
+        };
+      }
+      session = refreshed.session;
+    }
+
+    accessToken = session?.access_token;
+    if (!accessToken) {
+      return {
+        ok: false,
+        error: 'Your session has expired. Please sign out and sign in again to continue.',
+      };
+    }
+  }
+
   const { data, error } = await client.functions.invoke('manage-maktab-account', {
     body: payload,
+    ...(accessToken ? { headers: { Authorization: `Bearer ${accessToken}` } } : {}),
   });
 
   if (error) {

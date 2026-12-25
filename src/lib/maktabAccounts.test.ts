@@ -108,6 +108,46 @@ describe('Maktab Account & Credential Management (No Plaintext Passwords)', () =
     expect(res.error).toBe('HTTP 400: A user with this email address has already been registered');
   });
 
+  it('refreshes expired session, aborts cleanly on failed refresh, and forwards explicit Bearer token', async () => {
+    const invoke = vi.fn(async () => ({ data: { ok: true }, error: null }));
+    const expiredClient = {
+      auth: {
+        getSession: vi.fn(async () => ({ data: { session: null }, error: null })),
+        refreshSession: vi.fn(async () => ({ data: { session: null }, error: { message: 'Invalid Refresh Token' } })),
+      },
+      functions: { invoke },
+    } as unknown as SupabaseClient;
+
+    const expiredRes = await invokeManageMaktabAccountSupabase(
+      { action: 'set_status', profileId: 'p-1', status: 'suspended' },
+      expiredClient
+    );
+    expect(expiredRes.ok).toBe(false);
+    expect(expiredRes.error).toContain('session has expired');
+    expect(invoke).not.toHaveBeenCalled();
+
+    const validClient = {
+      auth: {
+        getSession: vi.fn(async () => ({
+          data: { session: { access_token: 'fresh-jwt-123', expires_at: Math.floor(Date.now() / 1000) + 3600 } },
+          error: null,
+        })),
+        refreshSession: vi.fn(),
+      },
+      functions: { invoke },
+    } as unknown as SupabaseClient;
+
+    const okRes = await invokeManageMaktabAccountSupabase(
+      { action: 'set_status', profileId: 'p-1', status: 'active' },
+      validClient
+    );
+    expect(okRes.ok).toBe(true);
+    expect(invoke).toHaveBeenCalledWith('manage-maktab-account', {
+      body: { action: 'set_status', profileId: 'p-1', status: 'active' },
+      headers: { Authorization: 'Bearer fresh-jwt-123' },
+    });
+  });
+
   it('validates minimum 8-character password before calling auth.updateUser', async () => {
     const updateUser = vi.fn(async () => ({ error: null }));
     const client = { auth: { updateUser } } as unknown as SupabaseClient;

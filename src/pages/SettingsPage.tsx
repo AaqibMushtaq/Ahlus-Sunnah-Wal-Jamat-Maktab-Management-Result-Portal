@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   CalendarDays,
   DatabaseBackup,
@@ -8,11 +9,12 @@ import {
   RotateCcw,
   Save,
   Settings as SettingsIcon,
+  ShieldCheck,
   Upload,
 } from 'lucide-react';
 import { usePortal } from '@/context/PortalContext';
 import { Badge } from '@/components/ui/Badge';
-import { isSupabaseConfigured, supabaseEnvStatus } from '@/lib/supabase';
+import { getSupabaseClient, isSupabaseConfigured, supabaseEnvStatus } from '@/lib/supabase';
 import { changeOwnPasswordSupabase } from '@/lib/supabaseService';
 import { downloadFile, formatDate } from '@/lib/utils';
 import type { RankingBasis, TieStrategy } from '@/types/database';
@@ -21,6 +23,7 @@ export const SettingsPage: React.FC = () => {
   const {
     db,
     currentSession,
+    isSuperAdmin,
     activeMaktabId,
     activeMaktab,
     updateSettings,
@@ -69,10 +72,24 @@ export const SettingsPage: React.FC = () => {
   const [restoreMsg, setRestoreMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Scoped Account Self-Service Password Change
+  const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [pwMsg, setPwMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [pwBusy, setPwBusy] = useState(false);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+    let active = true;
+    getSupabaseClient()
+      ?.auth.getUser()
+      .then(({ data }) => {
+        if (active && data?.user?.email) setSignedInEmail(data.user.email);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleChangeOwnPassword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -309,13 +326,31 @@ export const SettingsPage: React.FC = () => {
           <form onSubmit={handleChangeOwnPassword} className="card p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm font-extrabold text-navy-900">Account &amp; Password</h3>
-                <p className="text-xs text-navy-500">
-                  Update your own login password securely via Supabase Auth (never stored in plaintext).
+                <h3 className="text-sm font-extrabold text-navy-900">Your Own Account Password</h3>
+                <p className="text-xs text-navy-600 mt-0.5">
+                  Updating password for:{' '}
+                  <strong>{signedInEmail || (isSupabaseConfigured ? 'signed-in user' : 'demo user')}</strong>{' '}
+                  ({isSuperAdmin ? 'Super Admin' : 'Maktab Admin'})
                 </p>
               </div>
-              <Badge variant="navy">Scoped to Your Account Only</Badge>
+              <Badge variant="navy">Self-Service Only</Badge>
             </div>
+
+            {isSuperAdmin && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+                <p>
+                  <strong>Note:</strong> This form changes <strong>your own</strong> Super Admin login password — it does{' '}
+                  <strong>not</strong> change{' '}
+                  <strong>{activeMaktab?.name || 'a Maktab'}&apos;s</strong> admin password.
+                </p>
+                <Link
+                  to="/super-admin?tab=accounts"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-navy-800 px-3 py-1.5 font-bold text-gold-300 hover:bg-navy-700 whitespace-nowrap"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" /> Manage Maktab Accounts →
+                </Link>
+              </div>
+            )}
             {pwMsg && (
               <div
                 className={`rounded-xl px-3.5 py-2 text-xs font-semibold ${

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   Building2,
@@ -41,8 +41,14 @@ import type { Maktab, MaktabStatus } from '@/types/database';
 export const SuperAdminPage: React.FC = () => {
   const { db, getAllSessionResults, openMaktab, notify } = usePortal();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
-  const [tab, setTab] = useState<'maktabs' | 'accounts' | 'students' | 'approvals' | 'audit'>('maktabs');
+  const initialTab = (() => {
+    const t = searchParams.get('tab');
+    if (t === 'accounts' || t === 'students' || t === 'approvals' || t === 'audit' || t === 'maktabs') return t;
+    return 'maktabs';
+  })();
+  const [tab, setTab] = useState<'maktabs' | 'accounts' | 'students' | 'approvals' | 'audit'>(initialTab);
   const [maktabs, setMaktabs] = useState<Maktab[]>(() => db.maktabs ?? DEFAULT_KHREW_MAKTABS);
   const [overviewStats, setOverviewStats] = useState<Record<string, unknown>[]>([]);
   const [statsError, setStatsError] = useState<string | null>(null);

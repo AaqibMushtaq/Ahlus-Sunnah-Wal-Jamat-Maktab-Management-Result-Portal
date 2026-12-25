@@ -12,7 +12,8 @@ import {
 } from 'lucide-react';
 import { usePortal } from '@/context/PortalContext';
 import { Badge } from '@/components/ui/Badge';
-import { supabaseEnvStatus } from '@/lib/supabase';
+import { isSupabaseConfigured, supabaseEnvStatus } from '@/lib/supabase';
+import { changeOwnPasswordSupabase } from '@/lib/supabaseService';
 import { downloadFile, formatDate } from '@/lib/utils';
 import type { RankingBasis, TieStrategy } from '@/types/database';
 
@@ -51,6 +52,40 @@ export const SettingsPage: React.FC = () => {
 
   // Backup state
   const [restoreMsg, setRestoreMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Scoped Account Self-Service Password Change
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [pwMsg, setPwMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [pwBusy, setPwBusy] = useState(false);
+
+  const handleChangeOwnPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwMsg(null);
+    if (newPassword.length < 8) {
+      setPwMsg({ type: 'err', text: 'New password must be at least 8 characters.' });
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setPwMsg({ type: 'err', text: 'Passwords do not match.' });
+      return;
+    }
+    setPwBusy(true);
+    if (isSupabaseConfigured) {
+      const res = await changeOwnPasswordSupabase(newPassword);
+      setPwBusy(false);
+      if (!res.ok) {
+        setPwMsg({ type: 'err', text: res.error || 'Could not update password.' });
+        return;
+      }
+      setPwMsg({ type: 'ok', text: 'Password updated successfully.' });
+    } else {
+      setPwBusy(false);
+      setPwMsg({ type: 'ok', text: 'Demo mode: password change verified (never stored in localStorage).' });
+    }
+    setNewPassword('');
+    setConfirmNewPassword('');
+  };
 
   const handleSaveGeneral = (e: React.FormEvent) => {
     e.preventDefault();
@@ -248,6 +283,59 @@ export const SettingsPage: React.FC = () => {
             </button>
           </div>
         </form>
+
+          {/* Scoped Account & Password Self-Service Card */}
+          <form onSubmit={handleChangeOwnPassword} className="card p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-extrabold text-navy-900">Account &amp; Password</h3>
+                <p className="text-xs text-navy-500">
+                  Update your own login password securely via Supabase Auth (never stored in plaintext).
+                </p>
+              </div>
+              <Badge variant="navy">Scoped to Your Account Only</Badge>
+            </div>
+            {pwMsg && (
+              <div
+                className={`rounded-xl px-3.5 py-2 text-xs font-semibold ${
+                  pwMsg.type === 'ok'
+                    ? 'border border-emerald-200 bg-emerald-50 text-emerald-800'
+                    : 'border border-red-200 bg-red-50 text-red-700'
+                }`}
+              >
+                {pwMsg.text}
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="label">New Password (min 8 chars)</label>
+                <input
+                  type="password"
+                  minLength={8}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className="input"
+                  placeholder="••••••••"
+                />
+              </div>
+              <div>
+                <label className="label">Confirm New Password</label>
+                <input
+                  type="password"
+                  minLength={8}
+                  value={confirmNewPassword}
+                  onChange={(e) => setConfirmNewPassword(e.target.value)}
+                  className="input"
+                  placeholder="••••••••"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <button type="submit" disabled={pwBusy} className="btn-gold">
+                {pwBusy ? 'Updating…' : 'Change Password'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

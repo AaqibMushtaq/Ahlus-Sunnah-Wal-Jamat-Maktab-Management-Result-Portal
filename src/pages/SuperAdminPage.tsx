@@ -5,10 +5,15 @@ import {
   Building2,
   CheckCircle2,
   Clock,
+  Edit3,
   ExternalLink,
+  KeyRound,
+  Lock,
+  Mail,
   Plus,
   Search,
   ShieldCheck,
+  UserPlus,
   Users,
   Wallet,
   XCircle,
@@ -16,7 +21,14 @@ import {
 import { usePortal } from '@/context/PortalContext';
 import { computeSuperAdminRollup } from '@/lib/maktabModel';
 import { isSupabaseConfigured } from '@/lib/supabase';
-import { fetchMaktabOverviewStatsSupabase } from '@/lib/supabaseService';
+import {
+  computeMaktabAccountKpis,
+  fetchMaktabOverviewStatsSupabase,
+  invokeManageMaktabAccountSupabase,
+  listMaktabAccountsSupabase,
+  sendPasswordResetEmailSupabase,
+  type MaktabAccountRow,
+} from '@/lib/supabaseService';
 import { DEFAULT_KHREW_MAKTABS, UMBRELLA_NAME } from '@/lib/seedData';
 import { Badge, FeeStatusBadge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
@@ -28,10 +40,42 @@ export const SuperAdminPage: React.FC = () => {
   const { db, getAllSessionResults, openMaktab, notify } = usePortal();
   const navigate = useNavigate();
 
-  const [tab, setTab] = useState<'maktabs' | 'students' | 'approvals' | 'audit'>('maktabs');
+  const [tab, setTab] = useState<'maktabs' | 'accounts' | 'students' | 'approvals' | 'audit'>('maktabs');
   const [maktabs, setMaktabs] = useState<Maktab[]>(() => db.maktabs ?? DEFAULT_KHREW_MAKTABS);
   const [overviewStats, setOverviewStats] = useState<Record<string, unknown>[]>([]);
   const [statsError, setStatsError] = useState<string | null>(null);
+
+  // Maktab Accounts & Credentials state (ZERO plaintext passwords stored!)
+  const [accounts, setAccounts] = useState<MaktabAccountRow[]>(() =>
+    isSupabaseConfigured
+      ? []
+      : (db.maktabs ?? DEFAULT_KHREW_MAKTABS).map((m, idx) => ({
+          id: `demo-acc-${idx + 1}`,
+          fullName: m.headName || `${m.name.split(' ').slice(-2).join(' ')} Admin`,
+          email: `admin-${m.slug}@demo.local`,
+          maktabId: m.id,
+          role: 'maktab_admin',
+          status: m.status === 'active' ? 'active' : 'pending',
+          isActive: m.status === 'active',
+          passwordResetCount: 0,
+        }))
+  );
+  const [accountsError, setAccountsError] = useState<string | null>(null);
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [editingAccount, setEditingAccount] = useState<MaktabAccountRow | null>(null);
+  const [accMaktabId, setAccMaktabId] = useState('');
+  const [accName, setAccName] = useState('');
+  const [accEmail, setAccEmail] = useState('');
+  const [accTempPassword, setAccTempPassword] = useState('');
+  const [accMustChange, setAccMustChange] = useState(true);
+  const [accError, setAccError] = useState('');
+  const [accSubmitting, setAccSubmitting] = useState(false);
+
+  // Reset Password modal state
+  const [resetTarget, setResetTarget] = useState<MaktabAccountRow | null>(null);
+  const [resetMode, setResetMode] = useState<'email' | 'temp'>('email');
+  const [resetTempPassword, setResetTempPassword] = useState('');
+  const [resetBusy, setResetBusy] = useState(false);
 
   useEffect(() => {
     if (db.maktabs && db.maktabs.length > 0) {
@@ -62,10 +106,193 @@ export const SuperAdminPage: React.FC = () => {
       setStatsError(null);
       setOverviewStats(res.rows);
     });
+    listMaktabAccountsSupabase().then((res) => {
+      if (!active) return;
+      if (!res.ok) {
+        setAccountsError(res.error || 'Could not load Maktab accounts.');
+        return;
+      }
+      setAccountsError(null);
+      setAccounts(res.accounts);
+    });
     return () => {
       active = false;
     };
   }, []);
+
+  const accountKpis = useMemo(() => computeMaktabAccountKpis(accounts), [accounts]);
+
+  const openCreateAccount = () => {
+    setEditingAccount(null);
+    setAccMaktabId(maktabs[0]?.id || '');
+    setAccName('');
+    setAccEmail('');
+    setAccTempPassword('');
+    setAccMustChange(true);
+    setAccError('');
+    setAccountModalOpen(true);
+  };
+
+  const openEditAccount = (acc: MaktabAccountRow) => {
+    setEditingAccount(acc);
+    setAccMaktabId(acc.maktabId || maktabs[0]?.id || '');
+    setAccName(acc.fullName);
+    setAccEmail(acc.email);
+    setAccTempPassword('');
+    setAccMustChange(Boolean(acc.mustChangePassword));
+    setAccError('');
+    setAccountModalOpen(true);
+  };
+
+  const handleSaveAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!accName.trim() || !accEmail.trim() || !accMaktabId) {
+      setAccError('Maktab, admin name, and login email are required.');
+      return;
+    }
+    if (!editingAccount && accTempPassword.length < 8) {
+      setAccError('Initial temporary password must be at least 8 characters.');
+      return;
+    }
+    setAccSubmitting(true);
+    setAccError('');
+
+    if (isSupabaseConfigured) {
+      const res = await invokeManageMaktabAccountSupabase(
+        editingAccount
+          ? {
+              action: 'update',
+              profileId: editingAccount.id,
+              maktabId: accMaktabId,
+              fullName: accName.trim(),
+              email: accEmail.trim().toLowerCase(),
+            }
+          : {
+              action: 'create',
+              maktabId: accMaktabId,
+              fullName: accName.trim(),
+              email: accEmail.trim().toLowerCase(),
+              password: accTempPassword,
+              mustChangePassword: accMustChange,
+            }
+      );
+      setAccSubmitting(false);
+      if (!res.ok) {
+        setAccError(res.error || 'Could not save account.');
+        return;
+      }
+      const refreshed = await listMaktabAccountsSupabase();
+      if (refreshed.ok) setAccounts(refreshed.accounts);
+      notify('success', editingAccount ? 'Account updated' : 'Maktab account created');
+      setAccTempPassword('');
+      setAccountModalOpen(false);
+      return;
+    }
+
+    // Local Demo Mode (never stores plaintext password!)
+    const nowId = editingAccount?.id ?? generateId();
+    const row: MaktabAccountRow = {
+      id: nowId,
+      fullName: accName.trim(),
+      email: accEmail.trim().toLowerCase(),
+      maktabId: accMaktabId,
+      role: 'maktab_admin',
+      status: editingAccount?.status || 'active',
+      isActive: editingAccount ? editingAccount.isActive : true,
+      mustChangePassword: accMustChange,
+      passwordResetCount: editingAccount?.passwordResetCount ?? 0,
+    };
+    setAccounts((prev) =>
+      editingAccount ? prev.map((a) => (a.id === nowId ? row : a)) : [...prev, row]
+    );
+    setAccTempPassword('');
+    setAccSubmitting(false);
+    setAccountModalOpen(false);
+    notify('success', editingAccount ? 'Demo account updated' : 'Demo account added (no password stored)');
+  };
+
+  const handleToggleAccountStatus = async (acc: MaktabAccountRow) => {
+    const nextStatus: 'active' | 'suspended' = acc.status === 'active' ? 'suspended' : 'active';
+    if (isSupabaseConfigured) {
+      const res = await invokeManageMaktabAccountSupabase({
+        action: 'set_status',
+        profileId: acc.id,
+        status: nextStatus,
+      });
+      if (!res.ok) {
+        notify('error', 'Status update failed', res.error);
+        return;
+      }
+    }
+    setAccounts((prev) =>
+      prev.map((a) => (a.id === acc.id ? { ...a, status: nextStatus, isActive: nextStatus === 'active' } : a))
+    );
+    notify('info', `Account ${nextStatus === 'active' ? 'activated' : 'suspended'}`, acc.email);
+  };
+
+  const handleConfirmPasswordReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetTarget) return;
+    setResetBusy(true);
+    if (resetMode === 'email') {
+      if (isSupabaseConfigured) {
+        const res = await sendPasswordResetEmailSupabase(resetTarget.email);
+        setResetBusy(false);
+        if (!res.ok) {
+          notify('error', 'Recovery email failed', res.error);
+          return;
+        }
+      } else {
+        setResetBusy(false);
+      }
+      setAccounts((prev) =>
+        prev.map((a) =>
+          a.id === resetTarget.id
+            ? { ...a, passwordResetCount: a.passwordResetCount + 1, lastPasswordResetAt: new Date().toISOString() }
+            : a
+        )
+      );
+      notify('success', 'Password recovery email sent', resetTarget.email);
+      setResetTarget(null);
+      return;
+    }
+
+    if (resetTempPassword.length < 8) {
+      setResetBusy(false);
+      notify('error', 'Password too short', 'Minimum 8 characters required.');
+      return;
+    }
+    if (isSupabaseConfigured) {
+      const res = await invokeManageMaktabAccountSupabase({
+        action: 'reset_password',
+        profileId: resetTarget.id,
+        password: resetTempPassword,
+        mustChangePassword: true,
+      });
+      setResetBusy(false);
+      if (!res.ok) {
+        notify('error', 'Password reset failed', res.error);
+        return;
+      }
+    } else {
+      setResetBusy(false);
+    }
+    setAccounts((prev) =>
+      prev.map((a) =>
+        a.id === resetTarget.id
+          ? {
+              ...a,
+              passwordResetCount: a.passwordResetCount + 1,
+              lastPasswordResetAt: new Date().toISOString(),
+              mustChangePassword: true,
+            }
+          : a
+      )
+    );
+    setResetTempPassword('');
+    notify('success', 'Password reset recorded', `${resetTarget.email} (not stored in plaintext)`);
+    setResetTarget(null);
+  };
 
   const allResults = useMemo(() => getAllSessionResults(), [getAllSessionResults]);
   const pendingRequests = db.pendingRequests ?? [];
@@ -159,9 +386,14 @@ export const SuperAdminPage: React.FC = () => {
             Combined oversight across all Khrew Maktabs. Click <strong>Open</strong> on any Maktab to enter its strictly isolated workspace.
           </p>
         </div>
-        <button onClick={() => setAddModalOpen(true)} className="btn-gold shrink-0">
-          <Plus className="h-4 w-4" /> Add New Maktab
-        </button>
+        <div className="flex flex-wrap gap-2 shrink-0">
+          <button onClick={openCreateAccount} className="btn-secondary">
+            <UserPlus className="h-4 w-4" /> Create Maktab Account
+          </button>
+          <button onClick={() => setAddModalOpen(true)} className="btn-gold">
+            <Plus className="h-4 w-4" /> Add New Maktab
+          </button>
+        </div>
       </div>
 
       {statsError && (
@@ -207,6 +439,7 @@ export const SuperAdminPage: React.FC = () => {
       <div className="flex flex-wrap gap-2 border-b border-cream-300 pb-3">
         {[
           { id: 'maktabs', label: `Maktabs (${maktabs.length})` },
+          { id: 'accounts', label: `Maktab Accounts & Credentials (${accounts.length})` },
           { id: 'students', label: `Students Across Maktabs (${allResults.length})` },
           { id: 'approvals', label: `Approvals & Requests (${totals.pendingUsers})` },
           { id: 'audit', label: `Global Audit Log (${db.auditLogs.length})` },
@@ -293,6 +526,107 @@ export const SuperAdminPage: React.FC = () => {
                 })}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* Maktab Accounts & Credentials Tab */}
+      {tab === 'accounts' && (
+        <div className="space-y-4">
+          {accountsError && (
+            <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900">
+              <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
+              <span>{accountsError}</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <StatCard label="Maktab Accounts" value={accountKpis.totalAccounts} subtitle="Admin & staff profiles" icon={Users} accent="navy" />
+            <StatCard label="Active Logins" value={accountKpis.activeLogins} subtitle="Authorized to sign in" icon={CheckCircle2} accent="green" />
+            <StatCard label="Suspended" value={accountKpis.suspended} subtitle="Access blocked" icon={XCircle} accent={accountKpis.suspended > 0 ? 'red' : 'navy'} />
+            <StatCard label="Password Resets" value={accountKpis.passwordResets} subtitle="Audited resets" icon={KeyRound} accent="gold" />
+          </div>
+
+          <div className="card overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="table-header">
+                  <tr>
+                    <th className="px-4 py-3 text-left">Maktab</th>
+                    <th className="px-3 py-3 text-left">Admin Name</th>
+                    <th className="px-3 py-3 text-left">Login Email</th>
+                    <th className="px-3 py-3 text-center">Password / Auth</th>
+                    <th className="px-3 py-3 text-center">Status</th>
+                    <th className="px-4 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-cream-200">
+                  {accounts.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-8 text-center text-navy-400">
+                        No Maktab accounts found yet. Click <strong>Create Maktab Account</strong> to provision one.
+                      </td>
+                    </tr>
+                  ) : (
+                    accounts.map((acc) => {
+                      const mkt = maktabs.find((m) => m.id === acc.maktabId);
+                      return (
+                        <tr key={acc.id} className="hover:bg-cream-50/70">
+                          <td className="px-4 py-3 font-bold text-navy-900 whitespace-nowrap">
+                            {acc.role === 'super_admin' ? 'All Khrew Maktabs (Super Admin)' : mkt?.name || 'Unassigned'}
+                          </td>
+                          <td className="px-3 py-3 text-navy-800 whitespace-nowrap">{acc.fullName}</td>
+                          <td className="px-3 py-3 font-mono text-xs text-navy-600 whitespace-nowrap">{acc.email}</td>
+                          <td className="px-3 py-3 text-center whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1 rounded-lg bg-cream-100 border border-cream-300 px-2.5 py-0.5 text-[11px] font-bold text-navy-700">
+                              <Lock className="h-3 w-3 text-gold-700" /> Managed (Set/Reset)
+                            </span>
+                          </td>
+                          <td className="px-3 py-3 text-center whitespace-nowrap">
+                            <Badge variant={acc.status === 'active' ? 'green' : acc.status === 'pending' ? 'gold' : 'red'}>
+                              {acc.status}
+                            </Badge>
+                          </td>
+                          <td className="px-4 py-3 text-right whitespace-nowrap space-x-2">
+                            <button
+                              type="button"
+                              onClick={() => openEditAccount(acc)}
+                              className="inline-flex items-center gap-1 text-xs font-bold text-navy-700 hover:text-gold-700"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" /> Edit Login
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setResetTarget(acc);
+                                setResetMode('email');
+                                setResetTempPassword('');
+                              }}
+                              className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 hover:underline"
+                            >
+                              <KeyRound className="h-3.5 w-3.5" /> Reset Password
+                            </button>
+                            {acc.role !== 'super_admin' && (
+                              <button
+                                type="button"
+                                onClick={() => handleToggleAccountStatus(acc)}
+                                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold ${
+                                  acc.status === 'active'
+                                    ? 'border border-red-200 bg-red-50 text-red-700 hover:bg-red-100'
+                                    : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                                }`}
+                              >
+                                {acc.status === 'active' ? 'Suspend' : 'Activate'}
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
@@ -444,6 +778,124 @@ export const SuperAdminPage: React.FC = () => {
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => setAddModalOpen(false)} className="btn-secondary">Cancel</button>
             <button type="submit" className="btn-gold">Create Maktab</button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Create / Edit Maktab Account Modal */}
+      <Modal
+        open={accountModalOpen}
+        onClose={() => { setAccountModalOpen(false); setAccTempPassword(''); }}
+        title={editingAccount ? 'Edit Maktab Login' : 'Create Maktab Account'}
+        subtitle="Passwords are managed strictly via Supabase Auth (never stored in plaintext)."
+        size="sm"
+      >
+        <form onSubmit={handleSaveAccount} className="space-y-3.5">
+          {accError && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700">
+              {accError}
+            </div>
+          )}
+          <div>
+            <label className="label">Maktab *</label>
+            <select value={accMaktabId} onChange={(e) => setAccMaktabId(e.target.value)} className="input" required>
+              <option value="">— Select Maktab —</option>
+              {maktabs.map((m) => (
+                <option key={m.id} value={m.id}>{m.name}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="label">Admin Name *</label>
+            <input value={accName} onChange={(e) => setAccName(e.target.value)} className="input" placeholder="e.g. Maulana Tariq" required />
+          </div>
+          <div>
+            <label className="label">Login Email *</label>
+            <input type="email" value={accEmail} onChange={(e) => setAccEmail(e.target.value)} className="input" placeholder="admin@example.org" required />
+          </div>
+          {!editingAccount && (
+            <>
+              <div>
+                <label className="label">Initial Temporary Password (min 8 chars) *</label>
+                <input
+                  type="password"
+                  minLength={8}
+                  value={accTempPassword}
+                  onChange={(e) => setAccTempPassword(e.target.value)}
+                  className="input"
+                  placeholder="••••••••"
+                  required
+                />
+              </div>
+              <label className="flex items-center gap-2 text-xs text-navy-700">
+                <input type="checkbox" checked={accMustChange} onChange={(e) => setAccMustChange(e.target.checked)} />
+                Require password change on next sign-in
+              </label>
+            </>
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setAccountModalOpen(false)} className="btn-secondary">Cancel</button>
+            <button type="submit" disabled={accSubmitting} className="btn-gold">
+              {accSubmitting ? 'Saving…' : editingAccount ? 'Save Login' : 'Create Account'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Reset Password Modal */}
+      <Modal
+        open={Boolean(resetTarget)}
+        onClose={() => { setResetTarget(null); setResetTempPassword(''); }}
+        title={resetTarget ? `Reset Password — ${resetTarget.fullName}` : 'Reset Password'}
+        subtitle={resetTarget?.email}
+        size="sm"
+      >
+        <form onSubmit={handleConfirmPasswordReset} className="space-y-4">
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setResetMode('email')}
+              className={`flex-1 rounded-xl border px-3 py-2 text-xs font-bold inline-flex items-center justify-center gap-1 ${
+                resetMode === 'email' ? 'bg-navy-800 text-gold-300 border-navy-800' : 'bg-cream-50 text-navy-700 border-cream-300'
+              }`}
+            >
+              <Mail className="h-3.5 w-3.5" /> Recovery Email
+            </button>
+            <button
+              type="button"
+              onClick={() => setResetMode('temp')}
+              className={`flex-1 rounded-xl border px-3 py-2 text-xs font-bold inline-flex items-center justify-center gap-1 ${
+                resetMode === 'temp' ? 'bg-navy-800 text-gold-300 border-navy-800' : 'bg-cream-50 text-navy-700 border-cream-300'
+              }`}
+            >
+              <KeyRound className="h-3.5 w-3.5" /> Set Temp Password
+            </button>
+          </div>
+
+          {resetMode === 'email' ? (
+            <p className="text-xs text-navy-600">
+              Sends a secure Supabase Auth password recovery link to <strong>{resetTarget?.email}</strong>.
+            </p>
+          ) : (
+            <div>
+              <label className="label">New Temporary Password (min 8 chars)</label>
+              <input
+                type="password"
+                minLength={8}
+                value={resetTempPassword}
+                onChange={(e) => setResetTempPassword(e.target.value)}
+                className="input"
+                placeholder="••••••••"
+                required
+              />
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setResetTarget(null)} className="btn-secondary">Cancel</button>
+            <button type="submit" disabled={resetBusy} className="btn-gold">
+              {resetBusy ? 'Processing…' : resetMode === 'email' ? 'Send Recovery Email' : 'Reset Password'}
+            </button>
           </div>
         </form>
       </Modal>

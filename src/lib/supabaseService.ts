@@ -1266,3 +1266,123 @@ export function buildLocalToCloudPreview(
       .map((s) => s.studentCode),
   };
 }
+
+// -----------------------------------------------------------------------------
+// MAKTAB ACCOUNT & CREDENTIAL MANAGEMENT (Super Admin Edge Function + Self-Service)
+// SECURITY: ZERO plaintext passwords stored in Postgres, localStorage, or frontend state.
+// -----------------------------------------------------------------------------
+
+export interface MaktabAccountRow {
+  id: string;
+  fullName: string;
+  email: string;
+  maktabId: string | null;
+  role: 'super_admin' | 'maktab_admin' | 'staff' | string;
+  status: 'active' | 'pending' | 'suspended' | string;
+  isActive: boolean;
+  mustChangePassword?: boolean;
+  lastPasswordResetAt?: string | null;
+  passwordResetCount: number;
+}
+
+export function computeMaktabAccountKpis(accounts: readonly MaktabAccountRow[]): {
+  totalAccounts: number;
+  activeLogins: number;
+  suspended: number;
+  passwordResets: number;
+} {
+  return {
+    totalAccounts: accounts.length,
+    activeLogins: accounts.filter((a) => a.status === 'active' && a.isActive).length,
+    suspended: accounts.filter((a) => a.status === 'suspended' || !a.isActive).length,
+    passwordResets: accounts.reduce((sum, a) => sum + (Number(a.passwordResetCount) || 0), 0),
+  };
+}
+
+export async function listMaktabAccountsSupabase(
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; accounts: MaktabAccountRow[]; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, accounts: [], error: 'Supabase is not configured.' };
+
+  const { data, error } = await client
+    .from('profiles')
+    .select(
+      'id, full_name, email, role, status, is_active, maktab_id, must_change_password, last_password_reset_at, password_reset_count'
+    )
+    .order('full_name', { ascending: true });
+
+  if (error) return { ok: false, accounts: [], error: error.message };
+
+  const accounts: MaktabAccountRow[] = (data ?? []).map((r) => ({
+    id: r.id,
+    fullName: r.full_name || '—',
+    email: r.email || '—',
+    maktabId: r.maktab_id ?? null,
+    role: r.role || 'maktab_admin',
+    status: r.status || 'pending',
+    isActive: Boolean(r.is_active),
+    mustChangePassword: Boolean(r.must_change_password),
+    lastPasswordResetAt: r.last_password_reset_at ?? null,
+    passwordResetCount: Number(r.password_reset_count ?? 0),
+  }));
+  return { ok: true, accounts };
+}
+
+export interface ManageMaktabAccountPayload {
+  action: 'create' | 'update' | 'reset_password' | 'set_status';
+  profileId?: string;
+  maktabId?: string;
+  fullName?: string;
+  email?: string;
+  password?: string;
+  status?: 'active' | 'suspended';
+  mustChangePassword?: boolean;
+}
+
+export async function invokeManageMaktabAccountSupabase(
+  payload: ManageMaktabAccountPayload,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; id?: string; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+
+  const { data, error } = await client.functions.invoke('manage-maktab-account', {
+    body: payload,
+  });
+
+  if (error) {
+    return {
+      ok: false,
+      error: `Edge Function "manage-maktab-account" unavailable (${error.message}). Deploy supabase/functions/manage-maktab-account or use recovery email.`,
+    };
+  }
+  const resp = data as { ok?: boolean; id?: string; error?: string } | null;
+  if (resp?.error) return { ok: false, error: resp.error };
+  return { ok: true, id: resp?.id };
+}
+
+export async function sendPasswordResetEmailSupabase(
+  email: string,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const clean = email.trim();
+  if (!clean) return { ok: false, error: 'Email address is required.' };
+  const { error } = await client.auth.resetPasswordForEmail(clean);
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export async function changeOwnPasswordSupabase(
+  newPassword: string,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  if (!newPassword || newPassword.length < 8) {
+    return { ok: false, error: 'Password must be at least 8 characters long.' };
+  }
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const { error } = await client.auth.updateUser({ password: newPassword });
+  return error ? { ok: false, error: error.message } : { ok: true };
+}

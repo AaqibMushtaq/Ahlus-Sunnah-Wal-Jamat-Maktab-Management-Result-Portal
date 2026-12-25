@@ -37,9 +37,11 @@ function pgError(
   step: string,
   err: { message?: string; code?: string; details?: string; hint?: string } | null | undefined
 ): Response {
+  const message = err?.message || 'Database or Auth error.';
   return jsonResponse(
     {
-      error: err?.message || 'Database or Auth error.',
+      error: message,
+      message,
       code: err?.code ?? null,
       details: err?.details ?? null,
       hint: err?.hint ?? null,
@@ -222,13 +224,25 @@ Deno.serve(async (req) => {
         patch.maktab_id = body.maktabId;
       }
 
-      const { error: updErr } = await callerClient
+      const { data: updatedRows, error: updErr } = await callerClient
         .from('profiles')
         .update(patch)
-        .eq('id', body.profileId);
+        .eq('id', body.profileId)
+        .select('id');
 
       if (updErr) {
         return pgError(400, 'update_profile', updErr);
+      }
+      if (!updatedRows || updatedRows.length === 0) {
+        return jsonResponse(
+          {
+            error: 'Profile update matched 0 rows (RLS or missing target profile).',
+            message: 'Profile update matched 0 rows (RLS or missing target profile).',
+            code: 'NO_ROWS_UPDATED',
+            step: 'update_profile_rls',
+          },
+          403
+        );
       }
 
       await adminClient.from('audit_logs').insert({
@@ -263,7 +277,7 @@ Deno.serve(async (req) => {
         .single();
       const nextCount = Number(existing?.password_reset_count ?? 0) + 1;
 
-      const { error: profResetErr } = await callerClient
+      const { data: resetRows, error: profResetErr } = await callerClient
         .from('profiles')
         .update({
           last_password_reset_at: new Date().toISOString(),
@@ -271,10 +285,22 @@ Deno.serve(async (req) => {
           must_change_password: body.mustChangePassword ?? false,
           updated_at: new Date().toISOString(),
         })
-        .eq('id', body.profileId);
+        .eq('id', body.profileId)
+        .select('id');
 
       if (profResetErr) {
         return pgError(400, 'reset_profile_meta', profResetErr);
+      }
+      if (!resetRows || resetRows.length === 0) {
+        return jsonResponse(
+          {
+            error: 'Profile reset metadata update matched 0 rows.',
+            message: 'Profile reset metadata update matched 0 rows.',
+            code: 'NO_ROWS_UPDATED',
+            step: 'reset_profile_rls',
+          },
+          403
+        );
       }
 
       await adminClient.from('audit_logs').insert({
@@ -295,16 +321,28 @@ Deno.serve(async (req) => {
         );
       }
       const isActive = body.status === 'active';
-      const { error: stErr } = await callerClient
+      const { data: statusRows, error: stErr } = await callerClient
         .from('profiles')
         .update({
           status: body.status,
           is_active: isActive,
           updated_at: new Date().toISOString(),
         })
-        .eq('id', body.profileId);
+        .eq('id', body.profileId)
+        .select('id');
       if (stErr) {
         return pgError(400, 'set_status_profile', stErr);
+      }
+      if (!statusRows || statusRows.length === 0) {
+        return jsonResponse(
+          {
+            error: 'Profile status update matched 0 rows.',
+            message: 'Profile status update matched 0 rows.',
+            code: 'NO_ROWS_UPDATED',
+            step: 'set_status_rls',
+          },
+          403
+        );
       }
       await adminClient.from('audit_logs').insert({
         actor_id: callerProfile.id,

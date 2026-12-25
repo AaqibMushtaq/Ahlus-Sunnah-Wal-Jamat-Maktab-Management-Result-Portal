@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CalendarDays,
   DatabaseBackup,
@@ -21,6 +21,8 @@ export const SettingsPage: React.FC = () => {
   const {
     db,
     currentSession,
+    activeMaktabId,
+    activeMaktab,
     updateSettings,
     createSession,
     setCurrentSession,
@@ -32,8 +34,8 @@ export const SettingsPage: React.FC = () => {
 
   const [tab, setTab] = useState<'general' | 'sessions' | 'backup' | 'audit'>('general');
 
-  // General form
-  const [orgName, setOrgName] = useState(db.settings.organizationName);
+  // General form (synced whenever activeMaktabId / settings / session changes)
+  const [orgName, setOrgName] = useState(activeMaktab?.name || db.settings.organizationName);
   const [appName, setAppName] = useState(db.settings.appName);
   const [address, setAddress] = useState(db.settings.address);
   const [phone, setPhone] = useState(db.settings.contactPhone);
@@ -43,6 +45,19 @@ export const SettingsPage: React.FC = () => {
   const [examMax, setExamMax] = useState(String(currentSession?.examMaxMarks ?? 200));
   const [attMax, setAttMax] = useState(String(currentSession?.attendanceMaxMarks ?? 100));
   const [passPct, setPassPct] = useState(String(currentSession?.passingPercentage ?? 33));
+
+  useEffect(() => {
+    setOrgName(activeMaktab?.name || db.settings.organizationName);
+    setAppName(db.settings.appName);
+    setAddress(db.settings.address);
+    setPhone(db.settings.contactPhone);
+    setEmail(db.settings.contactEmail);
+    setTieStrategy(db.settings.rankingTieStrategy);
+    setRankingBasis(db.settings.rankingBasis);
+    setExamMax(String(currentSession?.examMaxMarks ?? 200));
+    setAttMax(String(currentSession?.attendanceMaxMarks ?? 100));
+    setPassPct(String(currentSession?.passingPercentage ?? 33));
+  }, [activeMaktabId, activeMaktab?.name, db.settings.id, currentSession?.id]);
 
   // New session form
   const [sessName, setSessName] = useState('');
@@ -207,7 +222,13 @@ export const SettingsPage: React.FC = () => {
               </div>
               <div className="rounded-lg border border-cream-200 bg-cream-50 px-3 py-2 flex items-center justify-between">
                 <span className="font-mono text-navy-700">VITE_SUPABASE_ANON_KEY</span>
-                <Badge variant={supabaseEnvStatus.hasAnonKeyVar ? 'green' : 'slate'}>{supabaseEnvStatus.hasAnonKeyVar ? 'Set' : 'Missing'}</Badge>
+                <Badge variant={supabaseEnvStatus.hasAnonKeyVar ? 'green' : supabaseEnvStatus.hasPublishableKeyVar ? 'navy' : 'slate'}>
+                  {supabaseEnvStatus.hasAnonKeyVar
+                    ? 'Set'
+                    : supabaseEnvStatus.hasPublishableKeyVar
+                      ? 'Optional'
+                      : 'Missing'}
+                </Badge>
               </div>
               <div className="rounded-lg border border-cream-200 bg-cream-50 px-3 py-2 flex items-center justify-between">
                 <span className="font-mono text-navy-700">VITE_SUPABASE_PUBLISHABLE_KEY</span>

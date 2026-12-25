@@ -404,6 +404,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const updateSettings = useCallback(
     (patch: Partial<ApplicationSettings>) => {
+      const targetMaktabId = activeMaktabId || assignedMaktabId || null;
       const prevSnapshot = db;
       const nextSettings: ApplicationSettings = {
         ...db.settings,
@@ -416,12 +417,16 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         auditLogs: appendAudit(prev.auditLogs, 'UPDATE_SETTINGS', 'settings', prev.settings.id, patch),
       }));
       if (isSupabaseConfigured) {
-        runLiveSync(prevSnapshot, () => liveSync.saveSettings(nextSettings), 'Settings save');
+        runLiveSync(
+          prevSnapshot,
+          () => liveSync.saveSettings(nextSettings, undefined, targetMaktabId),
+          'Settings save'
+        );
       } else {
         notify('success', 'Settings saved', 'Institutional configuration updated successfully.');
       }
     },
-    [db, notify, runLiveSync]
+    [db, activeMaktabId, assignedMaktabId, notify, runLiveSync]
   );
 
   const createSession = useCallback(

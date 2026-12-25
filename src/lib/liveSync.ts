@@ -102,8 +102,8 @@ async function runWriteWithAudit(
 }
 
 export const liveSync = {
-  saveSettings: (settings: ApplicationSettings, client?: SupabaseClient) =>
-    runWriteWithAudit(() => saveSettingsSupabase(settings, client), {
+  saveSettings: (settings: ApplicationSettings, client?: SupabaseClient, maktabId?: string | null) =>
+    runWriteWithAudit(() => saveSettingsSupabase(settings, client, maktabId), {
       audit: { action: 'UPDATE_SETTINGS', entityType: 'settings', entityId: settings.id },
       client,
     }),
@@ -253,7 +253,7 @@ export const liveSync = {
     const photoFailures: { studentId: string; error: string }[] = [];
     let uploadedPhotos = 0;
 
-    const sRes = await saveSettingsSupabase(db.settings, client);
+    const sRes = await saveSettingsSupabase(db.settings, client, maktabId);
     if (!sRes.ok) tableFailures.push({ table: 'application_settings', error: sRes.error || 'Failed' });
 
     for (const sess of db.sessions) {

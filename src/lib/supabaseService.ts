@@ -612,11 +612,12 @@ export function dataUrlToFile(dataUrl: string, filenameBase: string): File | nul
 
 export async function saveSettingsSupabase(
   settings: ApplicationSettings,
-  clientOverride?: SupabaseClient
+  clientOverride?: SupabaseClient,
+  maktabId?: string | null
 ): Promise<{ ok: boolean; error?: string }> {
   const client = clientOverride ?? getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
-  const { error } = await client.from('application_settings').upsert({
+  const payload: Record<string, unknown> = {
     id: settings.id,
     organization_name: settings.organizationName,
     app_name: settings.appName,
@@ -633,7 +634,15 @@ export async function saveSettingsSupabase(
     ranking_basis: settings.rankingBasis,
     grade_boundaries: settings.gradeBoundaries,
     last_backup_at: settings.lastBackupAt ?? null,
-  });
+  };
+  if (maktabId !== undefined) {
+    const clean = maktabId?.trim() || null;
+    if (!clean || !isValidUuid(clean)) {
+      return { ok: false, error: 'A valid Maktab must be selected before saving settings.' };
+    }
+    payload.maktab_id = clean;
+  }
+  const { error } = await client.from('application_settings').upsert(payload);
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 

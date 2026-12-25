@@ -9,6 +9,7 @@ import {
   evaluateProfileAccess,
   formatPostgresConflictError,
   listActiveMaktabsForSignup,
+  saveSettingsSupabase,
   updateMaktabStatusSupabase,
   uploadStudentPhotoToSupabase,
   upsertClassSupabase,
@@ -238,5 +239,24 @@ describe('Ihya-ul-Makatib Khrew Multi-Maktab Platform', () => {
 
     const next = generateUniqueStudentCode(2026, ['ASWJ-550E-2026-0001', 'ASWJ-550E-2026-0002'], '550E');
     expect(next).toBe('ASWJ-550E-2026-0003');
+  });
+
+  it('omits non-UUID settings.id and uses onConflict: maktab_id in saveSettingsSupabase', async () => {
+    const upsert = vi.fn(async () => ({ error: null }));
+    const client = { from: vi.fn(() => ({ upsert })) } as unknown as SupabaseClient;
+    const db = createInitialDatabase();
+    const maktabUuid = '550e8400-e29b-41d4-a716-446655440000';
+
+    const res = await saveSettingsSupabase(
+      { ...db.settings, id: 'settings-default', organizationName: 'Maktab e Bilal (RA)' },
+      client,
+      maktabUuid
+    );
+    expect(res.ok).toBe(true);
+    const [payload, opts] = upsert.mock.calls[0] as unknown as [Record<string, unknown>, { onConflict?: string }];
+    expect(payload.id).toBeUndefined();
+    expect(payload.maktab_id).toBe(maktabUuid);
+    expect(payload.organization_name).toBe('Maktab e Bilal (RA)');
+    expect(opts).toEqual({ onConflict: 'maktab_id' });
   });
 });

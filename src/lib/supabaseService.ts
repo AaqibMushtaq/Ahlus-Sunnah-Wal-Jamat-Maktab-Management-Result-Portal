@@ -618,7 +618,6 @@ export async function saveSettingsSupabase(
   const client = clientOverride ?? getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
   const payload: Record<string, unknown> = {
-    id: settings.id,
     organization_name: settings.organizationName,
     app_name: settings.appName,
     logo_url: settings.logoUrl ?? null,
@@ -635,15 +634,23 @@ export async function saveSettingsSupabase(
     grade_boundaries: settings.gradeBoundaries,
     last_backup_at: settings.lastBackupAt ?? null,
   };
+  // Only include `id` when it is a valid UUID (never send seed string like 'settings-default' -> HTTP 400).
+  if (isValidUuid(settings.id)) {
+    payload.id = settings.id;
+  }
+  let onConflict: string | undefined;
   if (maktabId !== undefined) {
     const clean = maktabId?.trim() || null;
     if (!clean || !isValidUuid(clean)) {
       return { ok: false, error: 'A valid Maktab must be selected before saving settings.' };
     }
     payload.maktab_id = clean;
+    onConflict = 'maktab_id';
   }
-  const { error } = await client.from('application_settings').upsert(payload);
-  return error ? { ok: false, error: error.message } : { ok: true };
+  const { error } = await client
+    .from('application_settings')
+    .upsert(payload, onConflict ? { onConflict } : undefined);
+  return error ? { ok: false, error: formatPostgresConflictError(error) } : { ok: true };
 }
 
 export function formatPostgresConflictError(error: {

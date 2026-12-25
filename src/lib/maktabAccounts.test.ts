@@ -89,6 +89,25 @@ describe('Maktab Account & Credential Management (No Plaintext Passwords)', () =
     expect(res.error).toContain('manage-maktab-account');
   });
 
+  it('extracts real HTTP status and JSON error body from Edge Function non-2xx responses', async () => {
+    const fakeResponse = new Response(
+      JSON.stringify({ error: 'A user with this email address has already been registered' }),
+      { status: 400, headers: { 'Content-Type': 'application/json' } }
+    );
+    const invokeErr = vi.fn(async () => ({
+      data: null,
+      error: { message: 'Edge Function returned a non-2xx status code', context: fakeResponse },
+    }));
+    const client = { functions: { invoke: invokeErr } } as unknown as SupabaseClient;
+
+    const res = await invokeManageMaktabAccountSupabase(
+      { action: 'create', email: 'dup@example.org', fullName: 'Dup', maktabId: 'm-1', password: 'Password123!' },
+      client
+    );
+    expect(res.ok).toBe(false);
+    expect(res.error).toBe('HTTP 400: A user with this email address has already been registered');
+  });
+
   it('validates minimum 8-character password before calling auth.updateUser', async () => {
     const updateUser = vi.fn(async () => ({ error: null }));
     const client = { auth: { updateUser } } as unknown as SupabaseClient;

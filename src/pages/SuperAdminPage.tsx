@@ -79,7 +79,7 @@ export const SuperAdminPage: React.FC = () => {
   const [accName, setAccName] = useState('');
   const [accEmail, setAccEmail] = useState('');
   const [accTempPassword, setAccTempPassword] = useState('');
-  const [accMustChange, setAccMustChange] = useState(true);
+  const [accMustChange, setAccMustChange] = useState(false);
   const [accError, setAccError] = useState('');
   const [accSubmitting, setAccSubmitting] = useState(false);
 
@@ -150,7 +150,7 @@ export const SuperAdminPage: React.FC = () => {
     setAccName('');
     setAccEmail('');
     setAccTempPassword('');
-    setAccMustChange(true);
+    setAccMustChange(false);
     setAccError('');
     setAccountModalOpen(true);
   };

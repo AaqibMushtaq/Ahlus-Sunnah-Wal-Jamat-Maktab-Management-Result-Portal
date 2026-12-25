@@ -1431,6 +1431,34 @@ export async function invokeManageMaktabAccountSupabase(
   });
 
   if (error) {
+    // @supabase/supabase-js v2 exposes the real HTTP Response on error.context for non-2xx responses.
+    const ctx = (error as { context?: Response }).context;
+    if (ctx && typeof ctx.status === 'number') {
+      const status = ctx.status;
+      let detail = '';
+      try {
+        const clone = typeof ctx.clone === 'function' ? ctx.clone() : ctx;
+        const body = (await clone.json()) as { error?: string; message?: string } | null;
+        detail = body?.error || body?.message || '';
+      } catch {
+        try {
+          const clone = typeof ctx.clone === 'function' ? ctx.clone() : ctx;
+          detail = (await clone.text()).trim();
+        } catch {
+          detail = '';
+        }
+      }
+      if (status === 404) {
+        return {
+          ok: false,
+          error: `Edge Function "manage-maktab-account" not found (HTTP 404). Deploy supabase/functions/manage-maktab-account first.`,
+        };
+      }
+      if (detail) {
+        return { ok: false, error: `HTTP ${status}: ${detail}` };
+      }
+      return { ok: false, error: `HTTP ${status}: ${error.message}` };
+    }
     return {
       ok: false,
       error: `Edge Function "manage-maktab-account" unavailable (${error.message}). Deploy supabase/functions/manage-maktab-account or use recovery email.`,

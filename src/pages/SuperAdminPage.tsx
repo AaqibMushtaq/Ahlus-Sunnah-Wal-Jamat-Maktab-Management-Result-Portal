@@ -7,6 +7,8 @@ import {
   Clock,
   Edit3,
   ExternalLink,
+  Eye,
+  EyeOff,
   KeyRound,
   Lock,
   Mail,
@@ -85,6 +87,8 @@ export const SuperAdminPage: React.FC = () => {
   const [resetTarget, setResetTarget] = useState<MaktabAccountRow | null>(null);
   const [resetMode, setResetMode] = useState<'email' | 'temp'>('email');
   const [resetTempPassword, setResetTempPassword] = useState('');
+  const [showResetPassword, setShowResetPassword] = useState(false);
+  const [showCreatePassword, setShowCreatePassword] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
 
   useEffect(() => {
@@ -285,7 +289,7 @@ export const SuperAdminPage: React.FC = () => {
         action: 'reset_password',
         profileId: resetTarget.id,
         password: resetTempPassword,
-        mustChangePassword: true,
+        mustChangePassword: false,
       });
       setResetBusy(false);
       if (!res.ok) {
@@ -302,13 +306,14 @@ export const SuperAdminPage: React.FC = () => {
               ...a,
               passwordResetCount: a.passwordResetCount + 1,
               lastPasswordResetAt: new Date().toISOString(),
-              mustChangePassword: true,
+              mustChangePassword: false,
             }
           : a
       )
     );
     setResetTempPassword('');
-    notify('success', 'Password reset recorded', `${resetTarget.email} (not stored in plaintext)`);
+    setShowResetPassword(false);
+    notify('success', 'Password updated', `${resetTarget.email} (not stored in plaintext)`);
     setResetTarget(null);
   };
 
@@ -855,7 +860,7 @@ export const SuperAdminPage: React.FC = () => {
       {/* Create / Edit Maktab Account Modal */}
       <Modal
         open={accountModalOpen}
-        onClose={() => { setAccountModalOpen(false); setAccTempPassword(''); }}
+        onClose={() => { setAccountModalOpen(false); setAccTempPassword(''); setShowCreatePassword(false); }}
         title={editingAccount ? 'Edit Maktab Login' : 'Create Maktab Account'}
         subtitle="Passwords are managed strictly via Supabase Auth (never stored in plaintext)."
         size="sm"
@@ -886,16 +891,27 @@ export const SuperAdminPage: React.FC = () => {
           {!editingAccount && (
             <>
               <div>
-                <label className="label">Initial Temporary Password (min 8 chars) *</label>
-                <input
-                  type="password"
-                  minLength={8}
-                  value={accTempPassword}
-                  onChange={(e) => setAccTempPassword(e.target.value)}
-                  className="input"
-                  placeholder="••••••••"
-                  required
-                />
+                <label className="label">Initial Password (min 8 chars) *</label>
+                <div className="relative">
+                  <input
+                    type={showCreatePassword ? 'text' : 'password'}
+                    minLength={8}
+                    value={accTempPassword}
+                    onChange={(e) => setAccTempPassword(e.target.value)}
+                    className="input pr-10"
+                    placeholder="••••••••"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowCreatePassword((v) => !v)}
+                    aria-pressed={showCreatePassword}
+                    aria-label={showCreatePassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-navy-400 hover:text-navy-700 p-1"
+                  >
+                    {showCreatePassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
               </div>
               <label className="flex items-center gap-2 text-xs text-navy-700">
                 <input type="checkbox" checked={accMustChange} onChange={(e) => setAccMustChange(e.target.checked)} />
@@ -915,7 +931,7 @@ export const SuperAdminPage: React.FC = () => {
       {/* Reset Password Modal */}
       <Modal
         open={Boolean(resetTarget)}
-        onClose={() => { setResetTarget(null); setResetTempPassword(''); }}
+        onClose={() => { setResetTarget(null); setResetTempPassword(''); setShowResetPassword(false); }}
         title={resetTarget ? `Reset Password — ${resetTarget.fullName}` : 'Reset Password'}
         subtitle={resetTarget?.email}
         size="sm"
@@ -938,7 +954,7 @@ export const SuperAdminPage: React.FC = () => {
                 resetMode === 'temp' ? 'bg-navy-800 text-gold-300 border-navy-800' : 'bg-cream-50 text-navy-700 border-cream-300'
               }`}
             >
-              <KeyRound className="h-3.5 w-3.5" /> Set Temp Password
+              <KeyRound className="h-3.5 w-3.5" /> Set Password
             </button>
           </div>
 
@@ -948,23 +964,34 @@ export const SuperAdminPage: React.FC = () => {
             </p>
           ) : (
             <div>
-              <label className="label">New Temporary Password (min 8 chars)</label>
-              <input
-                type="password"
-                minLength={8}
-                value={resetTempPassword}
-                onChange={(e) => setResetTempPassword(e.target.value)}
-                className="input"
-                placeholder="••••••••"
-                required
-              />
+              <label className="label">New Password (min 8 chars)</label>
+              <div className="relative">
+                <input
+                  type={showResetPassword ? 'text' : 'password'}
+                  minLength={8}
+                  value={resetTempPassword}
+                  onChange={(e) => setResetTempPassword(e.target.value)}
+                  className="input pr-10"
+                  placeholder="••••••••"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowResetPassword((v) => !v)}
+                  aria-pressed={showResetPassword}
+                  aria-label={showResetPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-navy-400 hover:text-navy-700 p-1"
+                >
+                  {showResetPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
             </div>
           )}
 
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setResetTarget(null)} className="btn-secondary">Cancel</button>
+            <button type="button" onClick={() => { setResetTarget(null); setResetTempPassword(''); setShowResetPassword(false); }} className="btn-secondary">Cancel</button>
             <button type="submit" disabled={resetBusy} className="btn-gold">
-              {resetBusy ? 'Processing…' : resetMode === 'email' ? 'Send Recovery Email' : 'Reset Password'}
+              {resetBusy ? 'Processing…' : resetMode === 'email' ? 'Send Recovery Email' : 'Set Password'}
             </button>
           </div>
         </form>

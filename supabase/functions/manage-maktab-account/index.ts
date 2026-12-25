@@ -193,7 +193,7 @@ Deno.serve(async (req) => {
         .update({
           last_password_reset_at: new Date().toISOString(),
           password_reset_count: nextCount,
-          must_change_password: body.mustChangePassword ?? true,
+          must_change_password: body.mustChangePassword ?? false,
           updated_at: new Date().toISOString(),
         })
         .eq('id', body.profileId);

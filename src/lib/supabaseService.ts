@@ -405,6 +405,7 @@ export async function loadPortalDatabaseFromSupabase(
         : null;
       return {
         id: r.id,
+        maktabId: r.maktab_id ?? null,
         studentCode: r.student_code,
         rollNumber: r.roll_number,
         fullName: r.full_name,

@@ -86,6 +86,7 @@ export const SuperAdminPage: React.FC = () => {
   // Students across Maktabs filter
   const [studentSearch, setStudentSearch] = useState('');
   const [studentMaktabFilter, setStudentMaktabFilter] = useState('all');
+  const [includeArchivedStudents, setIncludeArchivedStudents] = useState(false);
 
   // Add Maktab modal
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -322,24 +323,27 @@ export const SuperAdminPage: React.FC = () => {
   const allStudentsRows = useMemo(() => {
     const resultByStudentId = new Map(allResults.map((r) => [r.student.id, r]));
     const classById = new Map(db.classes.map((c) => [c.id, c]));
+    const maktabById = new Map(maktabs.map((m) => [m.id, m]));
     return db.students
-      .filter((s) => s.status !== 'archived')
+      .filter((s) => (includeArchivedStudents ? true : s.status !== 'archived'))
       .map((student) => {
         const res = resultByStudentId.get(student.id);
         const cls = classById.get(student.classId);
+        const mkt = student.maktabId ? maktabById.get(student.maktabId) : undefined;
         return {
           student,
+          maktabName: mkt?.name || '—',
           className: res?.className || cls?.name || 'Unassigned',
           feeStatus: res?.fee.status ?? ('CLEARED' as const),
           outstandingFee: res?.fee.outstandingFee ?? 0,
         };
       });
-  }, [db.students, db.classes, allResults]);
+  }, [db.students, db.classes, maktabs, allResults, includeArchivedStudents]);
 
   const filteredStudents = useMemo(() => {
     const q = studentSearch.trim().toLowerCase();
     return allStudentsRows.filter((r) => {
-      if (studentMaktabFilter !== 'all' && (r.student as { maktabId?: string }).maktabId !== studentMaktabFilter) {
+      if (studentMaktabFilter !== 'all' && r.student.maktabId !== studentMaktabFilter) {
         return false;
       }
       if (!q) return true;
@@ -347,7 +351,8 @@ export const SuperAdminPage: React.FC = () => {
         r.student.fullName.toLowerCase().includes(q) ||
         r.student.fatherName.toLowerCase().includes(q) ||
         r.student.studentCode.toLowerCase().includes(q) ||
-        r.className.toLowerCase().includes(q)
+        r.className.toLowerCase().includes(q) ||
+        r.maktabName.toLowerCase().includes(q)
       );
     });
   }, [allStudentsRows, studentSearch, studentMaktabFilter]);
@@ -652,26 +657,43 @@ export const SuperAdminPage: React.FC = () => {
       {/* Students Across Maktabs Tab */}
       {tab === 'students' && (
         <div className="space-y-4">
-          <div className="card p-4 flex flex-wrap items-center gap-3">
-            <div className="relative flex-1 min-w-[200px]">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-navy-400" />
-              <input
-                value={studentSearch}
-                onChange={(e) => setStudentSearch(e.target.value)}
-                placeholder="Search student name, father, ID, class..."
-                className="input pl-9"
-              />
+          <div className="card p-4 space-y-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-navy-400" />
+                <input
+                  value={studentSearch}
+                  onChange={(e) => setStudentSearch(e.target.value)}
+                  placeholder="Search student name, father, ID, class, Maktab..."
+                  className="input pl-9"
+                />
+              </div>
+              <select
+                value={studentMaktabFilter}
+                onChange={(e) => setStudentMaktabFilter(e.target.value)}
+                className="input w-64"
+              >
+                <option value="all">All Maktabs ({maktabs.length})</option>
+                {maktabs.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({totals.byMaktabId[m.id]?.studentCount ?? 0})
+                  </option>
+                ))}
+              </select>
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-navy-700 cursor-pointer whitespace-nowrap">
+                <input
+                  type="checkbox"
+                  checked={includeArchivedStudents}
+                  onChange={(e) => setIncludeArchivedStudents(e.target.checked)}
+                />
+                Include Archived
+              </label>
             </div>
-            <select
-              value={studentMaktabFilter}
-              onChange={(e) => setStudentMaktabFilter(e.target.value)}
-              className="input w-64"
-            >
-              <option value="all">All Maktabs</option>
-              {maktabs.map((m) => (
-                <option key={m.id} value={m.id}>{m.name}</option>
-              ))}
-            </select>
+            <p className="text-xs text-navy-500">
+              Showing <strong>{filteredStudents.length}</strong> of <strong>{allStudentsRows.length}</strong> student(s) across{' '}
+              <strong>{maktabs.length}</strong> Maktabs:{' '}
+              {maktabs.map((m) => `${m.name}: ${totals.byMaktabId[m.id]?.studentCount ?? 0}`).join(' • ')}
+            </p>
           </div>
 
           <div className="card overflow-hidden">
@@ -685,6 +707,7 @@ export const SuperAdminPage: React.FC = () => {
                   <thead className="table-header">
                     <tr>
                       <th className="px-4 py-3 text-left">Student</th>
+                      <th className="px-3 py-3 text-left">Maktab</th>
                       <th className="px-3 py-3 text-left">Class</th>
                       <th className="px-3 py-3 text-center">Fee Status</th>
                       <th className="px-3 py-3 text-right">Outstanding</th>
@@ -698,6 +721,7 @@ export const SuperAdminPage: React.FC = () => {
                           <p className="font-bold text-navy-900">{r.student.fullName}</p>
                           <p className="text-xs text-navy-500">S/O {r.student.fatherName} • {r.student.studentCode}</p>
                         </td>
+                        <td className="px-3 py-3 text-xs font-semibold text-navy-700 whitespace-nowrap">{r.maktabName}</td>
                         <td className="px-3 py-3 text-navy-700 whitespace-nowrap">{r.className}</td>
                         <td className="px-3 py-3 text-center whitespace-nowrap"><FeeStatusBadge status={r.feeStatus} /></td>
                         <td className="px-3 py-3 text-right font-bold text-red-600 whitespace-nowrap">

@@ -93,6 +93,7 @@ export interface MaktabClass {
 
 export interface Student {
   id: string;
+  maktabId?: string | null;
   studentCode: string;
   rollNumber: string;
   fullName: string;

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { DEFAULT_KHREW_MAKTABS, UMBRELLA_NAME, createInitialDatabase } from './seedData';
 import { buildBackupBundle } from './backup';
+import { canSwitchActiveMaktab, computeSuperAdminRollup } from './maktabModel';
 import {
   approveSignupRequestSupabase,
   createMaktabSupabase,
@@ -127,5 +128,65 @@ describe('Ihya-ul-Makatib Khrew Multi-Maktab Platform', () => {
     const all = buildBackupBundle(db, '2026-12-24T12:00:00Z');
     expect(all.manifest.scope).toBe('all_maktabs');
     expect(all.manifest.maktabId).toBeNull();
+  });
+
+  it('computes Super Admin combined rollup across all 3 Khrew Maktabs and handles empty state', () => {
+    const rollup = computeSuperAdminRollup({
+      maktabs: DEFAULT_KHREW_MAKTABS,
+      pendingRequests: [{ status: 'pending' }, { status: 'approved' }],
+      overviewStats: [
+        {
+          maktab_id: DEFAULT_KHREW_MAKTABS[0].id,
+          student_count: 10,
+          class_count: 3,
+          fee_collected: 5000,
+          fee_collected_manual: 3000,
+          fee_collected_auto: 2000,
+          pending_dues: 1200,
+        },
+        {
+          maktab_id: DEFAULT_KHREW_MAKTABS[1].id,
+          student_count: 8,
+          class_count: 2,
+          fee_collected: 4000,
+          fee_collected_manual: 4000,
+          fee_collected_auto: 0,
+          pending_dues: 500,
+        },
+        {
+          maktab_id: DEFAULT_KHREW_MAKTABS[2].id,
+          student_count: 5,
+          class_count: 2,
+          fee_collected: 2500,
+          fee_collected_manual: 1500,
+          fee_collected_auto: 1000,
+          pending_dues: 300,
+        },
+      ],
+    });
+
+    expect(rollup.totalMaktabs).toBe(3);
+    expect(rollup.activeMaktabs).toBe(3);
+    expect(rollup.pendingUsers).toBe(1);
+    expect(rollup.totalStudents).toBe(23);
+    expect(rollup.totalClasses).toBe(7);
+    expect(rollup.totalCollected).toBe(11500);
+    expect(rollup.manualCollected).toBe(8500);
+    expect(rollup.autoCollected).toBe(3000);
+    expect(rollup.totalDues).toBe(2000);
+    expect(rollup.byMaktabId[DEFAULT_KHREW_MAKTABS[0].id].studentCount).toBe(10);
+
+    const empty = computeSuperAdminRollup({ maktabs: [] });
+    expect(empty.totalMaktabs).toBe(0);
+    expect(empty.totalStudents).toBe(0);
+    expect(empty.totalCollected).toBe(0);
+  });
+
+  it('allows only super_admin to switch active Maktab; locks regular staff to assigned Maktab', () => {
+    expect(canSwitchActiveMaktab('super_admin', null, null)).toBe(true);
+    expect(canSwitchActiveMaktab('super_admin', 'maktab-lone', null)).toBe(true);
+    expect(canSwitchActiveMaktab('maktab_admin', 'maktab-lone', 'maktab-lone')).toBe(true);
+    expect(canSwitchActiveMaktab('maktab_admin', 'maktab-bilal', 'maktab-lone')).toBe(false);
+    expect(canSwitchActiveMaktab('staff', null, 'maktab-lone')).toBe(false);
   });
 });

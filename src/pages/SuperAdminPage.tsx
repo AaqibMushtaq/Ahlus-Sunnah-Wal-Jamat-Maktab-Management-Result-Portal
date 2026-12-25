@@ -1,62 +1,105 @@
-import React, { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import {
+  AlertCircle,
   Building2,
   CheckCircle2,
   Clock,
   ExternalLink,
   Plus,
+  Search,
   ShieldCheck,
   Users,
   Wallet,
   XCircle,
 } from 'lucide-react';
 import { usePortal } from '@/context/PortalContext';
+import { computeSuperAdminRollup } from '@/lib/maktabModel';
+import { isSupabaseConfigured } from '@/lib/supabase';
+import { fetchMaktabOverviewStatsSupabase } from '@/lib/supabaseService';
 import { DEFAULT_KHREW_MAKTABS, UMBRELLA_NAME } from '@/lib/seedData';
-import { Badge } from '@/components/ui/Badge';
+import { Badge, FeeStatusBadge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { StatCard } from '@/components/ui/StatCard';
 import { formatCurrency, generateId } from '@/lib/utils';
 import type { Maktab, MaktabStatus } from '@/types/database';
 
 export const SuperAdminPage: React.FC = () => {
-  const { db, getAllSessionResults, notify } = usePortal();
+  const { db, getAllSessionResults, openMaktab, notify } = usePortal();
   const navigate = useNavigate();
 
-  const [tab, setTab] = useState<'maktabs' | 'approvals' | 'audit'>('maktabs');
+  const [tab, setTab] = useState<'maktabs' | 'students' | 'approvals' | 'audit'>('maktabs');
   const [maktabs, setMaktabs] = useState<Maktab[]>(() => db.maktabs ?? DEFAULT_KHREW_MAKTABS);
+  const [overviewStats, setOverviewStats] = useState<Record<string, unknown>[]>([]);
+  const [statsError, setStatsError] = useState<string | null>(null);
+
+  // Students across Maktabs filter
+  const [studentSearch, setStudentSearch] = useState('');
+  const [studentMaktabFilter, setStudentMaktabFilter] = useState('all');
+
+  // Add Maktab modal
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [newArea, setNewArea] = useState('Khrew');
   const [newHead, setNewHead] = useState('');
   const [newPhone, setNewPhone] = useState('');
 
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+    let active = true;
+    fetchMaktabOverviewStatsSupabase().then((res) => {
+      if (!active) return;
+      if (!res.ok) {
+        setStatsError(res.error || 'Could not load Maktab overview stats.');
+        return;
+      }
+      setStatsError(null);
+      setOverviewStats(res.rows);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const allResults = useMemo(() => getAllSessionResults(), [getAllSessionResults]);
   const pendingRequests = db.pendingRequests ?? [];
 
   const totals = useMemo(() => {
-    const active = maktabs.filter((m) => m.status === 'active').length;
-    const pending = maktabs.filter((m) => m.status === 'pending').length;
-    const totalCollected = allResults.reduce((s, r) => s + r.fee.totalPaid, 0);
-    const totalDues = allResults.reduce((s, r) => s + r.fee.outstandingFee, 0);
     const manualCollected = db.feePayments
       .filter((p) => p.entrySource !== 'auto_deduct')
       .reduce((s, p) => s + p.amount, 0);
     const autoCollected = db.feePayments
       .filter((p) => p.entrySource === 'auto_deduct')
       .reduce((s, p) => s + p.amount, 0);
-    return {
-      totalMaktabs: maktabs.length,
-      active,
-      pending,
-      totalStudents: allResults.length,
-      totalCollected,
-      manualCollected,
-      autoCollected,
-      totalDues,
-      pendingUsers: pendingRequests.filter((p) => p.status === 'pending').length,
-    };
-  }, [maktabs, allResults, pendingRequests, db.feePayments]);
+    const pendingDues = allResults.reduce((s, r) => s + r.fee.outstandingFee, 0);
+
+    return computeSuperAdminRollup({
+      maktabs,
+      pendingRequests,
+      overviewStats,
+      fallbackStudentsCount: allResults.length,
+      fallbackClassesCount: db.classes.filter((c) => !c.isArchived).length,
+      fallbackManualCollected: manualCollected,
+      fallbackAutoCollected: autoCollected,
+      fallbackPendingDues: pendingDues,
+    });
+  }, [maktabs, pendingRequests, overviewStats, allResults, db.feePayments, db.classes]);
+
+  const filteredStudents = useMemo(() => {
+    const q = studentSearch.trim().toLowerCase();
+    return allResults.filter((r) => {
+      if (studentMaktabFilter !== 'all' && (r.student as { maktabId?: string }).maktabId !== studentMaktabFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        r.student.fullName.toLowerCase().includes(q) ||
+        r.student.fatherName.toLowerCase().includes(q) ||
+        r.student.studentCode.toLowerCase().includes(q) ||
+        r.className.toLowerCase().includes(q)
+      );
+    });
+  }, [allResults, studentSearch, studentMaktabFilter]);
 
   const handleAddMaktab = (e: React.FormEvent) => {
     e.preventDefault();
@@ -91,6 +134,12 @@ export const SuperAdminPage: React.FC = () => {
     notify('info', 'Maktab status updated', `Status changed to ${status}.`);
   };
 
+  const handleOpenMaktab = (m: Maktab) => {
+    openMaktab(m.id);
+    notify('info', `Opened ${m.name}`, 'All portal pages are now strictly scoped to this Maktab.');
+    navigate('/');
+  };
+
   return (
     <div className="space-y-6">
       {/* Header Banner */}
@@ -101,7 +150,7 @@ export const SuperAdminPage: React.FC = () => {
           </div>
           <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight">{UMBRELLA_NAME}</h2>
           <p className="mt-1 text-xs sm:text-sm text-cream-200/80">
-            Unified oversight across all Khrew Maktabs. Every Maktab keeps strictly isolated records, photos, fees, and merit lists.
+            Combined oversight across all Khrew Maktabs. Click <strong>Open</strong> on any Maktab to enter its strictly isolated workspace.
           </p>
         </div>
         <button onClick={() => setAddModalOpen(true)} className="btn-gold shrink-0">
@@ -109,26 +158,33 @@ export const SuperAdminPage: React.FC = () => {
         </button>
       </div>
 
+      {statsError && (
+        <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900">
+          <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
+          <span>Overview view warning: {statsError} (showing active view counts as fallback).</span>
+        </div>
+      )}
+
       {/* Umbrella KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <StatCard
           label="Total Maktabs"
           value={totals.totalMaktabs}
-          subtitle={`${totals.active} active • ${totals.pending} pending`}
+          subtitle={`${totals.activeMaktabs} active • ${totals.pendingMaktabs} pending`}
           icon={Building2}
           accent="navy"
         />
         <StatCard
           label="Pending Approvals"
-          value={totals.pendingUsers + totals.pending}
+          value={totals.pendingUsers + totals.pendingMaktabs}
           subtitle="User & Maktab requests"
           icon={Clock}
-          accent={totals.pendingUsers + totals.pending > 0 ? 'gold' : 'green'}
+          accent={totals.pendingUsers + totals.pendingMaktabs > 0 ? 'gold' : 'green'}
         />
         <StatCard
-          label="Total Students (Active View)"
+          label="Total Students (All Maktabs)"
           value={totals.totalStudents}
-          subtitle="Across isolated classes"
+          subtitle={`${totals.totalClasses} active classes`}
           icon={Users}
           accent="navy"
         />
@@ -145,6 +201,7 @@ export const SuperAdminPage: React.FC = () => {
       <div className="flex flex-wrap gap-2 border-b border-cream-300 pb-3">
         {[
           { id: 'maktabs', label: `Maktabs (${maktabs.length})` },
+          { id: 'students', label: `Students Across Maktabs (${allResults.length})` },
           { id: 'approvals', label: `Approvals & Requests (${totals.pendingUsers})` },
           { id: 'audit', label: `Global Audit Log (${db.auditLogs.length})` },
         ].map((t) => (
@@ -167,58 +224,138 @@ export const SuperAdminPage: React.FC = () => {
             <table className="w-full text-sm">
               <thead className="table-header">
                 <tr>
-                  <th className="px-5 py-3">Maktab Name</th>
-                  <th className="px-4 py-3">Area</th>
-                  <th className="px-4 py-3">Slug</th>
-                  <th className="px-4 py-3 text-center">Status</th>
+                  <th className="px-5 py-3 text-left">Maktab Name</th>
+                  <th className="px-3 py-3 text-left">Area</th>
+                  <th className="px-3 py-3 text-center">Students</th>
+                  <th className="px-3 py-3 text-center">Classes</th>
+                  <th className="px-3 py-3 text-right">Fees Collected</th>
+                  <th className="px-3 py-3 text-center">Status</th>
                   <th className="px-5 py-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-cream-200">
-                {maktabs.map((m) => (
-                  <tr key={m.id} className="hover:bg-cream-50/70">
-                    <td className="px-5 py-3.5">
-                      <p className="font-bold text-navy-900">{m.name}</p>
-                      {m.headName && <p className="text-xs text-navy-500">Head: {m.headName}</p>}
-                    </td>
-                    <td className="px-4 py-3.5 text-navy-700">{m.area || 'Khrew'}</td>
-                    <td className="px-4 py-3.5 font-mono text-xs text-navy-500">{m.slug}</td>
-                    <td className="px-4 py-3.5 text-center">
-                      <Badge variant={m.status === 'active' ? 'green' : m.status === 'pending' ? 'gold' : 'red'}>
-                        {m.status}
-                      </Badge>
-                    </td>
-                    <td className="px-5 py-3.5 text-right whitespace-nowrap space-x-2">
-                      {m.status !== 'active' && (
+                {maktabs.map((m) => {
+                  const rowStats = totals.byMaktabId[m.id];
+                  return (
+                    <tr key={m.id} className="hover:bg-cream-50/70">
+                      <td className="px-5 py-3.5">
+                        <p className="font-bold text-navy-900">{m.name}</p>
+                        {m.headName && <p className="text-xs text-navy-500">Head: {m.headName}</p>}
+                        <p className="font-mono text-[10px] text-navy-400">{m.slug}</p>
+                      </td>
+                      <td className="px-3 py-3.5 text-navy-700 whitespace-nowrap">{m.area || 'Khrew'}</td>
+                      <td className="px-3 py-3.5 text-center font-bold text-navy-900 whitespace-nowrap">
+                        {rowStats?.studentCount ?? 0}
+                      </td>
+                      <td className="px-3 py-3.5 text-center font-semibold text-navy-700 whitespace-nowrap">
+                        {rowStats?.classCount ?? 0}
+                      </td>
+                      <td className="px-3 py-3.5 text-right font-bold text-emerald-700 whitespace-nowrap">
+                        {formatCurrency(rowStats?.feeCollected ?? 0)}
+                      </td>
+                      <td className="px-3 py-3.5 text-center whitespace-nowrap">
+                        <Badge variant={m.status === 'active' ? 'green' : m.status === 'pending' ? 'gold' : 'red'}>
+                          {m.status}
+                        </Badge>
+                      </td>
+                      <td className="px-5 py-3.5 text-right whitespace-nowrap space-x-2">
+                        {m.status !== 'active' && (
+                          <button
+                            onClick={() => setMaktabStatus(m.id, 'active')}
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-emerald-700"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" /> Approve
+                          </button>
+                        )}
+                        {m.status === 'active' && (
+                          <button
+                            onClick={() => setMaktabStatus(m.id, 'suspended')}
+                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-bold text-red-700 hover:bg-red-100"
+                          >
+                            <XCircle className="h-3.5 w-3.5" /> Suspend
+                          </button>
+                        )}
                         <button
-                          onClick={() => setMaktabStatus(m.id, 'active')}
-                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-emerald-700"
+                          onClick={() => handleOpenMaktab(m)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-navy-800 px-2.5 py-1 text-xs font-bold text-gold-300 hover:bg-navy-700"
                         >
-                          <CheckCircle2 className="h-3.5 w-3.5" /> Approve
+                          <ExternalLink className="h-3.5 w-3.5" /> Open
                         </button>
-                      )}
-                      {m.status === 'active' && (
-                        <button
-                          onClick={() => setMaktabStatus(m.id, 'suspended')}
-                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-bold text-red-700 hover:bg-red-100"
-                        >
-                          <XCircle className="h-3.5 w-3.5" /> Suspend
-                        </button>
-                      )}
-                      <button
-                        onClick={() => {
-                          notify('info', `Viewing ${m.name}`, 'Use the Maktab switcher in the header to inspect isolated records.');
-                          navigate('/');
-                        }}
-                        className="inline-flex items-center gap-1 text-xs font-bold text-navy-700 hover:text-gold-600"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" /> Open
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* Students Across Maktabs Tab */}
+      {tab === 'students' && (
+        <div className="space-y-4">
+          <div className="card p-4 flex flex-wrap items-center gap-3">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-navy-400" />
+              <input
+                value={studentSearch}
+                onChange={(e) => setStudentSearch(e.target.value)}
+                placeholder="Search student name, father, ID, class..."
+                className="input pl-9"
+              />
+            </div>
+            <select
+              value={studentMaktabFilter}
+              onChange={(e) => setStudentMaktabFilter(e.target.value)}
+              className="input w-64"
+            >
+              <option value="all">All Maktabs</option>
+              {maktabs.map((m) => (
+                <option key={m.id} value={m.id}>{m.name}</option>
+              ))}
+            </select>
+          </div>
+
+          <div className="card overflow-hidden">
+            {filteredStudents.length === 0 ? (
+              <div className="p-8 text-center text-sm text-navy-400">
+                No students match the current filter.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead className="table-header">
+                    <tr>
+                      <th className="px-4 py-3 text-left">Student</th>
+                      <th className="px-3 py-3 text-left">Class</th>
+                      <th className="px-3 py-3 text-center">Fee Status</th>
+                      <th className="px-3 py-3 text-right">Outstanding</th>
+                      <th className="px-4 py-3 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-cream-200">
+                    {filteredStudents.map((r) => (
+                      <tr key={r.student.id} className="hover:bg-cream-50/70">
+                        <td className="px-4 py-3">
+                          <p className="font-bold text-navy-900">{r.student.fullName}</p>
+                          <p className="text-xs text-navy-500">S/O {r.student.fatherName} • {r.student.studentCode}</p>
+                        </td>
+                        <td className="px-3 py-3 text-navy-700 whitespace-nowrap">{r.className}</td>
+                        <td className="px-3 py-3 text-center whitespace-nowrap"><FeeStatusBadge status={r.fee.status} /></td>
+                        <td className="px-3 py-3 text-right font-bold text-red-600 whitespace-nowrap">
+                          {formatCurrency(r.fee.outstandingFee)}
+                        </td>
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          <Link to={`/students/${r.student.id}`} className="text-xs font-bold text-navy-700 hover:text-gold-600">
+                            Open Profile →
+                          </Link>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -235,12 +235,15 @@ export async function fetchServerMeritRankings(
  * Loads the complete portal state directly from Supabase PostgreSQL (never localStorage).
  */
 export async function loadPortalDatabaseFromSupabase(
-  clientOverride?: SupabaseClient
+  clientOverride?: SupabaseClient,
+  maktabId?: string | null
 ): Promise<{ ok: boolean; data?: PortalDatabase; error?: string }> {
   const client = clientOverride ?? getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
 
   const fallback = createInitialDatabase();
+  const selectScoped = (table: string) =>
+    maktabId ? client.from(table).select('*').eq('maktab_id', maktabId) : client.from(table).select('*');
 
   const [
     settingsRes,
@@ -259,21 +262,21 @@ export async function loadPortalDatabaseFromSupabase(
     feeWaiversRes,
     auditRes,
   ] = await Promise.all([
-    client.from('application_settings').select('*').order('updated_at', { ascending: false }).limit(1),
-    client.from('academic_sessions').select('*').order('start_date', { ascending: false }),
-    client.from('classes').select('*').order('display_order', { ascending: true }),
-    client.from('students').select('*').order('roll_number', { ascending: true }),
+    selectScoped('application_settings').order('updated_at', { ascending: false }).limit(1),
+    selectScoped('academic_sessions').order('start_date', { ascending: false }),
+    selectScoped('classes').order('display_order', { ascending: true }),
+    selectScoped('students').order('roll_number', { ascending: true }),
     client.from('student_photos').select('*').eq('is_current', true),
-    client.from('attendance_periods').select('*').order('display_order', { ascending: true }),
-    client.from('holidays').select('*').order('holiday_date', { ascending: true }),
-    client.from('attendance_records').select('*'),
-    client.from('examination_groups').select('*').order('display_order', { ascending: true }),
-    client.from('subjects').select('*').order('display_order', { ascending: true }),
-    client.from('student_marks').select('*'),
-    client.from('fee_accounts').select('*'),
-    client.from('fee_payments').select('*').order('created_at', { ascending: false }),
-    client.from('fee_waivers').select('*').order('created_at', { ascending: false }),
-    client.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(200),
+    selectScoped('attendance_periods').order('display_order', { ascending: true }),
+    selectScoped('holidays').order('holiday_date', { ascending: true }),
+    selectScoped('attendance_records'),
+    selectScoped('examination_groups').order('display_order', { ascending: true }),
+    selectScoped('subjects').order('display_order', { ascending: true }),
+    selectScoped('student_marks'),
+    selectScoped('fee_accounts'),
+    selectScoped('fee_payments').order('created_at', { ascending: false }),
+    selectScoped('fee_waivers').order('created_at', { ascending: false }),
+    selectScoped('audit_logs').order('created_at', { ascending: false }).limit(200),
   ]);
 
   const firstErr =

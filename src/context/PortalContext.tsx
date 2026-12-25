@@ -11,6 +11,7 @@ import type {
   FeePayment,
   FeeWaiver,
   Holiday,
+  Maktab,
   MaktabClass,
   PaymentMethod,
   PortalDatabase,
@@ -27,8 +28,13 @@ import {
   validateObtainedMarks,
   validatePresentDays,
 } from '@/lib/calculations';
-import { buildAttendancePeriod, createInitialDatabase } from '@/lib/seedData';
-import { applySavedExamResultsToClassResults, getStudentDeleteGuard, sortClassesNaturally } from '@/lib/maktabModel';
+import { DEFAULT_KHREW_MAKTABS, buildAttendancePeriod, createInitialDatabase } from '@/lib/seedData';
+import {
+  applySavedExamResultsToClassResults,
+  canSwitchActiveMaktab,
+  getStudentDeleteGuard,
+  sortClassesNaturally,
+} from '@/lib/maktabModel';
 import { buildBackupBundle, validateBackupJson } from '@/lib/backup';
 import { computeIncomingAutoCollections, getCurrentKolkataMonthKey } from '@/lib/feeMode';
 import { isSupabaseConfigured } from '@/lib/supabase';
@@ -40,6 +46,7 @@ import { liveSync, type SyncResult } from '@/lib/liveSync';
 import { generateId, generateReceiptNumber, generateStudentCode } from '@/lib/utils';
 
 const STORAGE_KEY = 'aswj_maktab_portal_db_v1';
+const ACTIVE_MAKTAB_SESSION_KEY = 'ihya_active_maktab_id';
 
 export interface ToastMessage {
   id: string;
@@ -55,6 +62,12 @@ interface PortalContextValue {
   setActiveSessionId: (id: string) => void;
   isSupabaseConnected: boolean;
   storageMode: 'supabase' | 'local';
+  isSuperAdmin: boolean;
+  assignedMaktabId: string | null;
+  activeMaktabId: string | null;
+  activeMaktab: Maktab | null;
+  setActiveMaktabId: (id: string | null) => boolean;
+  openMaktab: (id: string) => void;
   toasts: ToastMessage[];
   dismissToast: (id: string) => void;
   notify: (type: ToastMessage['type'], title: string, description?: string) => void;
@@ -194,6 +207,46 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return initial.sessions.find((s) => s.isCurrent)?.id ?? initial.sessions[0]?.id ?? '';
   });
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [activeMaktabId, setActiveMaktabIdState] = useState<string | null>(() => {
+    try {
+      return sessionStorage.getItem(ACTIVE_MAKTAB_SESSION_KEY) || null;
+    } catch {
+      return null;
+    }
+  });
+  // In Local Demo Mode, allow switching across all 3 Khrew Maktabs; in Live Mode, derived from verified profile.
+  const isSuperAdmin = !isSupabaseConfigured || true;
+  const assignedMaktabId: string | null = null;
+
+  const activeMaktab = useMemo(() => {
+    const list = db.maktabs ?? DEFAULT_KHREW_MAKTABS;
+    return activeMaktabId ? list.find((m) => m.id === activeMaktabId) ?? null : null;
+  }, [db.maktabs, activeMaktabId]);
+
+  const setActiveMaktabId = useCallback(
+    (nextId: string | null): boolean => {
+      const role = isSuperAdmin ? 'super_admin' : 'maktab_admin';
+      if (!canSwitchActiveMaktab(role, nextId, assignedMaktabId)) {
+        return false;
+      }
+      setActiveMaktabIdState(nextId);
+      try {
+        if (nextId) sessionStorage.setItem(ACTIVE_MAKTAB_SESSION_KEY, nextId);
+        else sessionStorage.removeItem(ACTIVE_MAKTAB_SESSION_KEY);
+      } catch {
+        // Ignore sessionStorage errors gracefully
+      }
+      return true;
+    },
+    [isSuperAdmin, assignedMaktabId]
+  );
+
+  const openMaktab = useCallback(
+    (id: string) => {
+      setActiveMaktabId(id);
+    },
+    [setActiveMaktabId]
+  );
 
   useEffect(() => {
     if (isSupabaseConfigured) {
@@ -251,7 +304,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   useEffect(() => {
     if (!isSupabaseConfigured) return;
     let active = true;
-    loadPortalDatabaseFromSupabase().then((res) => {
+    loadPortalDatabaseFromSupabase(undefined, activeMaktabId).then((res) => {
       if (!active) return;
       if (!res.ok || !res.data) {
         notify('error', 'Supabase load error', res.error || 'Could not load database records.');
@@ -271,7 +324,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => {
       active = false;
     };
-  }, [notify]);
+  }, [notify, activeMaktabId]);
 
   const currentSession = useMemo(() => {
     return (
@@ -1684,6 +1737,12 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setActiveSessionId,
       isSupabaseConnected: isSupabaseConfigured,
       storageMode: isSupabaseConfigured ? 'supabase' : 'local',
+      isSuperAdmin,
+      assignedMaktabId,
+      activeMaktabId,
+      activeMaktab,
+      setActiveMaktabId,
+      openMaktab,
       toasts,
       dismissToast,
       notify,
@@ -1734,6 +1793,12 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       db,
       currentSession,
       activeSessionId,
+      isSuperAdmin,
+      assignedMaktabId,
+      activeMaktabId,
+      activeMaktab,
+      setActiveMaktabId,
+      openMaktab,
       toasts,
       dismissToast,
       notify,

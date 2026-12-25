@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { usePortal } from '@/context/PortalContext';
 import { supabaseConfigError } from '@/lib/supabase';
+import { DEFAULT_KHREW_MAKTABS } from '@/lib/seedData';
 import { cn } from '@/lib/utils';
 import { ToastContainer } from '@/components/ui/StatCard';
 
@@ -40,7 +41,20 @@ const navItems = [
 ];
 
 export const AppLayout: React.FC = () => {
-  const { db, currentSession, activeSessionId, setActiveSessionId, storageMode, toasts, dismissToast } = usePortal();
+  const {
+    db,
+    currentSession,
+    activeSessionId,
+    setActiveSessionId,
+    isSuperAdmin,
+    activeMaktabId,
+    activeMaktab,
+    setActiveMaktabId,
+    storageMode,
+    toasts,
+    dismissToast,
+  } = usePortal();
+  const maktabOptions = db.maktabs ?? DEFAULT_KHREW_MAKTABS;
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const navigate = useNavigate();
@@ -176,6 +190,32 @@ export const AppLayout: React.FC = () => {
               />
             </form>
 
+            {/* Maktab Switcher */}
+            {isSuperAdmin ? (
+              <div className="hidden lg:flex items-center gap-1.5 rounded-xl border border-gold-300 bg-gold-50/70 px-2.5 py-1.5">
+                <Building2 className="h-3.5 w-3.5 text-gold-700 shrink-0" />
+                <select
+                  value={activeMaktabId || 'all'}
+                  onChange={(e) => {
+                    const next = e.target.value === 'all' ? null : e.target.value;
+                    setActiveMaktabId(next);
+                  }}
+                  className="bg-transparent text-xs font-bold text-navy-900 focus:outline-none cursor-pointer max-w-[180px]"
+                  aria-label="Select Maktab"
+                >
+                  <option value="all">All Maktabs (Combined)</option>
+                  {maktabOptions.map((m) => (
+                    <option key={m.id} value={m.id}>{m.name}</option>
+                  ))}
+                </select>
+              </div>
+            ) : activeMaktab ? (
+              <div className="hidden lg:flex items-center gap-1.5 rounded-xl border border-cream-300 bg-cream-50 px-2.5 py-1.5 text-xs font-bold text-navy-800">
+                <Building2 className="h-3.5 w-3.5 text-navy-500" />
+                <span className="truncate max-w-[160px]">{activeMaktab.name}</span>
+              </div>
+            ) : null}
+
             {/* Academic Session Selector */}
             <div className="flex items-center gap-2 rounded-xl border border-cream-300 bg-cream-50 px-3 py-1.5">
               <CalendarDays className="h-4 w-4 text-gold-600 shrink-0" />
@@ -205,6 +245,28 @@ export const AppLayout: React.FC = () => {
             </div>
           </div>
         </header>
+
+        {/* Active Maktab Context Banner (Super Admin) */}
+        {isSuperAdmin && activeMaktab && (
+          <div className="bg-navy-900 text-white px-4 sm:px-6 lg:px-8 py-2 border-b border-gold-500/40 flex flex-wrap items-center justify-between gap-2 text-xs no-print">
+            <div className="flex items-center gap-2">
+              <Building2 className="h-3.5 w-3.5 text-gold-400" />
+              <span>
+                Viewing Maktab: <strong className="text-gold-300">{activeMaktab.name}</strong>
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveMaktabId(null);
+                navigate('/super-admin');
+              }}
+              className="rounded-lg bg-navy-800 border border-gold-500/40 px-2.5 py-1 font-bold text-gold-300 hover:bg-navy-700 transition"
+            >
+              All Maktabs (Super Admin)
+            </button>
+          </div>
+        )}
 
         {/* Page Body */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto">

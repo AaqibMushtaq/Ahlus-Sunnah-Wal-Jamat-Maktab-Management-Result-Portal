@@ -34,7 +34,7 @@ import { isClassArchived, sortClassesNaturally } from '@/lib/maktabModel';
 import { formatCurrency, formatNumber, ordinalSuffix } from '@/lib/utils';
 
 export const DashboardPage: React.FC = () => {
-  const { db, currentSession, getAllSessionResults, getClassResults } = usePortal();
+  const { db, currentSession, activeMaktab, getAllSessionResults, getClassResults } = usePortal();
 
   const allResults = useMemo(() => getAllSessionResults(), [getAllSessionResults]);
   const activeClasses = useMemo(
@@ -119,10 +119,12 @@ export const DashboardPage: React.FC = () => {
               Session: {currentSession?.name}
             </Badge>
             <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-              {db.settings.organizationName}
+              {activeMaktab ? activeMaktab.name : `${db.settings.organizationName} — All Khrew Maktabs`}
             </h2>
             <p className="mt-1 text-sm text-cream-200/80">
-              {db.settings.appName} — Live academic, attendance, fee & eligibility-based merit overview.
+              {activeMaktab
+                ? `${db.settings.appName} — Isolated dashboard for ${activeMaktab.name}.`
+                : `${db.settings.appName} — Combined umbrella overview across all Maktabs.`}
             </p>
           </div>
 

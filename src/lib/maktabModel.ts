@@ -1064,3 +1064,125 @@ export function getStudentDeleteGuard(params: {
     reason: `Hard delete blocked to preserve history (${parts.join(' • ')}). Archive the student instead.`,
   };
 }
+
+// -----------------------------------------------------------------------------
+// MULTI-MAKTAB SCOPING & SUPER ADMIN ROLLUP HELPERS (Ihya-ul-Makatib Khrew)
+// -----------------------------------------------------------------------------
+
+export function canSwitchActiveMaktab(
+  role: string | null | undefined,
+  targetMaktabId: string | null,
+  assignedMaktabId: string | null | undefined
+): boolean {
+  if (role === 'super_admin') return true;
+  if (!assignedMaktabId) return false;
+  return targetMaktabId === assignedMaktabId;
+}
+
+export interface PerMaktabRollupRow {
+  maktabId: string;
+  studentCount: number;
+  classCount: number;
+  feeCollected: number;
+  manualCollected: number;
+  autoCollected: number;
+  pendingDues: number;
+}
+
+export interface SuperAdminRollup {
+  totalMaktabs: number;
+  activeMaktabs: number;
+  pendingMaktabs: number;
+  pendingUsers: number;
+  totalStudents: number;
+  totalClasses: number;
+  totalCollected: number;
+  manualCollected: number;
+  autoCollected: number;
+  totalDues: number;
+  byMaktabId: Record<string, PerMaktabRollupRow>;
+}
+
+export function computeSuperAdminRollup(params: {
+  maktabs: readonly { id: string; status: string }[];
+  pendingRequests?: readonly { status: string }[];
+  overviewStats?: readonly Record<string, unknown>[];
+  fallbackStudentsCount?: number;
+  fallbackClassesCount?: number;
+  fallbackManualCollected?: number;
+  fallbackAutoCollected?: number;
+  fallbackPendingDues?: number;
+}): SuperAdminRollup {
+  const { maktabs, pendingRequests = [], overviewStats = [] } = params;
+  const byMaktabId: Record<string, PerMaktabRollupRow> = {};
+
+  for (const m of maktabs) {
+    byMaktabId[m.id] = {
+      maktabId: m.id,
+      studentCount: 0,
+      classCount: 0,
+      feeCollected: 0,
+      manualCollected: 0,
+      autoCollected: 0,
+      pendingDues: 0,
+    };
+  }
+
+  let totalStudents = 0;
+  let totalClasses = 0;
+  let totalCollected = 0;
+  let manualCollected = 0;
+  let autoCollected = 0;
+  let totalDues = 0;
+
+  if (overviewStats.length > 0) {
+    for (const row of overviewStats) {
+      const mId = String(row.maktab_id ?? row.id ?? '');
+      if (!mId) continue;
+      const studentCount = Number(row.student_count ?? row.total_students ?? 0) || 0;
+      const classCount = Number(row.class_count ?? row.total_classes ?? 0) || 0;
+      const feeCollected = Number(row.fee_collected ?? row.total_collected ?? 0) || 0;
+      const rowManual = Number(row.fee_collected_manual ?? feeCollected) || 0;
+      const rowAuto = Number(row.fee_collected_auto ?? 0) || 0;
+      const pendingDues = Number(row.pending_dues ?? row.total_outstanding ?? 0) || 0;
+
+      byMaktabId[mId] = {
+        maktabId: mId,
+        studentCount,
+        classCount,
+        feeCollected: round2(feeCollected),
+        manualCollected: round2(rowManual),
+        autoCollected: round2(rowAuto),
+        pendingDues: round2(pendingDues),
+      };
+
+      totalStudents += studentCount;
+      totalClasses += classCount;
+      totalCollected += feeCollected;
+      manualCollected += rowManual;
+      autoCollected += rowAuto;
+      totalDues += pendingDues;
+    }
+  } else {
+    totalStudents = params.fallbackStudentsCount ?? 0;
+    totalClasses = params.fallbackClassesCount ?? 0;
+    manualCollected = params.fallbackManualCollected ?? 0;
+    autoCollected = params.fallbackAutoCollected ?? 0;
+    totalCollected = manualCollected + autoCollected;
+    totalDues = params.fallbackPendingDues ?? 0;
+  }
+
+  return {
+    totalMaktabs: maktabs.length,
+    activeMaktabs: maktabs.filter((m) => m.status === 'active').length,
+    pendingMaktabs: maktabs.filter((m) => m.status === 'pending').length,
+    pendingUsers: pendingRequests.filter((p) => p.status === 'pending').length,
+    totalStudents,
+    totalClasses,
+    totalCollected: round2(totalCollected),
+    manualCollected: round2(manualCollected),
+    autoCollected: round2(autoCollected),
+    totalDues: round2(totalDues),
+    byMaktabId,
+  };
+}

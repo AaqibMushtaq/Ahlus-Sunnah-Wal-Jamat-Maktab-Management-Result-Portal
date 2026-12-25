@@ -665,12 +665,21 @@ export async function upsertSessionSupabase(
 
 export async function upsertClassSupabase(
   cls: MaktabClass,
-  clientOverride?: SupabaseClient
+  clientOverride?: SupabaseClient,
+  maktabId?: string | null
 ): Promise<{ ok: boolean; error?: string }> {
   const client = clientOverride ?? getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const resolvedMaktabId = maktabId?.trim() || null;
+  if (!resolvedMaktabId || !isValidUuid(resolvedMaktabId)) {
+    return {
+      ok: false,
+      error: 'A valid Maktab must be selected before creating or updating a class.',
+    };
+  }
   const { error } = await client.from('classes').upsert({
     id: cls.id,
+    maktab_id: resolvedMaktabId,
     name: cls.name,
     code: cls.code,
     description: cls.description || null,

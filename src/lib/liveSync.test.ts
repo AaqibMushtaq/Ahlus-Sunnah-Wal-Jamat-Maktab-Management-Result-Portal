@@ -118,7 +118,11 @@ describe('liveSync Coordinator (Mocked Supabase)', () => {
       updatedAt: '2026-09-01T00:00:00Z',
     });
 
-    const report = await liveSync.restoreDatabaseToSupabase(db, m.client);
+    const report = await liveSync.restoreDatabaseToSupabase(
+      db,
+      m.client,
+      '550e8400-e29b-41d4-a716-446655440000'
+    );
     expect(report.ok).toBe(true);
     expect(report.uploadedPhotos).toBe(1);
     expect(report.tableFailures).toHaveLength(0);

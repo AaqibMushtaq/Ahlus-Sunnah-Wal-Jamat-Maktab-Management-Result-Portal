@@ -114,9 +114,9 @@ export const liveSync = {
       client,
     }),
 
-  upsertClass: (cls: MaktabClass, action: string, client?: SupabaseClient) =>
-    runWriteWithAudit(() => upsertClassSupabase(cls, client), {
-      audit: { action, entityType: 'class', entityId: cls.id, details: { name: cls.name, code: cls.code } },
+  upsertClass: (cls: MaktabClass, action: string, client?: SupabaseClient, maktabId?: string | null) =>
+    runWriteWithAudit(() => upsertClassSupabase(cls, client, maktabId), {
+      audit: { action, entityType: 'class', entityId: cls.id, details: { name: cls.name, code: cls.code, maktabId } },
       client,
     }),
 
@@ -245,7 +245,8 @@ export const liveSync = {
    */
   restoreDatabaseToSupabase: async (
     db: PortalDatabase,
-    client?: SupabaseClient
+    client?: SupabaseClient,
+    maktabId?: string | null
   ): Promise<RestoreLiveReport> => {
     const tableFailures: { table: string; error: string }[] = [];
     const photoFailures: { studentId: string; error: string }[] = [];
@@ -259,7 +260,7 @@ export const liveSync = {
       if (!r.ok) tableFailures.push({ table: `academic_sessions(${sess.name})`, error: r.error || 'Failed' });
     }
     for (const cls of db.classes) {
-      const r = await upsertClassSupabase(cls, client);
+      const r = await upsertClassSupabase(cls, client, maktabId);
       if (!r.ok) tableFailures.push({ table: `classes(${cls.code})`, error: r.error || 'Failed' });
     }
     for (const st of db.students) {

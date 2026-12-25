@@ -494,6 +494,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (db.classes.some((c) => c.code.toUpperCase() === code)) {
         return { ok: false, error: `Class code "${code}" already exists.` };
       }
+      const targetMaktabId = activeMaktabId || assignedMaktabId || null;
+      if (isSupabaseConfigured && (!targetMaktabId || !isValidUuid(targetMaktabId))) {
+        return {
+          ok: false,
+          error: 'Please select a specific Maktab from the header switcher before adding a class.',
+        };
+      }
       const now = new Date().toISOString();
       const newClass: MaktabClass = {
         id: generateId(),
@@ -513,13 +520,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         auditLogs: appendAudit(prev.auditLogs, 'CREATE_CLASS', 'class', newClass.id, { name: newClass.name }),
       }));
       if (isSupabaseConfigured) {
-        runLiveSync(prevSnapshot, () => liveSync.upsertClass(newClass, 'CREATE_CLASS'), 'Add class');
+        runLiveSync(prevSnapshot, () => liveSync.upsertClass(newClass, 'CREATE_CLASS', undefined, targetMaktabId), 'Add class');
       } else {
         notify('success', 'Class added', `${newClass.name} created successfully.`);
       }
       return { ok: true };
     },
-    [db, notify, runLiveSync]
+    [db, activeMaktabId, assignedMaktabId, notify, runLiveSync]
   );
 
   const updateClass = useCallback(
@@ -530,6 +537,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       const existing = db.classes.find((c) => c.id === id);
       if (!existing) return { ok: false, error: 'Class not found.' };
+      const targetMaktabId = activeMaktabId || assignedMaktabId || null;
+      if (isSupabaseConfigured && (!targetMaktabId || !isValidUuid(targetMaktabId))) {
+        return {
+          ok: false,
+          error: 'Please select a specific Maktab before updating a class.',
+        };
+      }
       const prevSnapshot = db;
       const updated: MaktabClass = { ...existing, ...patch, updatedAt: new Date().toISOString() };
       setDb((prev) => ({
@@ -538,19 +552,24 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         auditLogs: appendAudit(prev.auditLogs, 'UPDATE_CLASS', 'class', id, patch),
       }));
       if (isSupabaseConfigured) {
-        runLiveSync(prevSnapshot, () => liveSync.upsertClass(updated, 'UPDATE_CLASS'), 'Update class');
+        runLiveSync(prevSnapshot, () => liveSync.upsertClass(updated, 'UPDATE_CLASS', undefined, targetMaktabId), 'Update class');
       } else {
         notify('success', 'Class updated');
       }
       return { ok: true };
     },
-    [db, notify, runLiveSync]
+    [db, activeMaktabId, assignedMaktabId, notify, runLiveSync]
   );
 
   const toggleArchiveClass = useCallback(
     (id: string) => {
       const existing = db.classes.find((c) => c.id === id);
       if (!existing) return;
+      const targetMaktabId = activeMaktabId || assignedMaktabId || null;
+      if (isSupabaseConfigured && (!targetMaktabId || !isValidUuid(targetMaktabId))) {
+        notify('error', 'Select a Maktab', 'Please select a specific Maktab before archiving or restoring a class.');
+        return;
+      }
       const prevSnapshot = db;
       const updated: MaktabClass = {
         ...existing,
@@ -563,12 +582,12 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         auditLogs: appendAudit(prev.auditLogs, 'TOGGLE_ARCHIVE_CLASS', 'class', id),
       }));
       if (isSupabaseConfigured) {
-        runLiveSync(prevSnapshot, () => liveSync.upsertClass(updated, 'TOGGLE_ARCHIVE_CLASS'), 'Archive class');
+        runLiveSync(prevSnapshot, () => liveSync.upsertClass(updated, 'TOGGLE_ARCHIVE_CLASS', undefined, targetMaktabId), 'Archive class');
       } else {
         notify('info', existing.isArchived ? 'Class restored' : 'Class archived');
       }
     },
-    [db, notify, runLiveSync]
+    [db, activeMaktabId, assignedMaktabId, notify, runLiveSync]
   );
 
   const deleteClass = useCallback(
@@ -1638,7 +1657,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (targetSession) setActiveSessionId(targetSession);
 
       if (isSupabaseConfigured) {
-        liveSync.restoreDatabaseToSupabase(candidate).then((report) => {
+        liveSync.restoreDatabaseToSupabase(candidate, undefined, activeMaktabId).then((report) => {
           if (!report.ok) {
             setDb(prevSnapshot);
             notify(

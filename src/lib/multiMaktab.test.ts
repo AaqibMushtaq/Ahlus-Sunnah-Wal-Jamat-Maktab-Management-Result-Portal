@@ -10,6 +10,7 @@ import {
   listActiveMaktabsForSignup,
   updateMaktabStatusSupabase,
   uploadStudentPhotoToSupabase,
+  upsertClassSupabase,
 } from './supabaseService';
 
 describe('Ihya-ul-Makatib Khrew Multi-Maktab Platform', () => {
@@ -188,5 +189,35 @@ describe('Ihya-ul-Makatib Khrew Multi-Maktab Platform', () => {
     expect(canSwitchActiveMaktab('maktab_admin', 'maktab-lone', 'maktab-lone')).toBe(true);
     expect(canSwitchActiveMaktab('maktab_admin', 'maktab-bilal', 'maktab-lone')).toBe(false);
     expect(canSwitchActiveMaktab('staff', null, 'maktab-lone')).toBe(false);
+  });
+
+  it('requires a valid UUID maktab_id on upsertClassSupabase and passes it in payload', async () => {
+    const upsert = vi.fn(async () => ({ error: null }));
+    const client = { from: vi.fn(() => ({ upsert })) } as unknown as SupabaseClient;
+    const cls = {
+      id: 'cls-1',
+      name: 'Class 1 - Qaida',
+      code: 'CLS-1',
+      description: '',
+      defaultFee: 200,
+      displayOrder: 1,
+      isArchived: false,
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+    };
+
+    const missing = await upsertClassSupabase(cls, client, null);
+    expect(missing.ok).toBe(false);
+    expect(missing.error).toContain('valid Maktab');
+    expect(upsert).not.toHaveBeenCalled();
+
+    const slug = await upsertClassSupabase(cls, client, 'maktab-lone-masjid');
+    expect(slug.ok).toBe(false);
+    expect(upsert).not.toHaveBeenCalled();
+
+    const validUuid = '550e8400-e29b-41d4-a716-446655440000';
+    const ok = await upsertClassSupabase(cls, client, validUuid);
+    expect(ok.ok).toBe(true);
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ maktab_id: validUuid, code: 'CLS-1' }));
   });
 });

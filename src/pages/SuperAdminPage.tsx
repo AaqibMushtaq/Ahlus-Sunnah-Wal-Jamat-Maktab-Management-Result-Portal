@@ -318,9 +318,27 @@ export const SuperAdminPage: React.FC = () => {
     });
   }, [maktabs, pendingRequests, overviewStats, allResults, db.feePayments, db.classes]);
 
+  // Single source of truth across ALL sessions & Maktabs (never drops students from another session or missing fee_accounts!)
+  const allStudentsRows = useMemo(() => {
+    const resultByStudentId = new Map(allResults.map((r) => [r.student.id, r]));
+    const classById = new Map(db.classes.map((c) => [c.id, c]));
+    return db.students
+      .filter((s) => s.status !== 'archived')
+      .map((student) => {
+        const res = resultByStudentId.get(student.id);
+        const cls = classById.get(student.classId);
+        return {
+          student,
+          className: res?.className || cls?.name || 'Unassigned',
+          feeStatus: res?.fee.status ?? ('CLEARED' as const),
+          outstandingFee: res?.fee.outstandingFee ?? 0,
+        };
+      });
+  }, [db.students, db.classes, allResults]);
+
   const filteredStudents = useMemo(() => {
     const q = studentSearch.trim().toLowerCase();
-    return allResults.filter((r) => {
+    return allStudentsRows.filter((r) => {
       if (studentMaktabFilter !== 'all' && (r.student as { maktabId?: string }).maktabId !== studentMaktabFilter) {
         return false;
       }
@@ -332,7 +350,7 @@ export const SuperAdminPage: React.FC = () => {
         r.className.toLowerCase().includes(q)
       );
     });
-  }, [allResults, studentSearch, studentMaktabFilter]);
+  }, [allStudentsRows, studentSearch, studentMaktabFilter]);
 
   const handleAddMaktab = (e: React.FormEvent) => {
     e.preventDefault();
@@ -440,7 +458,7 @@ export const SuperAdminPage: React.FC = () => {
         {[
           { id: 'maktabs', label: `Maktabs (${maktabs.length})` },
           { id: 'accounts', label: `Maktab Accounts & Credentials (${accounts.length})` },
-          { id: 'students', label: `Students Across Maktabs (${allResults.length})` },
+          { id: 'students', label: `Students Across Maktabs (${allStudentsRows.length})` },
           { id: 'approvals', label: `Approvals & Requests (${totals.pendingUsers})` },
           { id: 'audit', label: `Global Audit Log (${db.auditLogs.length})` },
         ].map((t) => (
@@ -681,9 +699,9 @@ export const SuperAdminPage: React.FC = () => {
                           <p className="text-xs text-navy-500">S/O {r.student.fatherName} • {r.student.studentCode}</p>
                         </td>
                         <td className="px-3 py-3 text-navy-700 whitespace-nowrap">{r.className}</td>
-                        <td className="px-3 py-3 text-center whitespace-nowrap"><FeeStatusBadge status={r.fee.status} /></td>
+                        <td className="px-3 py-3 text-center whitespace-nowrap"><FeeStatusBadge status={r.feeStatus} /></td>
                         <td className="px-3 py-3 text-right font-bold text-red-600 whitespace-nowrap">
-                          {formatCurrency(r.fee.outstandingFee)}
+                          {formatCurrency(r.outstandingFee)}
                         </td>
                         <td className="px-4 py-3 text-right whitespace-nowrap">
                           <Link to={`/students/${r.student.id}`} className="text-xs font-bold text-navy-700 hover:text-gold-600">

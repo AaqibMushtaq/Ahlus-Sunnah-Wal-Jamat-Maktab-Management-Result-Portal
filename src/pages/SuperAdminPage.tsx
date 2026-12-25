@@ -157,7 +157,7 @@ export const SuperAdminPage: React.FC = () => {
 
   const openEditAccount = (acc: MaktabAccountRow) => {
     setEditingAccount(acc);
-    setAccMaktabId(acc.maktabId || maktabs[0]?.id || '');
+    setAccMaktabId(acc.role === 'super_admin' ? '' : acc.maktabId || maktabs[0]?.id || '');
     setAccName(acc.fullName);
     setAccEmail(acc.email);
     setAccTempPassword('');
@@ -168,12 +168,13 @@ export const SuperAdminPage: React.FC = () => {
 
   const handleSaveAccount = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!accName.trim() || !accEmail.trim() || !accMaktabId) {
+    const isSuperTarget = editingAccount?.role === 'super_admin';
+    if (!accName.trim() || !accEmail.trim() || (!isSuperTarget && !accMaktabId)) {
       setAccError('Maktab, admin name, and login email are required.');
       return;
     }
     if (!editingAccount && accTempPassword.length < 8) {
-      setAccError('Initial temporary password must be at least 8 characters.');
+      setAccError('Initial password must be at least 8 characters.');
       return;
     }
     setAccSubmitting(true);
@@ -185,7 +186,7 @@ export const SuperAdminPage: React.FC = () => {
           ? {
               action: 'update',
               profileId: editingAccount.id,
-              maktabId: accMaktabId,
+              maktabId: isSuperTarget ? undefined : accMaktabId,
               fullName: accName.trim(),
               email: accEmail.trim().toLowerCase(),
             }
@@ -887,13 +888,22 @@ export const SuperAdminPage: React.FC = () => {
             </div>
           )}
           <div>
-            <label className="label">Maktab *</label>
-            <select value={accMaktabId} onChange={(e) => setAccMaktabId(e.target.value)} className="input" required>
-              <option value="">— Select Maktab —</option>
-              {maktabs.map((m) => (
-                <option key={m.id} value={m.id}>{m.name}</option>
-              ))}
-            </select>
+            <label className="label">Maktab {editingAccount?.role === 'super_admin' ? '(Umbrella Scope)' : '*'}</label>
+            {editingAccount?.role === 'super_admin' ? (
+              <input
+                type="text"
+                readOnly
+                value="All Khrew Maktabs (Super Admin — maktab_id = NULL)"
+                className="input bg-cream-100 text-navy-600 cursor-not-allowed"
+              />
+            ) : (
+              <select value={accMaktabId} onChange={(e) => setAccMaktabId(e.target.value)} className="input" required>
+                <option value="">— Select Maktab —</option>
+                {maktabs.map((m) => (
+                  <option key={m.id} value={m.id}>{m.name}</option>
+                ))}
+              </select>
+            )}
           </div>
           <div>
             <label className="label">Admin Name *</label>

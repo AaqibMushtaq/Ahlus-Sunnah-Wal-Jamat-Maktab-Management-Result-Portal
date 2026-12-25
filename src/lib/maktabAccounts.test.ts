@@ -91,7 +91,11 @@ describe('Maktab Account & Credential Management (No Plaintext Passwords)', () =
 
   it('extracts real HTTP status and JSON error body from Edge Function non-2xx responses', async () => {
     const fakeResponse = new Response(
-      JSON.stringify({ error: 'A user with this email address has already been registered' }),
+      JSON.stringify({
+        error: 'Unauthorized: only a super_admin may change role, status, active state, or maktab assignment.',
+        code: 'P0001',
+        step: 'update_profile',
+      }),
       { status: 400, headers: { 'Content-Type': 'application/json' } }
     );
     const invokeErr = vi.fn(async () => ({
@@ -101,11 +105,13 @@ describe('Maktab Account & Credential Management (No Plaintext Passwords)', () =
     const client = { functions: { invoke: invokeErr } } as unknown as SupabaseClient;
 
     const res = await invokeManageMaktabAccountSupabase(
-      { action: 'create', email: 'dup@example.org', fullName: 'Dup', maktabId: 'm-1', password: 'Password123!' },
+      { action: 'update', profileId: 'p-1', fullName: 'Updated', maktabId: 'm-1' },
       client
     );
     expect(res.ok).toBe(false);
-    expect(res.error).toBe('HTTP 400: A user with this email address has already been registered');
+    expect(res.error).toContain('HTTP 400:');
+    expect(res.error).toContain('step=update_profile');
+    expect(res.error).toContain('code=P0001');
   });
 
   it('refreshes expired session, aborts cleanly on failed refresh, and forwards explicit Bearer token', async () => {

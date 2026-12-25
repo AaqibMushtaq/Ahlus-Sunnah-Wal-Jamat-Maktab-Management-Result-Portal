@@ -1467,8 +1467,20 @@ export async function invokeManageMaktabAccountSupabase(
       let detail = '';
       try {
         const clone = typeof ctx.clone === 'function' ? ctx.clone() : ctx;
-        const body = (await clone.json()) as { error?: string; message?: string } | null;
-        detail = body?.error || body?.message || '';
+        const body = (await clone.json()) as {
+          error?: string;
+          message?: string;
+          code?: string | null;
+          hint?: string | null;
+          step?: string | null;
+        } | null;
+        const base = body?.error || body?.message || '';
+        const metaParts = [
+          body?.step ? `step=${body.step}` : null,
+          body?.code ? `code=${body.code}` : null,
+          body?.hint ? `hint=${body.hint}` : null,
+        ].filter(Boolean);
+        detail = metaParts.length > 0 && base ? `${base} (${metaParts.join(', ')})` : base;
       } catch {
         try {
           const clone = typeof ctx.clone === 'function' ? ctx.clone() : ctx;

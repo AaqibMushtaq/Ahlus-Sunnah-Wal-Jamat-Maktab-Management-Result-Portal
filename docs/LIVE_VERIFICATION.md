@@ -44,12 +44,13 @@ Never put `service_role` keys or database passwords in `.env` or frontend code.
 11. **Backup & restore drill**: Export V2 backup JSON (with photo), confirm checksum validates in **Settings → Backup & Restore**.
 12. **All 11 pages & A4 print views**: Inspect Dashboard, Classes, Students, Attendance, Subjects & Exams, Fee Management, Results, Individual Result Card (print preview), Merit List, Reports (print preview), and Settings.
 
-## 5. Cloudflare Pages Deployment Settings
-- **Framework preset**: `Vite`
-- **Build command**: `npm run build`
+## 5. Cloudflare Workers & Pages Deployment Settings
+- **Framework preset (Cloudflare Pages)**: `Vite` (or `None` for static `dist` upload)
+- **Build command**: `pnpm run build` (or `npm run build`, which runs `tsc -b && vite build`)
 - **Build output directory**: `dist`
-- **Environment variables**: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`
-- **SPA Routing**: Configured via `public/_redirects` (`/* /index.html 200`) so nested routes and printable result URLs never return 404.
+- **Deploy command (if using Cloudflare Workers Builds / Wrangler)**: `npx wrangler deploy` (uses root `wrangler.jsonc` static asset config for `./dist`, avoiding Vite Worker auto-setup), or `npx wrangler deploy --assets=./dist`
+- **Environment variables (Build & Runtime)**: `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (or `VITE_SUPABASE_PUBLISHABLE_KEY` as fallback). Never put `service_role`, `sb_secret_`, or admin credentials in frontend/Cloudflare build env vars.
+- **SPA Routing**: Configured via root `wrangler.jsonc` (`assets.not_found_handling: "single-page-application"`) for Workers Builds and `public/_redirects` (`/* /index.html 200`) for Cloudflare Pages so nested routes (`/super-admin`, `/classes`, `/students`, `/settings`, and printable result URLs) never return 404 on direct refresh.
 
 ## 6. Operational Reminders
 - **Free-tier inactivity pausing**: Supabase Free projects pause after ~7 days of inactivity. Schedule a weekly health check or upgrade to Pro before full production use.

@@ -50,7 +50,7 @@ Never put `service_role` keys or database passwords in `.env` or frontend code.
 - **Build output directory**: `dist`
 - **Deploy command (if using Cloudflare Workers Builds / Wrangler)**: `npx wrangler deploy` (uses root `wrangler.jsonc` static asset config for `./dist`, avoiding Vite Worker auto-setup), or `npx wrangler deploy --assets=./dist`
 - **Environment variables (Build & Runtime)**: `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (or `VITE_SUPABASE_PUBLISHABLE_KEY` as fallback). Never put `service_role`, `sb_secret_`, or admin credentials in frontend/Cloudflare build env vars.
-- **SPA Routing**: Configured via root `wrangler.jsonc` (`assets.not_found_handling: "single-page-application"`) for Workers Builds and `public/_redirects` (`/* /index.html 200`) for Cloudflare Pages so nested routes (`/super-admin`, `/classes`, `/students`, `/settings`, and printable result URLs) never return 404 on direct refresh.
+- **SPA Routing**: Configured natively via root `wrangler.jsonc` (`assets.not_found_handling: "single-page-application"`) for Workers Builds (and Cloudflare Pages automatic root `index.html` fallback with no `_redirects` file, avoiding Cloudflare `code: 100324` infinite-loop validation errors) so nested routes (`/super-admin`, `/classes`, `/students`, `/settings`, and printable result URLs) never return 404 on direct refresh.
 
 ## 6. Operational Reminders
 - **Free-tier inactivity pausing**: Supabase Free projects pause after ~7 days of inactivity. Schedule a weekly health check or upgrade to Pro before full production use.

@@ -1,7 +1,7 @@
 {
   // Static SPA asset configuration for Cloudflare Workers Builds (`npx wrangler deploy`).
   // Prevents Wrangler from running non-interactive `@cloudflare/vite-plugin` auto-setup.
-  "name": "ihya-ul-makatib-khrew-portal",
+  "name": "ahlus-sunnah-wal-jamat-maktab-management-result-portal",
   "compatibility_date": "2025-12-01",
   "assets": {
     "directory": "./dist",

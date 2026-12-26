@@ -21,7 +21,6 @@ A complete, production-quality Maktab Management & Result Portal built with **Re
 
 ```text
 ├── public/
-│   ├── _redirects              # Cloudflare Pages SPA routing
 │   ├── favicon.svg
 │   └── manifest.webmanifest    # PWA manifest
 ├── supabase/
@@ -94,4 +93,4 @@ pnpm build
    - **Build command**: `pnpm build`
    - **Build output directory**: `dist`
    - **Environment variables**: add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
-3. SPA routing is already configured via `public/_redirects`.
+3. SPA routing is configured natively via root `wrangler.jsonc` (`assets.not_found_handling: "single-page-application"`) without a `_redirects` file (which triggers Cloudflare `code: 100324` infinite loop checks).

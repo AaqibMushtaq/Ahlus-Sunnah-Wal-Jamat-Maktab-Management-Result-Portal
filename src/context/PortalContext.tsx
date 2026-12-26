@@ -38,16 +38,20 @@ import {
 import { buildBackupBundle, validateBackupJson } from '@/lib/backup';
 import { computeIncomingAutoCollections, getCurrentKolkataMonthKey } from '@/lib/feeMode';
 import { isSupabaseConfigured, isValidUuid } from '@/lib/supabase';
-import { useAuthProfile } from '@/components/auth/AuthGate';
+import {
+  ACTIVE_MAKTAB_SESSION_KEY,
+  resolveEffectiveActiveMaktabId,
+} from '@/lib/routeGuards';
+import { useAuthSession } from '@/components/auth/AuthGate';
 import {
   fetchServerMeritRankings,
   loadPortalDatabaseFromSupabase,
+  type StaffProfile,
 } from '@/lib/supabaseService';
 import { liveSync, type SyncResult } from '@/lib/liveSync';
 import { generateId, generateReceiptNumber, generateUniqueStudentCode } from '@/lib/utils';
 
 const STORAGE_KEY = 'aswj_maktab_portal_db_v1';
-const ACTIVE_MAKTAB_SESSION_KEY = 'ihya_active_maktab_id';
 
 export interface ToastMessage {
   id: string;
@@ -63,6 +67,8 @@ interface PortalContextValue {
   setActiveSessionId: (id: string) => void;
   isSupabaseConnected: boolean;
   storageMode: 'supabase' | 'local';
+  authProfile: StaffProfile | null;
+  signOut: () => Promise<void>;
   isSuperAdmin: boolean;
   assignedMaktabId: string | null;
   activeMaktabId: string | null;
@@ -208,7 +214,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return initial.sessions.find((s) => s.isCurrent)?.id ?? initial.sessions[0]?.id ?? '';
   });
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
-  const [activeMaktabId, setActiveMaktabIdState] = useState<string | null>(() => {
+  const [rawActiveMaktabId, setActiveMaktabIdState] = useState<string | null>(() => {
     try {
       const saved = sessionStorage.getItem(ACTIVE_MAKTAB_SESSION_KEY) || null;
       if (isSupabaseConfigured && saved && !isValidUuid(saved)) {
@@ -221,18 +227,34 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   });
   // In Local Demo Mode, allow switching across all 3 Khrew Maktabs; in Live Mode, derive strictly from verified profile.
-  const authProfile = useAuthProfile();
+  const { profile: authProfile, signOut } = useAuthSession();
   const isSuperAdmin = !isSupabaseConfigured
     ? true
     : authProfile?.role === 'super_admin' && authProfile?.status === 'active';
   const assignedMaktabId: string | null = isSupabaseConfigured ? (authProfile?.maktab_id ?? null) : null;
 
-  // Hard-lock non-super_admin staff to their assigned Maktab in Live Mode
+  const activeMaktabId = useMemo(
+    () =>
+      resolveEffectiveActiveMaktabId({
+        isSupabaseConfigured,
+        isSuperAdmin,
+        assignedMaktabId,
+        storedMaktabId: rawActiveMaktabId,
+      }),
+    [isSuperAdmin, assignedMaktabId, rawActiveMaktabId]
+  );
+
+  // Keep sessionStorage aligned for non-super_admin staff in Live Mode
   useEffect(() => {
-    if (isSupabaseConfigured && !isSuperAdmin && assignedMaktabId && activeMaktabId !== assignedMaktabId) {
+    if (isSupabaseConfigured && !isSuperAdmin && assignedMaktabId && rawActiveMaktabId !== assignedMaktabId) {
       setActiveMaktabIdState(assignedMaktabId);
+      try {
+        sessionStorage.setItem(ACTIVE_MAKTAB_SESSION_KEY, assignedMaktabId);
+      } catch {
+        // Ignore sessionStorage errors gracefully
+      }
     }
-  }, [isSuperAdmin, assignedMaktabId, activeMaktabId]);
+  }, [isSuperAdmin, assignedMaktabId, rawActiveMaktabId]);
 
   const activeMaktab = useMemo(() => {
     const list = db.maktabs ?? DEFAULT_KHREW_MAKTABS;
@@ -1835,6 +1857,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setActiveSessionId,
       isSupabaseConnected: isSupabaseConfigured,
       storageMode: isSupabaseConfigured ? 'supabase' : 'local',
+      authProfile,
+      signOut,
       isSuperAdmin,
       assignedMaktabId,
       activeMaktabId,
@@ -1891,6 +1915,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       db,
       currentSession,
       activeSessionId,
+      authProfile,
+      signOut,
       isSuperAdmin,
       assignedMaktabId,
       activeMaktabId,

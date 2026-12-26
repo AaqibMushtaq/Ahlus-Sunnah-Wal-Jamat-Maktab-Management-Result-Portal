@@ -1,7 +1,8 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { Award, CheckCircle2, Clock, Loader2, Lock, LogOut, RefreshCw, ShieldAlert, UserPlus } from 'lucide-react';
 import { getSupabaseClient, isSupabaseConfigured, supabaseConfigError } from '@/lib/supabase';
+import { ACTIVE_MAKTAB_SESSION_KEY, resolvePostLoginRoute } from '@/lib/routeGuards';
 import {
   listActiveMaktabsForSignup,
   verifyAuthorizedStaffProfile,
@@ -10,10 +11,24 @@ import {
 } from '@/lib/supabaseService';
 import { UMBRELLA_NAME } from '@/lib/seedData';
 
-const AuthProfileContext = createContext<StaffProfile | null>(null);
+export interface AuthSessionValue {
+  profile: StaffProfile | null;
+  email: string | null;
+  signOut: () => Promise<void>;
+}
+
+const AuthSessionContext = createContext<AuthSessionValue>({
+  profile: null,
+  email: null,
+  signOut: async () => {},
+});
+
+export function useAuthSession(): AuthSessionValue {
+  return useContext(AuthSessionContext);
+}
 
 export function useAuthProfile(): StaffProfile | null {
-  return useContext(AuthProfileContext);
+  return useContext(AuthSessionContext).profile;
 }
 
 interface AuthGateProps {
@@ -31,6 +46,8 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
   const [decision, setDecision] = useState<'allow' | 'pending' | 'suspended' | 'deny' | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(isSupabaseConfigured);
+  const [checkingProfile, setCheckingProfile] = useState<boolean>(false);
+  const previousUserIdRef = useRef<string | null>(null);
 
   // Auth mode
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
@@ -46,8 +63,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const checkProfile = async (nextSession: Session | null) => {
+  const checkProfile = useCallback(async (nextSession: Session | null, options?: { isFreshSignIn?: boolean }) => {
     if (!nextSession?.user?.id) {
+      previousUserIdRef.current = null;
       setProfile(null);
       setDecision(null);
       setAuthError(null);
@@ -56,10 +74,26 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
     const client = getSupabaseClient();
     if (!client) return;
     const result = await verifyAuthorizedStaffProfile(client, nextSession.user.id);
+    const nextDecision = result.decision ?? (result.authorized ? 'allow' : 'deny');
+
+    if (nextDecision === 'allow' && typeof window !== 'undefined') {
+      const targetRoute = resolvePostLoginRoute({
+        role: result.profile?.role,
+        status: result.profile?.status,
+        isActive: result.profile?.is_active,
+        currentPath: window.location.pathname,
+        isFreshSignIn: options?.isFreshSignIn,
+      });
+      if (targetRoute !== window.location.pathname) {
+        window.history.replaceState(null, '', targetRoute);
+      }
+    }
+
+    previousUserIdRef.current = nextSession.user.id;
     setProfile(result.profile ?? null);
-    setDecision(result.decision ?? (result.authorized ? 'allow' : 'deny'));
+    setDecision(nextDecision);
     setAuthError(result.authorized ? null : result.error || 'Not authorized.');
-  };
+  }, []);
 
   useEffect(() => {
     if (!isSupabaseConfigured) {
@@ -81,35 +115,71 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
       if (!active) return;
       if (sessionErr) setError(sessionErr.message);
       setSession(data.session ?? null);
-      await checkProfile(data.session ?? null);
+      await checkProfile(data.session ?? null, { isFreshSignIn: false });
       if (active) setLoading(false);
     });
 
-    const { data: listener } = client.auth.onAuthStateChange(async (_event, nextSession) => {
+    const { data: listener } = client.auth.onAuthStateChange(async (event, nextSession) => {
       if (!active) return;
+      const nextUserId = nextSession?.user?.id ?? null;
+      const isUserTransition = Boolean(nextUserId && previousUserIdRef.current !== nextUserId);
+
+      if (!nextUserId) {
+        setSession(null);
+        await checkProfile(null);
+        return;
+      }
+
+      if (isUserTransition) {
+        setCheckingProfile(true);
+      }
       setSession(nextSession);
-      await checkProfile(nextSession);
+      await checkProfile(nextSession, {
+        isFreshSignIn: event === 'SIGNED_IN' && isUserTransition,
+      });
+      if (active && isUserTransition) {
+        setCheckingProfile(false);
+      }
     });
 
     return () => {
       active = false;
       listener.subscription.unsubscribe();
     };
-  }, []);
+  }, [checkProfile]);
 
-  const handleSignOut = async () => {
+  const handleSignOut = useCallback(async () => {
     const client = getSupabaseClient();
     await client?.auth.signOut();
+    try {
+      sessionStorage.removeItem(ACTIVE_MAKTAB_SESSION_KEY);
+    } catch {
+      // Ignore sessionStorage errors gracefully
+    }
+    if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+      window.history.replaceState(null, '', '/');
+    }
+    previousUserIdRef.current = null;
+    setSession(null);
     setProfile(null);
     setDecision(null);
     setAuthError(null);
     setSignupSuccess(null);
-  };
+  }, []);
+
+  const authSessionValue = useMemo<AuthSessionValue>(
+    () => ({
+      profile,
+      email: session?.user?.email ?? profile?.email ?? null,
+      signOut: handleSignOut,
+    }),
+    [profile, session?.user?.email, handleSignOut]
+  );
 
   // Partial or unsafe Supabase env configuration -> block silent demo fallback
   if (!isSupabaseConfigured && supabaseConfigError) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-navy-950 via-navy-900 to-navy-800 p-4">
+      <div className="min-h-dvh overflow-x-hidden flex items-center justify-center bg-gradient-to-br from-navy-950 via-navy-900 to-navy-800 p-4">
         <div className="w-full max-w-md rounded-2xl bg-white border border-amber-300 shadow-2xl overflow-hidden">
           <div className="bg-amber-600 px-6 py-6 text-center text-white">
             <ShieldAlert className="h-10 w-10 mx-auto mb-2" />
@@ -136,9 +206,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
     return <>{children}</>;
   }
 
-  if (loading) {
+  if (loading || checkingProfile) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-navy-900 text-cream-100">
+      <div className="min-h-dvh overflow-x-hidden flex items-center justify-center bg-navy-900 text-cream-100 p-4">
         <div className="flex flex-col items-center gap-3">
           <Loader2 className="h-8 w-8 animate-spin text-gold-400" />
           <p className="text-sm font-medium text-cream-200">Verifying session & Maktab permissions…</p>
@@ -386,19 +456,8 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
   }
 
   return (
-    <AuthProfileContext.Provider value={profile}>
-      <div className="relative">
-        {children}
-        <button
-          type="button"
-          onClick={handleSignOut}
-          className="fixed bottom-4 left-4 z-40 inline-flex items-center gap-1.5 rounded-xl bg-navy-800/95 px-3 py-2 text-xs font-semibold text-cream-100 border border-navy-600 shadow-lg hover:bg-navy-700 no-print"
-          title={`Signed in as ${profile?.full_name || session.user.email}`}
-        >
-          <LogOut className="h-3.5 w-3.5 text-gold-400" />
-          Sign Out
-        </button>
-      </div>
-    </AuthProfileContext.Provider>
+    <AuthSessionContext.Provider value={authSessionValue}>
+      {children}
+    </AuthSessionContext.Provider>
   );
 };

@@ -1,0 +1,191 @@
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { StaticRouter } from 'react-router-dom/server';
+import { describe, expect, it } from 'vitest';
+import { AccessRestricted } from '@/components/auth/AccessRestricted';
+import {
+  evaluateProtectedRouteAccess,
+  isSuperAdminPath,
+  resolveEffectiveActiveMaktabId,
+  resolvePostLoginRoute,
+} from './routeGuards';
+
+describe('Maktab Admin Landing Redirect & Protected Route Guards', () => {
+  it('identifies /super-admin routes accurately', () => {
+    expect(isSuperAdminPath('/super-admin')).toBe(true);
+    expect(isSuperAdminPath('/super-admin/accounts')).toBe(true);
+    expect(isSuperAdminPath('/SUPER-ADMIN')).toBe(true);
+    expect(isSuperAdminPath('/')).toBe(false);
+    expect(isSuperAdminPath('/dashboard')).toBe(false);
+    expect(isSuperAdminPath('/students')).toBe(false);
+  });
+
+  it('always lands maktab_admin on / when signing in from /super-admin or any stale route', () => {
+    expect(
+      resolvePostLoginRoute({
+        role: 'maktab_admin',
+        status: 'active',
+        isActive: true,
+        currentPath: '/super-admin',
+        isFreshSignIn: true,
+      })
+    ).toBe('/');
+
+    expect(
+      resolvePostLoginRoute({
+        role: 'maktab_admin',
+        status: 'active',
+        isActive: true,
+        currentPath: '/students/stale-lone-student-id',
+        isFreshSignIn: true,
+      })
+    ).toBe('/');
+
+    expect(
+      resolvePostLoginRoute({
+        role: 'maktab_admin',
+        status: 'active',
+        isActive: true,
+        currentPath: '/dashboard',
+        isFreshSignIn: false,
+      })
+    ).toBe('/');
+
+    // Direct refresh or link to /super-admin while already logged in also redirects to /
+    expect(
+      resolvePostLoginRoute({
+        role: 'maktab_admin',
+        status: 'active',
+        isActive: true,
+        currentPath: '/super-admin',
+        isFreshSignIn: false,
+      })
+    ).toBe('/');
+
+    // Non-restricted Maktab routes stay intact on session revalidation
+    expect(
+      resolvePostLoginRoute({
+        role: 'maktab_admin',
+        status: 'active',
+        isActive: true,
+        currentPath: '/fees',
+        isFreshSignIn: false,
+      })
+    ).toBe('/fees');
+  });
+
+  it('preserves /super-admin for active super_admin and normalizes /dashboard to /', () => {
+    expect(
+      resolvePostLoginRoute({
+        role: 'super_admin',
+        status: 'active',
+        isActive: true,
+        currentPath: '/super-admin',
+        isFreshSignIn: true,
+      })
+    ).toBe('/super-admin');
+
+    expect(
+      resolvePostLoginRoute({
+        role: 'super_admin',
+        status: 'active',
+        isActive: true,
+        currentPath: '/dashboard',
+        isFreshSignIn: true,
+      })
+    ).toBe('/');
+
+    // Inactive super_admin cannot stay on /super-admin
+    expect(
+      resolvePostLoginRoute({
+        role: 'super_admin',
+        status: 'suspended',
+        isActive: false,
+        currentPath: '/super-admin',
+        isFreshSignIn: true,
+      })
+    ).toBe('/');
+  });
+
+  it('hard-locks maktab_admin activeMaktabId to assignedMaktabId even when stale sessionStorage exists', () => {
+    expect(
+      resolveEffectiveActiveMaktabId({
+        isSupabaseConfigured: true,
+        isSuperAdmin: false,
+        assignedMaktabId: 'bilal-maktab-uuid',
+        storedMaktabId: 'lone-maktab-uuid',
+      })
+    ).toBe('bilal-maktab-uuid');
+
+    expect(
+      resolveEffectiveActiveMaktabId({
+        isSupabaseConfigured: true,
+        isSuperAdmin: true,
+        assignedMaktabId: null,
+        storedMaktabId: 'sabir-maktab-uuid',
+      })
+    ).toBe('sabir-maktab-uuid');
+
+    expect(
+      resolveEffectiveActiveMaktabId({
+        isSupabaseConfigured: false,
+        isSuperAdmin: false,
+        assignedMaktabId: null,
+        storedMaktabId: 'maktab-bilal-ra',
+      })
+    ).toBe('maktab-bilal-ra');
+  });
+
+  it('evaluates ProtectedRoute redirects vs restricted fallback cleanly', () => {
+    expect(
+      evaluateProtectedRouteAccess({
+        isSuperAdmin: false,
+        requireSuperAdmin: true,
+      })
+    ).toEqual({ allowed: false, action: 'redirect', to: '/' });
+
+    expect(
+      evaluateProtectedRouteAccess({
+        isSuperAdmin: false,
+        requireSuperAdmin: true,
+        fallbackMode: 'restricted',
+      })
+    ).toEqual({ allowed: false, action: 'restricted' });
+
+    expect(
+      evaluateProtectedRouteAccess({
+        isSuperAdmin: true,
+        requireSuperAdmin: true,
+      })
+    ).toEqual({ allowed: true });
+  });
+
+  it('renders responsive zero-scroll AccessRestricted card with Maktab metadata and inline actions', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(
+        StaticRouter,
+        { location: '/super-admin' },
+        React.createElement(AccessRestricted, {
+          maktabName: 'Maktab e Bilal (RA)',
+          staffName: 'Bilal Admin',
+          staffEmail: 'bilal@example.org',
+          standalone: true,
+          onSignOut: () => {},
+        })
+      )
+    );
+
+    expect(html).toContain('Access Restricted');
+    expect(html).toContain('Super Admin Only');
+    expect(html).toContain('Maktab e Bilal (RA)');
+    expect(html).toContain('Bilal Admin');
+    expect(html).toContain('Return to Dashboard');
+    expect(html).toContain('href="/"');
+    expect(html).toContain('Sign Out');
+    expect(html).toContain('min-h-dvh');
+    expect(html).toContain('h-dvh');
+    expect(html).toContain('overflow-hidden');
+    expect(html).toContain('overflow-x-hidden');
+    expect(html).not.toContain('bottom-4 left-4');
+  });
+});

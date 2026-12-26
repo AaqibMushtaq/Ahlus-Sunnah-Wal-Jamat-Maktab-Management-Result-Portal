@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { StaticRouter } from 'react-router-dom/server';
 import { describe, expect, it } from 'vitest';
 import { AccessRestricted } from '@/components/auth/AccessRestricted';
+import { ToastContainer } from '@/components/ui/StatCard';
 import {
   evaluateProtectedRouteAccess,
   isSuperAdminPath,
@@ -187,5 +188,25 @@ describe('Maktab Admin Landing Redirect & Protected Route Guards', () => {
     expect(html).toContain('overflow-hidden');
     expect(html).toContain('overflow-x-hidden');
     expect(html).not.toContain('bottom-4 left-4');
+  });
+
+  it('positions ToastContainer at top on mobile below drawer z-index so Sign Out is never overlapped', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ToastContainer, {
+        toasts: [
+          {
+            id: 't-1',
+            type: 'warning',
+            title: 'Student enrolled',
+            description: 'Non-overlapping mobile toast test',
+          },
+        ],
+        onDismiss: () => {},
+      })
+    );
+
+    expect(html).toContain('top-16 left-3 right-3');
+    expect(html).toContain('z-40');
+    expect(html).not.toContain('z-[60]');
   });
 });

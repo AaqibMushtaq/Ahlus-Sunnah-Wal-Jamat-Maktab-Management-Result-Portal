@@ -210,22 +210,22 @@ export const StudentsPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-extrabold text-navy-900">Student Directory</h2>
-          <p className="text-sm text-navy-500">
+    <div className="space-y-4 sm:space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+        <div className="min-w-0">
+          <h2 className="text-xl sm:text-2xl font-extrabold text-navy-900">Student Directory</h2>
+          <p className="text-xs sm:text-sm text-navy-500">
             Complete student profiles, photographs, class transfers, and academic/fee records.
           </p>
         </div>
-        <button onClick={openCreate} className="btn-gold">
+        <button onClick={openCreate} className="btn-gold w-full sm:w-auto shrink-0">
           <UserPlus className="h-4 w-4" /> Add Student
         </button>
       </div>
 
       {/* Filters */}
-      <div className="card p-4 flex flex-col md:flex-row gap-3">
-        <div className="relative flex-1">
+      <div className="card p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 sm:gap-3">
+        <div className="relative sm:col-span-2 lg:col-span-6">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-navy-400" />
           <input
             type="text"
@@ -235,13 +235,13 @@ export const StudentsPage: React.FC = () => {
             className="input pl-10"
           />
         </div>
-        <select value={classFilter} onChange={(e) => setClassFilter(e.target.value)} className="input md:w-52">
+        <select value={classFilter} onChange={(e) => setClassFilter(e.target.value)} className="input lg:col-span-3">
           <option value="all">All Classes</option>
           {activeClasses.map((c) => (
             <option key={c.id} value={c.id}>{c.name}</option>
           ))}
         </select>
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as 'active' | 'all' | 'archived')} className="input md:w-40">
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as 'active' | 'all' | 'archived')} className="input lg:col-span-3">
           <option value="active">Active Only</option>
           <option value="all">All Students</option>
           <option value="archived">Archived</option>
@@ -262,7 +262,98 @@ export const StudentsPage: React.FC = () => {
         />
       ) : (
         <div className="card overflow-hidden">
-          <div className="overflow-x-auto">
+          {/* Mobile Compact Student Cards */}
+          <div className="md:hidden divide-y divide-cream-200">
+            {filteredStudents.map((s) => {
+              const cls = db.classes.find((c) => c.id === s.classId);
+              const res = resultsMap.get(s.id);
+              return (
+                <div key={s.id} className="p-3.5 space-y-2.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="h-10 w-10 shrink-0 rounded-xl bg-navy-100 border border-cream-300 overflow-hidden flex items-center justify-center">
+                        {s.photoDataUrl ? (
+                          <img src={s.photoDataUrl} alt={s.fullName} className="h-full w-full object-contain bg-white" />
+                        ) : (
+                          <span className="text-xs font-extrabold text-navy-700">
+                            {s.fullName.slice(0, 2).toUpperCase()}
+                          </span>
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <Link to={`/students/${s.id}`} className="text-sm font-bold text-navy-900 truncate block hover:text-gold-600">
+                          {s.fullName}
+                        </Link>
+                        <p className="text-xs text-navy-500 truncate">S/O {s.fatherName}</p>
+                        <p className="text-[11px] font-semibold text-navy-600 mt-0.5">
+                          Roll #{s.rollNumber} · <span className="font-mono text-navy-400">{s.studentCode}</span>
+                        </p>
+                      </div>
+                    </div>
+                    <div className="shrink-0">
+                      {res ? <FeeStatusBadge status={res.fee.status} /> : <Badge variant="slate">—</Badge>}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <Badge variant="navy">{cls?.name || '—'}</Badge>
+                    {s.quranProgress && (
+                      <span className="rounded-lg bg-cream-100 border border-cream-200 px-2 py-0.5 text-[11px] font-medium text-navy-700">
+                        {s.quranProgress}
+                      </span>
+                    )}
+                    <span className="text-[11px] text-navy-400 ml-auto">{formatDate(s.admissionDate)}</span>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-1 pt-1 border-t border-cream-100">
+                    <Link
+                      to={`/results/${s.id}`}
+                      className="rounded-lg p-1.5 text-navy-600 hover:bg-gold-100 hover:text-gold-800"
+                      title="View Result Card"
+                    >
+                      <Award className="h-4 w-4" />
+                    </Link>
+                    <Link
+                      to={`/fees?studentId=${s.id}`}
+                      className="rounded-lg p-1.5 text-navy-600 hover:bg-emerald-100 hover:text-emerald-800"
+                      title="Fee History"
+                    >
+                      <Wallet className="h-4 w-4" />
+                    </Link>
+                    <button
+                      onClick={() => openEdit(s)}
+                      className="rounded-lg p-1.5 text-navy-600 hover:bg-cream-200"
+                      title="Edit Student"
+                    >
+                      <Edit3 className="h-4 w-4" />
+                    </button>
+                    <button
+                      onClick={() => {
+                        setTransferTarget(s);
+                        setTransferClassId(activeClasses.find((c) => c.id !== s.classId)?.id || s.classId);
+                        setTransferRoll(s.rollNumber);
+                        setFormError('');
+                      }}
+                      className="rounded-lg p-1.5 text-navy-600 hover:bg-navy-100"
+                      title="Transfer Class"
+                    >
+                      <ArrowRightLeft className="h-4 w-4" />
+                    </button>
+                    <button
+                      onClick={() => archiveStudent(s.id)}
+                      className="rounded-lg p-1.5 text-navy-600 hover:bg-red-50 hover:text-red-700"
+                      title={s.status === 'archived' ? 'Restore' : 'Archive'}
+                    >
+                      <Archive className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Desktop Table */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="table-header">
                 <tr>
@@ -300,16 +391,16 @@ export const StudentsPage: React.FC = () => {
                           </div>
                         </div>
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="px-4 py-3 whitespace-nowrap">
                         <p className="font-bold text-navy-800">Roll #{s.rollNumber}</p>
                         <p className="text-[11px] font-mono text-navy-400">{s.studentCode}</p>
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="px-4 py-3 whitespace-nowrap">
                         <Badge variant="navy">{cls?.name || '—'}</Badge>
                       </td>
                       <td className="px-4 py-3 text-xs text-navy-700">{s.quranProgress || '—'}</td>
                       <td className="px-4 py-3 text-xs text-navy-500 whitespace-nowrap">{formatDate(s.admissionDate)}</td>
-                      <td className="px-4 py-3 text-center">
+                      <td className="px-4 py-3 text-center whitespace-nowrap">
                         {res ? <FeeStatusBadge status={res.fee.status} /> : <Badge variant="slate">—</Badge>}
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">

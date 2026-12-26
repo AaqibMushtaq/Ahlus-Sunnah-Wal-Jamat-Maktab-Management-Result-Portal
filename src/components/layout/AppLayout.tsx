@@ -6,7 +6,6 @@ import {
   Building2,
   CalendarCheck,
   CalendarDays,
-  Database,
   FileBarChart2,
   GraduationCap,
   LayoutDashboard,
@@ -21,7 +20,6 @@ import {
   X,
 } from 'lucide-react';
 import { usePortal } from '@/context/PortalContext';
-import { supabaseConfigError } from '@/lib/supabase';
 import { DEFAULT_KHREW_MAKTABS } from '@/lib/seedData';
 import { cn } from '@/lib/utils';
 import { ToastContainer } from '@/components/ui/StatCard';
@@ -48,7 +46,6 @@ export const AppLayout: React.FC = () => {
     activeSessionId,
     setActiveSessionId,
     isSuperAdmin,
-    authProfile,
     signOut,
     activeMaktabId,
     activeMaktab,
@@ -61,14 +58,15 @@ export const AppLayout: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const navigate = useNavigate();
-  const staffLabel = authProfile?.full_name?.trim() || (isSuperAdmin ? 'Super Admin' : 'Maktab Admin');
-  const staffRoleLabel = storageMode === 'supabase' ? (isSuperAdmin ? 'Super Admin' : 'Maktab Admin') : 'Demo Admin';
-  const staffInitials = staffLabel
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() ?? '')
-    .join('') || 'AD';
+  const staffRoleLabel = isSuperAdmin ? 'Super Admin' : 'Maktab Admin';
+  const identityTitle = isSuperAdmin ? 'Umbrella Super Admin' : activeMaktab?.name || 'Maktab Admin';
+  const identitySubtitle =
+    storageMode === 'supabase'
+      ? isSuperAdmin
+        ? 'All Khrew Maktabs'
+        : 'Assigned Maktab Scope'
+      : 'Local Demo Mode';
+  const staffInitials = isSuperAdmin ? 'SA' : 'MA';
 
   const handleGlobalSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -150,33 +148,26 @@ export const AppLayout: React.FC = () => {
           })}
         </nav>
 
-        {/* Storage Status & Account Footer */}
-        <div className="border-t border-navy-700/70 p-4 space-y-2.5">
+        {/* Account Identity & Sign Out Footer */}
+        <div className="border-t border-navy-700/70 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-2.5 shrink-0">
           <div className="rounded-xl bg-navy-800/80 border border-navy-700 p-3">
-            <div className="flex items-center gap-2 text-xs font-semibold">
-              <Database className={cn('h-3.5 w-3.5', storageMode === 'supabase' ? 'text-emerald-400' : 'text-gold-400')} />
-              <span className="text-white">
-                {storageMode === 'supabase' ? 'Supabase Live Mode' : 'Local Demo Mode'}
-              </span>
+            <div className="flex items-center gap-2 text-xs font-bold text-white">
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+              <span className="truncate">{staffRoleLabel}</span>
             </div>
-            <p className="mt-1 text-[11px] text-navy-300 leading-relaxed">
-              {storageMode === 'supabase'
-                ? 'Authenticated via Supabase Auth; reads load from PostgreSQL.'
-                : supabaseConfigError
-                  ? supabaseConfigError
-                  : 'Add VITE_SUPABASE_URL & KEY in .env to enable Supabase Live Mode.'}
-            </p>
+            <p className="mt-1 text-xs font-semibold text-gold-300 truncate">{identityTitle}</p>
+            <p className="mt-0.5 text-[11px] text-navy-300 truncate">{identitySubtitle}</p>
           </div>
           {storageMode === 'supabase' && (
             <button
               type="button"
-              onClick={signOut}
-              className="w-full flex items-center justify-between gap-2 rounded-xl border border-navy-700 bg-navy-800/90 px-3 py-2 text-xs font-semibold text-cream-100 hover:bg-navy-700 hover:text-white transition"
+              onClick={() => {
+                setSidebarOpen(false);
+                void signOut();
+              }}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-navy-600 bg-navy-800 px-3 py-2.5 text-xs font-bold text-gold-300 hover:bg-navy-700 hover:text-white transition"
             >
-              <span className="truncate">{staffLabel}</span>
-              <span className="inline-flex items-center gap-1.5 text-gold-300 shrink-0">
-                <LogOut className="h-3.5 w-3.5" /> Sign Out
-              </span>
+              <LogOut className="h-3.5 w-3.5" /> Sign Out
             </button>
           )}
         </div>
@@ -268,9 +259,9 @@ export const AppLayout: React.FC = () => {
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-navy-800 text-xs font-bold text-gold-300">
                 {staffInitials}
               </div>
-              <div className="text-left leading-tight max-w-[120px]">
-                <p className="truncate text-xs font-bold text-navy-900">{staffLabel}</p>
-                <p className="truncate text-[10px] text-navy-500">{staffRoleLabel}</p>
+              <div className="text-left leading-tight max-w-[140px]">
+                <p className="truncate text-xs font-bold text-navy-900">{staffRoleLabel}</p>
+                <p className="truncate text-[10px] text-navy-500">{activeMaktab?.name || identitySubtitle}</p>
               </div>
               {storageMode === 'supabase' && (
                 <button

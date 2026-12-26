@@ -319,4 +319,25 @@ describe('Supabase Write Mutations (Mocked)', () => {
     expect(file?.type).toBe('image/png');
     expect(file?.name).toBe('student-1.png');
   });
+
+  it('attaches valid Maktab UUID to audit_logs inserts and omits non-UUID slugs', async () => {
+    const payloads: Record<string, unknown>[] = [];
+    const client = {
+      from: vi.fn(() => ({
+        insert: vi.fn(async (p: Record<string, unknown>) => {
+          payloads.push(p);
+          return { error: null };
+        }),
+      })),
+    } as unknown as SupabaseClient;
+
+    const validUuid = '770e8400-e29b-41d4-a716-446655440000';
+    const r1 = await insertAuditLogSupabase('CREATE_STUDENT', 'student', 's1', { code: 'A1' }, client, validUuid);
+    const r2 = await insertAuditLogSupabase('CREATE_STUDENT', 'student', 's2', undefined, client, 'not-a-uuid');
+
+    expect(r1.ok).toBe(true);
+    expect(r2.ok).toBe(true);
+    expect(payloads[0].maktab_id).toBe(validUuid);
+    expect(payloads[1].maktab_id).toBeUndefined();
+  });
 });

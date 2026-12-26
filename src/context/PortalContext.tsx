@@ -917,7 +917,12 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }),
       }));
       if (isSupabaseConfigured) {
-        runLiveSync(prevSnapshot, () => liveSync.upsertStudent(updated, 'UPDATE_STUDENT'), 'Update student');
+        const targetMaktabId = activeMaktabId || assignedMaktabId || null;
+        runLiveSync(
+          prevSnapshot,
+          () => liveSync.upsertStudent(updated, 'UPDATE_STUDENT', undefined, undefined, targetMaktabId),
+          'Update student'
+        );
       } else if (nextAutoPayments.length > 0) {
         const total = nextAutoPayments.reduce((s, p) => s + p.amount, 0);
         notify('success', 'Auto-Collect Active & Posted', `${updated.fullName} — posted ₹${total} for ${nextAutoPayments.length} month(s).`);
@@ -926,7 +931,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       return { ok: true };
     },
-    [db, currentSession, notify, runLiveSync]
+    [db, currentSession, activeMaktabId, assignedMaktabId, notify, runLiveSync]
   );
 
   const transferStudent = useCallback(
@@ -1457,9 +1462,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }),
       }));
       if (isSupabaseConfigured) {
+        const targetMaktabId = activeMaktabId || assignedMaktabId || null;
         runLiveSync(
           prevSnapshot,
-          () => liveSync.insertFeePayment(payment, createdAccount),
+          () => liveSync.insertFeePayment(payment, createdAccount, undefined, targetMaktabId),
           'Fee payment'
         );
       } else {
@@ -1467,7 +1473,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       return { ok: true, payment };
     },
-    [db, currentSession, notify, runLiveSync]
+    [db, currentSession, activeMaktabId, assignedMaktabId, notify, runLiveSync]
   );
 
   const recordPaymentCorrection = useCallback(
@@ -1503,9 +1509,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }),
       }));
       if (isSupabaseConfigured) {
+        const targetMaktabId = activeMaktabId || assignedMaktabId || null;
         runLiveSync(
           prevSnapshot,
-          () => liveSync.insertFeePayment(reversal),
+          () => liveSync.insertFeePayment(reversal, undefined, undefined, targetMaktabId),
           'Payment reversal'
         );
       } else {
@@ -1513,7 +1520,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       return { ok: true };
     },
-    [db, notify, runLiveSync]
+    [db, activeMaktabId, assignedMaktabId, notify, runLiveSync]
   );
 
   const addFeeWaiver = useCallback(
@@ -1566,9 +1573,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }),
       }));
       if (isSupabaseConfigured) {
+        const targetMaktabId = activeMaktabId || assignedMaktabId || null;
         runLiveSync(
           prevSnapshot,
-          () => liveSync.insertFeeWaiver(waiver, createdAccount),
+          () => liveSync.insertFeeWaiver(waiver, createdAccount, undefined, targetMaktabId),
           'Fee waiver'
         );
       } else {
@@ -1576,7 +1584,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       return { ok: true };
     },
-    [db, currentSession, notify, runLiveSync]
+    [db, currentSession, activeMaktabId, assignedMaktabId, notify, runLiveSync]
   );
 
   const revokeFeeWaiver = useCallback(
@@ -1589,16 +1597,17 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         auditLogs: appendAudit(prev.auditLogs, 'REVOKE_FEE_WAIVER', 'fee_waiver', waiverId),
       }));
       if (isSupabaseConfigured && target) {
+        const targetMaktabId = activeMaktabId || assignedMaktabId || null;
         runLiveSync(
           prevSnapshot,
-          () => liveSync.revokeFeeWaiver(waiverId, target.sessionId),
+          () => liveSync.revokeFeeWaiver(waiverId, target.sessionId, undefined, targetMaktabId),
           'Revoke fee waiver'
         );
       } else {
         notify('info', 'Fee waiver revoked', 'Rankings recalculated.');
       }
     },
-    [db, notify, runLiveSync]
+    [db, activeMaktabId, assignedMaktabId, notify, runLiveSync]
   );
 
   const syncIncomingAutoCollections = useCallback(

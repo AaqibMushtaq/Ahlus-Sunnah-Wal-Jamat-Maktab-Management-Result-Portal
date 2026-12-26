@@ -129,4 +129,54 @@ describe('liveSync Coordinator (Mocked Supabase)', () => {
     expect(report.photoFailures).toHaveLength(0);
     expect(m.storage.from).toHaveBeenCalledWith('student-photos');
   });
+
+  it('forwards valid Maktab UUID to audit_logs during student enrollment so maktab_admin RLS passes', async () => {
+    const auditPayloads: Record<string, unknown>[] = [];
+    const from = vi.fn((table: string) => {
+      if (table === 'audit_logs') {
+        return {
+          insert: vi.fn(async (payload: Record<string, unknown>) => {
+            auditPayloads.push(payload);
+            return { error: null };
+          }),
+        };
+      }
+      return {
+        upsert: vi.fn(async () => ({ error: null })),
+      };
+    });
+    const client = { from } as unknown as SupabaseClient;
+    const maktabUuid = '550e8400-e29b-41d4-a716-446655440000';
+    const db = createInitialDatabase();
+    const res = await liveSync.upsertStudent(
+      {
+        id: 'st-enroll-1',
+        studentCode: 'ASWJ-2026-0001',
+        rollNumber: '1',
+        fullName: 'Bilal Student',
+        fatherName: 'Father Name',
+        classId: db.classes[0].id,
+        sessionId: db.sessions[0].id,
+        admissionDate: '2026-12-01',
+        quranProgress: 'Qaida',
+        status: 'active',
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+      },
+      'CREATE_STUDENT',
+      undefined,
+      client,
+      maktabUuid
+    );
+
+    expect(res.ok).toBe(true);
+    expect(res.auditWarning).toBeUndefined();
+    expect(auditPayloads).toHaveLength(1);
+    expect(auditPayloads[0]).toMatchObject({
+      action: 'CREATE_STUDENT',
+      entity_type: 'student',
+      entity_id: 'st-enroll-1',
+      maktab_id: maktabUuid,
+    });
+  });
 });

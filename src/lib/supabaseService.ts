@@ -577,16 +577,22 @@ export async function insertAuditLogSupabase(
   entityType: string,
   entityId?: string | null,
   details?: Record<string, unknown>,
-  clientOverride?: SupabaseClient
+  clientOverride?: SupabaseClient,
+  maktabId?: string | null
 ): Promise<{ ok: boolean; error?: string }> {
   const client = clientOverride ?? getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
-  const { error } = await client.from('audit_logs').insert({
+  const payload: Record<string, unknown> = {
     action,
     entity_type: entityType,
     entity_id: entityId ?? null,
     details: details ?? null,
-  });
+  };
+  const cleanMaktabId = maktabId?.trim() || null;
+  if (cleanMaktabId && isValidUuid(cleanMaktabId)) {
+    payload.maktab_id = cleanMaktabId;
+  }
+  const { error } = await client.from('audit_logs').insert(payload);
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 
@@ -787,11 +793,12 @@ export async function upsertStudentSupabase(
 
 export async function upsertAttendancePeriodSupabase(
   period: AttendancePeriod,
-  clientOverride?: SupabaseClient
+  clientOverride?: SupabaseClient,
+  maktabId?: string | null
 ): Promise<{ ok: boolean; error?: string }> {
   const client = clientOverride ?? getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
-  const { error } = await client.from('attendance_periods').upsert({
+  const payload: Record<string, unknown> = {
     id: period.id,
     session_id: period.sessionId,
     label: period.label,
@@ -804,37 +811,42 @@ export async function upsertAttendancePeriodSupabase(
     calculated_working_days: period.calculatedWorkingDays,
     manual_working_days: period.manualWorkingDays,
     display_order: period.displayOrder,
-  });
+  };
+  if (maktabId && isValidUuid(maktabId.trim())) payload.maktab_id = maktabId.trim();
+  const { error } = await client.from('attendance_periods').upsert(payload);
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 
 export async function upsertAttendanceRecordSupabase(
   record: AttendanceRecord,
-  clientOverride?: SupabaseClient
+  clientOverride?: SupabaseClient,
+  maktabId?: string | null
 ): Promise<{ ok: boolean; error?: string }> {
   const client = clientOverride ?? getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
-  const { error } = await client.from('attendance_records').upsert(
-    {
-      id: record.id,
-      session_id: record.sessionId,
-      attendance_period_id: record.attendancePeriodId,
-      student_id: record.studentId,
-      present_days: record.presentDays,
-      remarks: record.remarks || null,
-    },
-    { onConflict: 'attendance_period_id,student_id' }
-  );
+  const payload: Record<string, unknown> = {
+    id: record.id,
+    session_id: record.sessionId,
+    attendance_period_id: record.attendancePeriodId,
+    student_id: record.studentId,
+    present_days: record.presentDays,
+    remarks: record.remarks || null,
+  };
+  if (maktabId && isValidUuid(maktabId.trim())) payload.maktab_id = maktabId.trim();
+  const { error } = await client.from('attendance_records').upsert(payload, {
+    onConflict: 'attendance_period_id,student_id',
+  });
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 
 export async function upsertSubjectSupabase(
   subject: Subject,
-  clientOverride?: SupabaseClient
+  clientOverride?: SupabaseClient,
+  maktabId?: string | null
 ): Promise<{ ok: boolean; error?: string }> {
   const client = clientOverride ?? getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
-  const { error } = await client.from('subjects').upsert({
+  const payload: Record<string, unknown> = {
     id: subject.id,
     session_id: subject.sessionId,
     class_id: subject.classId ?? null,
@@ -845,28 +857,32 @@ export async function upsertSubjectSupabase(
     pass_marks: subject.passMarks ?? null,
     display_order: subject.displayOrder,
     is_active: subject.isActive,
-  });
+  };
+  if (maktabId && isValidUuid(maktabId.trim())) payload.maktab_id = maktabId.trim();
+  const { error } = await client.from('subjects').upsert(payload);
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 
 export async function upsertStudentMarkSupabase(
   mark: StudentMark,
-  clientOverride?: SupabaseClient
+  clientOverride?: SupabaseClient,
+  maktabId?: string | null
 ): Promise<{ ok: boolean; error?: string }> {
   const client = clientOverride ?? getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
-  const { error } = await client.from('student_marks').upsert(
-    {
-      id: mark.id,
-      session_id: mark.sessionId,
-      student_id: mark.studentId,
-      subject_id: mark.subjectId,
-      obtained_marks: mark.obtainedMarks,
-      is_absent: mark.isAbsent,
-      remarks: mark.remarks ?? null,
-    },
-    { onConflict: 'session_id,student_id,subject_id' }
-  );
+  const payload: Record<string, unknown> = {
+    id: mark.id,
+    session_id: mark.sessionId,
+    student_id: mark.studentId,
+    subject_id: mark.subjectId,
+    obtained_marks: mark.obtainedMarks,
+    is_absent: mark.isAbsent,
+    remarks: mark.remarks ?? null,
+  };
+  if (maktabId && isValidUuid(maktabId.trim())) payload.maktab_id = maktabId.trim();
+  const { error } = await client.from('student_marks').upsert(payload, {
+    onConflict: 'session_id,student_id,subject_id',
+  });
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 
@@ -903,11 +919,12 @@ export async function upsertFeeAccountSupabase(
  */
 export async function insertFeePaymentSupabase(
   payment: FeePayment,
-  clientOverride?: SupabaseClient
+  clientOverride?: SupabaseClient,
+  maktabId?: string | null
 ): Promise<{ ok: boolean; error?: string }> {
   const client = clientOverride ?? getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
-  const { error } = await client.from('fee_payments').insert({
+  const payload: Record<string, unknown> = {
     id: payment.id,
     fee_account_id: payment.feeAccountId,
     session_id: payment.sessionId,
@@ -919,17 +936,20 @@ export async function insertFeePaymentSupabase(
     entry_type: payment.entryType,
     corrects_payment_id: payment.correctsPaymentId ?? null,
     notes: payment.notes ?? null,
-  });
+  };
+  if (maktabId && isValidUuid(maktabId.trim())) payload.maktab_id = maktabId.trim();
+  const { error } = await client.from('fee_payments').insert(payload);
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 
 export async function insertFeeWaiverSupabase(
   waiver: FeeWaiver,
-  clientOverride?: SupabaseClient
+  clientOverride?: SupabaseClient,
+  maktabId?: string | null
 ): Promise<{ ok: boolean; error?: string }> {
   const client = clientOverride ?? getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
-  const { error } = await client.from('fee_waivers').insert({
+  const payload: Record<string, unknown> = {
     id: waiver.id,
     fee_account_id: waiver.feeAccountId,
     session_id: waiver.sessionId,
@@ -939,7 +959,9 @@ export async function insertFeeWaiverSupabase(
     approved_date: waiver.approvedDate,
     status: waiver.status,
     notes: waiver.notes ?? null,
-  });
+  };
+  if (maktabId && isValidUuid(maktabId.trim())) payload.maktab_id = maktabId.trim();
+  const { error } = await client.from('fee_waivers').insert(payload);
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 

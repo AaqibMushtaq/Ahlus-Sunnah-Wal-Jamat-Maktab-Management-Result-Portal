@@ -3,7 +3,8 @@
  * Pure calculation & validation helpers matching `005_maktab_model_exams_syllabus_expenses.sql`.
  */
 
-import { resolveGrade, round2 } from '@/lib/calculations';
+import { isActiveRosterStudent, isArchivedStudent, resolveGrade, round2 } from '@/lib/calculations';
+export { isActiveRosterStudent, isArchivedStudent };
 import type {
   AcademicSession,
   ApplicationSettings,

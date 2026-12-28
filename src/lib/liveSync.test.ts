@@ -179,4 +179,81 @@ describe('liveSync Coordinator (Mocked Supabase)', () => {
       maktab_id: maktabUuid,
     });
   });
+
+  it('persists STUDENT_ARCHIVED status, writes audit log, and refreshes v_class_merit_rankings', async () => {
+    const upsertedPayloads: Record<string, unknown>[] = [];
+    const auditPayloads: Record<string, unknown>[] = [];
+    const eqRank = vi.fn(async () => ({ data: [], error: null }));
+    const from = vi.fn((table: string) => {
+      if (table === 'v_class_merit_rankings') {
+        return { select: vi.fn(() => ({ eq: eqRank })) };
+      }
+      if (table === 'audit_logs') {
+        return {
+          insert: vi.fn(async (p: Record<string, unknown>) => {
+            auditPayloads.push(p);
+            return { error: null };
+          }),
+        };
+      }
+      return {
+        upsert: vi.fn(async (p: Record<string, unknown>) => {
+          upsertedPayloads.push(p);
+          return { error: null };
+        }),
+      };
+    });
+
+    const client = { from } as unknown as SupabaseClient;
+    const maktabUuid = '550e8400-e29b-41d4-a716-446655440000';
+    const db = createInitialDatabase();
+    const res = await liveSync.upsertStudent(
+      {
+        id: 'st-arch-1',
+        maktabId: maktabUuid,
+        studentCode: 'ASWJ-2026-0002',
+        rollNumber: '2',
+        fullName: 'Archived Student',
+        fatherName: 'Father Name',
+        classId: db.classes[0].id,
+        sessionId: db.sessions[0].id,
+        admissionDate: '2026-12-01',
+        quranProgress: 'Nazra',
+        status: 'archived',
+        archivedAt: '2026-12-28T00:00:00Z',
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-28T00:00:00Z',
+      },
+      'STUDENT_ARCHIVED',
+      undefined,
+      client,
+      maktabUuid
+    );
+
+    expect(res.ok).toBe(true);
+    expect(res.auditWarning).toBeUndefined();
+    expect(upsertedPayloads[0]).toMatchObject({ id: 'st-arch-1', status: 'archived', maktab_id: maktabUuid });
+    expect(auditPayloads[0]).toMatchObject({ action: 'STUDENT_ARCHIVED', entity_id: 'st-arch-1', maktab_id: maktabUuid });
+    expect(from).toHaveBeenCalledWith('v_class_merit_rankings');
+    expect(eqRank).toHaveBeenCalledWith('session_id', db.sessions[0].id);
+  });
+
+  it('routes hard deleteStudent through Supabase and surfaces RLS rejection instead of silently succeeding', async () => {
+    const eqMaktab = vi.fn(async () => ({ error: { message: 'new row or delete violates row-level security policy' } }));
+    const eqId = vi.fn(() => ({ eq: eqMaktab }));
+    const from = vi.fn(() => ({ delete: vi.fn(() => ({ eq: eqId })) }));
+    const client = { from } as unknown as SupabaseClient;
+    const maktabUuid = '550e8400-e29b-41d4-a716-446655440000';
+
+    const res = await liveSync.deleteStudent(
+      { id: 'st-del-1', sessionId: 'sess-1', fullName: 'Test', studentCode: 'ASWJ-1' },
+      client,
+      maktabUuid
+    );
+
+    expect(res.ok).toBe(false);
+    expect(res.error).toContain('row-level security policy');
+    expect(eqId).toHaveBeenCalledWith('id', 'st-del-1');
+    expect(eqMaktab).toHaveBeenCalledWith('maktab_id', maktabUuid);
+  });
 });

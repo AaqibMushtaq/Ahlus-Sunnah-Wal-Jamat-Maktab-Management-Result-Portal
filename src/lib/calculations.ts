@@ -43,6 +43,36 @@ export const MONTH_NAMES = [
 
 export const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
+export interface StudentArchiveCheckInput {
+  status?: string | null;
+  archived?: boolean;
+  isArchived?: boolean;
+  archivedAt?: string | null;
+  deletedAt?: string | null;
+}
+
+/**
+ * Single source of truth for whether a student record is archived/soft-deleted.
+ * Preserves historical audit/ledger entries while excluding from active rosters.
+ */
+export function isArchivedStudent(student?: StudentArchiveCheckInput | null): boolean {
+  if (!student) return false;
+  if (student.status === 'archived') return true;
+  if (student.archived === true || student.isArchived === true) return true;
+  if (Boolean(student.archivedAt) || Boolean(student.deletedAt)) return true;
+  return false;
+}
+
+/**
+ * Single source of truth for active roster/calculation/ranking membership.
+ * Excludes archived, soft-deleted, and transferred students cleanly.
+ */
+export function isActiveRosterStudent(student?: StudentArchiveCheckInput | null): boolean {
+  if (!student) return false;
+  if (isArchivedStudent(student)) return false;
+  return student.status !== 'transferred';
+}
+
 /**
  * Returns the exact number of calendar days in a given (year, month) where month is 1..12.
  * Correctly handles 30-day months, 31-day months, and leap-year Februaries.
@@ -460,8 +490,7 @@ export function calculateClassResults(params: {
     (s) =>
       s.sessionId === session.id &&
       s.classId === maktabClass.id &&
-      s.status !== 'archived' &&
-      s.status !== 'transferred'
+      isActiveRosterStudent(s)
   );
 
   const sessionPeriods = periods.filter((p) => p.sessionId === session.id);

@@ -25,6 +25,8 @@ import {
   calculateClassResults,
   calculateMonthWorkingDays,
   getEffectiveWorkingDays,
+  isActiveRosterStudent,
+  isArchivedStudent,
   validateObtainedMarks,
   validatePresentDays,
 } from '@/lib/calculations';
@@ -449,7 +451,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!targetSessionId) return [];
       const studentClassIds = new Set(
         db.students
-          .filter((s) => s.sessionId === targetSessionId && s.status !== 'archived')
+          .filter((s) => s.sessionId === targetSessionId && isActiveRosterStudent(s))
           .map((s) => s.classId)
       );
       return sortClassesNaturally(
@@ -682,7 +684,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const existing = db.classes.find((c) => c.id === id);
       if (!existing) return { ok: false, error: 'Class not found.' };
 
-      const assignedStudents = db.students.filter((s) => s.classId === id && s.status !== 'archived');
+      const assignedStudents = db.students.filter((s) => s.classId === id && !isArchivedStudent(s));
       if (assignedStudents.length > 0 && !reassignToClassId) {
         return {
           ok: false,
@@ -773,7 +775,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           s.sessionId === sessionId &&
           s.classId === input.classId &&
           s.rollNumber.toLowerCase() === roll.toLowerCase() &&
-          s.status !== 'archived'
+          !isArchivedStudent(s)
       );
       if (dup) {
         return { ok: false, error: `Roll number "${roll}" already exists in this class.` };
@@ -788,6 +790,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
       const student: Student = {
         id: generateId(),
+        maktabId: targetMaktabId,
         studentCode,
         rollNumber: roll,
         fullName: input.fullName.trim(),
@@ -847,14 +850,26 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             s.sessionId === target.sessionId &&
             s.classId === (patch.classId ?? target.classId) &&
             s.rollNumber.toLowerCase() === patch.rollNumber!.trim().toLowerCase() &&
-            s.status !== 'archived'
+            !isArchivedStudent(s)
         );
         if (dup) {
           return { ok: false, error: `Roll number "${patch.rollNumber}" is already assigned in this class.` };
         }
       }
       const prevSnapshot = db;
-      const updated: Student = { ...target, ...patch, updatedAt: new Date().toISOString() };
+      const now = new Date().toISOString();
+      const nextArchivedAt =
+        patch.status === 'archived'
+          ? target.archivedAt || now
+          : patch.status === 'active'
+            ? null
+            : target.archivedAt;
+      const updated: Student = {
+        ...target,
+        ...patch,
+        archivedAt: nextArchivedAt,
+        updatedAt: now,
+      };
 
       // Immediate idempotent auto-collection post when switching/saving a student in 'auto' mode
       const currentIstMonth = getCurrentKolkataMonthKey();
@@ -968,46 +983,60 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           s.sessionId === student.sessionId &&
           s.classId === targetClassId &&
           s.rollNumber.toLowerCase() === newRollNumber.trim().toLowerCase() &&
-          s.status !== 'archived'
+          !isArchivedStudent(s)
       );
       if (dup) {
         return { ok: false, error: `Roll number "${newRollNumber}" already exists in the destination class.` };
       }
+      const prevSnapshot = db;
+      const updatedStudent: Student = {
+        ...student,
+        classId: targetClassId,
+        rollNumber: newRollNumber.trim(),
+        updatedAt: new Date().toISOString(),
+      };
       setDb((prev) => ({
         ...prev,
-        students: prev.students.map((s) =>
-          s.id === studentId
-            ? {
-                ...s,
-                classId: targetClassId,
-                rollNumber: newRollNumber.trim(),
-                updatedAt: new Date().toISOString(),
-              }
-            : s
-        ),
+        students: prev.students.map((s) => (s.id === studentId ? updatedStudent : s)),
         auditLogs: appendAudit(prev.auditLogs, 'TRANSFER_STUDENT', 'student', studentId, {
           fromClassId: student.classId,
           toClassId: targetClassId,
           newRollNumber,
         }),
       }));
-      notify('success', 'Student transferred', 'Class rankings updated automatically for both classes.');
+      if (isSupabaseConfigured) {
+        const targetMaktabId = updatedStudent.maktabId || activeMaktabId || assignedMaktabId || null;
+        runLiveSync(
+          prevSnapshot,
+          () => liveSync.upsertStudent(updatedStudent, 'TRANSFER_STUDENT', undefined, undefined, targetMaktabId),
+          'Transfer student'
+        );
+      } else {
+        notify('success', 'Student transferred', 'Class rankings updated automatically for both classes.');
+      }
       return { ok: true };
     },
-    [db.students, notify]
+    [db, activeMaktabId, assignedMaktabId, notify, runLiveSync]
   );
 
   const archiveStudent = useCallback(
     (studentId: string) => {
       const target = db.students.find((s) => s.id === studentId);
-      const nextStatus = target?.status === 'archived' ? 'active' : 'archived';
+      if (!target) return;
+      const nextStatus = isArchivedStudent(target) ? 'active' : 'archived';
+      const now = new Date().toISOString();
+      const updated: Student = {
+        ...target,
+        status: nextStatus,
+        archived: nextStatus === 'archived',
+        isArchived: nextStatus === 'archived',
+        archivedAt: nextStatus === 'archived' ? now : null,
+        updatedAt: now,
+      };
+      const prevSnapshot = db;
       setDb((prev) => ({
         ...prev,
-        students: prev.students.map((s) =>
-          s.id === studentId
-            ? { ...s, status: s.status === 'archived' ? 'active' : 'archived', updatedAt: new Date().toISOString() }
-            : s
-        ),
+        students: prev.students.map((s) => (s.id === studentId ? updated : s)),
         auditLogs: appendAudit(
           prev.auditLogs,
           nextStatus === 'archived' ? 'STUDENT_ARCHIVED' : 'STUDENT_RESTORED',
@@ -1015,9 +1044,25 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           studentId
         ),
       }));
-      notify('info', nextStatus === 'archived' ? 'Student archived' : 'Student restored');
+      if (isSupabaseConfigured) {
+        const targetMaktabId = updated.maktabId || activeMaktabId || assignedMaktabId || null;
+        runLiveSync(
+          prevSnapshot,
+          () =>
+            liveSync.upsertStudent(
+              updated,
+              nextStatus === 'archived' ? 'STUDENT_ARCHIVED' : 'STUDENT_RESTORED',
+              undefined,
+              undefined,
+              targetMaktabId
+            ),
+          nextStatus === 'archived' ? 'Archive student' : 'Restore student'
+        );
+      } else {
+        notify('info', nextStatus === 'archived' ? 'Student archived' : 'Student restored');
+      }
     },
-    [db.students, notify]
+    [db, activeMaktabId, assignedMaktabId, notify, runLiveSync]
   );
 
   const deleteStudent = useCallback(
@@ -1037,6 +1082,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ok: false, error: guard.reason || 'Cannot delete student with linked records.' };
       }
 
+      const prevSnapshot = db;
       setDb((prev) => ({
         ...prev,
         students: prev.students.filter((s) => s.id !== studentId),
@@ -1046,10 +1092,19 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           studentCode: target.studentCode,
         }),
       }));
-      notify('success', 'Student deleted', `"${target.fullName}" removed permanently.`);
+      if (isSupabaseConfigured) {
+        const targetMaktabId = target.maktabId || activeMaktabId || assignedMaktabId || null;
+        runLiveSync(
+          prevSnapshot,
+          () => liveSync.deleteStudent(target, undefined, targetMaktabId),
+          'Delete student'
+        );
+      } else {
+        notify('success', 'Student deleted', `"${target.fullName}" removed permanently.`);
+      }
       return { ok: true };
     },
-    [db, notify]
+    [db, activeMaktabId, assignedMaktabId, notify, runLiveSync]
   );
 
   const addAttendancePeriod = useCallback(
@@ -1644,7 +1699,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
 
       const candidates = db.students
-        .filter((s) => s.sessionId === currentSession?.id)
+        .filter((s) => s.sessionId === currentSession?.id && !isArchivedStudent(s))
         .map((s) => {
           const cls = db.classes.find((c) => c.id === s.classId);
           const acc = db.feeAccounts.find((f) => f.sessionId === s.sessionId && f.studentId === s.id);
@@ -1655,7 +1710,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             autoStartMonth: s.autoStartMonth || targetMonth,
             autoDeductDay: s.autoDeductDay ?? 1,
             monthlyFeeAmount: s.monthlyFeeAmount ?? acc?.totalApplicableFee ?? cls?.defaultFee ?? currentSession.defaultAnnualFee,
-            isActive: s.status === 'active',
+            isActive: isActiveRosterStudent(s) && s.status !== 'inactive',
           };
         });
 

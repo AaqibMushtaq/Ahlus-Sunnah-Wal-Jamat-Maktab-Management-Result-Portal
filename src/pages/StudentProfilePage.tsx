@@ -35,6 +35,7 @@ import {
   getMonthDateBounds,
   getNextMonthKey,
   getStudentDeleteGuard,
+  isArchivedStudent,
   isClassArchived,
   sortClassesNaturally,
   type ExamAttendanceMonth,
@@ -390,7 +391,7 @@ export const StudentProfilePage: React.FC = () => {
     setEditAddress(student.guardianAddress || '');
     setEditQuranProgress(student.quranProgress || '');
     setEditNotes(student.notes || '');
-    setEditStatus(student.status === 'archived' ? 'archived' : 'active');
+    setEditStatus(isArchivedStudent(student) ? 'archived' : 'active');
     setEditError('');
     setEditModalOpen(true);
   };
@@ -477,8 +478,8 @@ export const StudentProfilePage: React.FC = () => {
             }}
             className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-sm font-semibold text-red-700 hover:bg-red-100 transition"
           >
-            {student.status === 'archived' ? <RotateCcw className="h-4 w-4" /> : <Archive className="h-4 w-4" />}
-            {student.status === 'archived' ? 'Restore / Delete' : 'Archive / Delete'}
+            {isArchivedStudent(student) ? <RotateCcw className="h-4 w-4" /> : <Archive className="h-4 w-4" />}
+            {isArchivedStudent(student) ? 'Restore / Delete' : 'Archive / Delete'}
           </button>
           <Link
             to={
@@ -558,13 +559,20 @@ export const StudentProfilePage: React.FC = () => {
             • Roll #{student.rollNumber} • <span className="font-mono text-xs">{student.studentCode}</span>
           </p>
           <div className="mt-3 flex flex-wrap justify-center sm:justify-start gap-2">
-            <Badge variant={student.status === 'active' ? 'green' : 'slate'}>{student.status}</Badge>
+            <Badge variant={isArchivedStudent(student) ? 'slate' : student.status === 'active' ? 'green' : 'gold'}>
+              {isArchivedStudent(student) ? 'archived' : student.status}
+            </Badge>
             {result && <FeeStatusBadge status={result.fee.status} />}
             <Badge variant="navy">{sessionObj?.name}</Badge>
             <Badge variant={student.feePaymentMode === 'auto' ? 'green' : 'gold'}>
               {student.feePaymentMode === 'auto' ? 'Auto-Collect' : 'Monthly Base'}
             </Badge>
           </div>
+          {isArchivedStudent(student) && (
+            <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-900">
+              This student is <strong>archived</strong> and excluded from active rosters, fee KPIs, attendance sheets, and merit rankings. Use <strong>Restore / Delete</strong> to restore them.
+            </div>
+          )}
         </div>
       </div>
 
@@ -1735,8 +1743,8 @@ export const StudentProfilePage: React.FC = () => {
               }}
               className="btn-primary"
             >
-              {student.status === 'archived' ? <RotateCcw className="h-4 w-4" /> : <Archive className="h-4 w-4" />}
-              {student.status === 'archived' ? 'Restore Student' : 'Archive Student'}
+              {isArchivedStudent(student) ? <RotateCcw className="h-4 w-4" /> : <Archive className="h-4 w-4" />}
+              {isArchivedStudent(student) ? 'Restore Student' : 'Archive Student'}
             </button>
             {deleteGuard.canHardDelete && (
               <button

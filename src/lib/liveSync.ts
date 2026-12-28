@@ -15,6 +15,7 @@ import type {
 } from '@/types/database';
 import {
   dataUrlToFile,
+  deleteStudentSupabase,
   fetchServerMeritRankings,
   insertAuditLogSupabase,
   insertFeePaymentSupabase,
@@ -156,16 +157,45 @@ export const liveSync = {
       action,
       'student',
       student.id,
-      { name: student.fullName, code: student.studentCode },
+      { name: student.fullName, code: student.studentCode, status: student.status },
       client,
       maktabId
     );
+    let warning = auditRes.ok ? undefined : `Audit log failed: ${auditRes.error}`;
+    if (
+      (action === 'STUDENT_ARCHIVED' || action === 'STUDENT_RESTORED' || action === 'TRANSFER_STUDENT') &&
+      student.sessionId
+    ) {
+      const rankRes = await fetchServerMeritRankings(student.sessionId, undefined, client);
+      if (!rankRes.ok) {
+        warning = warning
+          ? `${warning}; Rankings refresh failed: ${rankRes.error}`
+          : `Rankings refresh failed: ${rankRes.error}`;
+      }
+    }
     return {
       ok: true,
       data: { photoStoragePath },
-      auditWarning: auditRes.ok ? undefined : `Audit log failed: ${auditRes.error}`,
+      auditWarning: warning,
     };
   },
+
+  deleteStudent: (
+    student: Pick<Student, 'id' | 'sessionId' | 'fullName' | 'studentCode'>,
+    client?: SupabaseClient,
+    maktabId?: string | null
+  ) =>
+    runWriteWithAudit(() => deleteStudentSupabase(student.id, client, maktabId), {
+      audit: {
+        action: 'STUDENT_DELETED',
+        entityType: 'student',
+        entityId: student.id,
+        details: { studentName: student.fullName, studentCode: student.studentCode },
+      },
+      refreshRankingsSessionId: student.sessionId,
+      client,
+      maktabId,
+    }),
 
   upsertAttendancePeriod: (period: AttendancePeriod, action: string, client?: SupabaseClient, maktabId?: string | null) =>
     runWriteWithAudit(() => upsertAttendancePeriodSupabase(period, client, maktabId), {

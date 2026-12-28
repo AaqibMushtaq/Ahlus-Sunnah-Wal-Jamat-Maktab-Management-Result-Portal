@@ -16,7 +16,7 @@ import { usePortal } from '@/context/PortalContext';
 import { Modal } from '@/components/ui/Modal';
 import { Badge, FeeStatusBadge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/StatCard';
-import { isClassArchived, sortClassesNaturally } from '@/lib/maktabModel';
+import { isArchivedStudent, isClassArchived, sortClassesNaturally } from '@/lib/maktabModel';
 import { formatDate } from '@/lib/utils';
 import type { Student } from '@/types/database';
 
@@ -79,8 +79,8 @@ export const StudentsPage: React.FC = () => {
     return db.students
       .filter((s) => s.sessionId === currentSession?.id)
       .filter((s) => {
-        if (statusFilter === 'active') return s.status !== 'archived';
-        if (statusFilter === 'archived') return s.status === 'archived';
+        if (statusFilter === 'active') return !isArchivedStudent(s);
+        if (statusFilter === 'archived') return isArchivedStudent(s);
         return true;
       })
       .filter((s) => (classFilter === 'all' ? true : s.classId === classFilter))
@@ -103,7 +103,13 @@ export const StudentsPage: React.FC = () => {
     const defaultClass = activeClasses[0];
     setFullName('');
     setFatherName('');
-    setRollNumber(String(db.students.filter((s) => s.classId === defaultClass?.id && s.sessionId === currentSession?.id).length + 1));
+    setRollNumber(
+      String(
+        db.students.filter(
+          (s) => s.classId === defaultClass?.id && s.sessionId === currentSession?.id && !isArchivedStudent(s)
+        ).length + 1
+      )
+    );
     setClassId(defaultClass?.id || '');
     setAdmissionDate(new Date().toISOString().slice(0, 10));
     setQuranProgress('');
@@ -281,9 +287,12 @@ export const StudentsPage: React.FC = () => {
                         )}
                       </div>
                       <div className="min-w-0">
-                        <Link to={`/students/${s.id}`} className="text-sm font-bold text-navy-900 truncate block hover:text-gold-600">
-                          {s.fullName}
-                        </Link>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <Link to={`/students/${s.id}`} className="text-sm font-bold text-navy-900 truncate hover:text-gold-600">
+                            {s.fullName}
+                          </Link>
+                          {isArchivedStudent(s) && <Badge variant="slate">Archived</Badge>}
+                        </div>
                         <p className="text-xs text-navy-500 truncate">S/O {s.fatherName}</p>
                         <p className="text-[11px] font-semibold text-navy-600 mt-0.5">
                           Roll #{s.rollNumber} · <span className="font-mono text-navy-400">{s.studentCode}</span>
@@ -342,7 +351,7 @@ export const StudentsPage: React.FC = () => {
                     <button
                       onClick={() => archiveStudent(s.id)}
                       className="rounded-lg p-1.5 text-navy-600 hover:bg-red-50 hover:text-red-700"
-                      title={s.status === 'archived' ? 'Restore' : 'Archive'}
+                      title={isArchivedStudent(s) ? 'Restore' : 'Archive'}
                     >
                       <Archive className="h-4 w-4" />
                     </button>
@@ -384,9 +393,12 @@ export const StudentsPage: React.FC = () => {
                             )}
                           </div>
                           <div className="min-w-0">
-                            <Link to={`/students/${s.id}`} className="font-bold text-navy-900 truncate block hover:text-gold-600">
-                              {s.fullName}
-                            </Link>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <Link to={`/students/${s.id}`} className="font-bold text-navy-900 truncate hover:text-gold-600">
+                                {s.fullName}
+                              </Link>
+                              {isArchivedStudent(s) && <Badge variant="slate">Archived</Badge>}
+                            </div>
                             <p className="text-xs text-navy-500 truncate">S/O {s.fatherName}</p>
                           </div>
                         </div>
@@ -441,7 +453,7 @@ export const StudentsPage: React.FC = () => {
                           <button
                             onClick={() => archiveStudent(s.id)}
                             className="rounded-lg p-1.5 text-navy-600 hover:bg-red-50 hover:text-red-700"
-                            title={s.status === 'archived' ? 'Restore' : 'Archive'}
+                            title={isArchivedStudent(s) ? 'Restore' : 'Archive'}
                           >
                             <Archive className="h-4 w-4" />
                           </button>
@@ -516,6 +528,13 @@ export const StudentsPage: React.FC = () => {
                   if (!editing) {
                     const cls = activeClasses.find((c) => c.id === id);
                     if (cls) setApplicableFee(String(cls.defaultFee));
+                    setRollNumber(
+                      String(
+                        db.students.filter(
+                          (s) => s.classId === id && s.sessionId === currentSession?.id && !isArchivedStudent(s)
+                        ).length + 1
+                      )
+                    );
                   }
                 }}
                 className="input"

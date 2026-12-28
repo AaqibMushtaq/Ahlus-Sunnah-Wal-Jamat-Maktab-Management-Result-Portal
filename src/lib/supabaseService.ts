@@ -801,6 +801,22 @@ export async function upsertStudentSupabase(
   return error ? { ok: false, error: formatPostgresConflictError(error) } : { ok: true };
 }
 
+export async function deleteStudentSupabase(
+  studentId: string,
+  clientOverride?: SupabaseClient,
+  maktabId?: string | null
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  let query = client.from('students').delete().eq('id', studentId);
+  const cleanMaktab = maktabId?.trim() || null;
+  if (cleanMaktab && isValidUuid(cleanMaktab)) {
+    query = query.eq('maktab_id', cleanMaktab);
+  }
+  const { error } = await query;
+  return error ? { ok: false, error: formatPostgresConflictError(error) } : { ok: true };
+}
+
 export async function upsertAttendancePeriodSupabase(
   period: AttendancePeriod,
   clientOverride?: SupabaseClient,

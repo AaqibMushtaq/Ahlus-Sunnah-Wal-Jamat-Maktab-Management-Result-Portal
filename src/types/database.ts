@@ -107,6 +107,10 @@ export interface Student {
   guardianAddress?: string;
   notes?: string;
   status: StudentStatus;
+  archived?: boolean;
+  isArchived?: boolean;
+  archivedAt?: string | null;
+  deletedAt?: string | null;
   photoDataUrl?: string | null; // Used in local mode or signed URL cache
   photoStoragePath?: string | null;
   // Fee plan fields (Migration 005/006)

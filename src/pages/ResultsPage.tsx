@@ -9,6 +9,7 @@ import { downloadClassResultsPdf } from '@/lib/pdfExport';
 import {
   DEFAULT_DEENIYAAT_FIELDS,
   DEFAULT_QURAN_FIELDS,
+  isActiveRosterStudent,
   isClassArchived,
   sortClassesNaturally,
   validateExamFieldTemplate,
@@ -37,7 +38,7 @@ export const ResultsPage: React.FC = () => {
   const archivedWithStudents = useMemo(() => {
     const studentClassIds = new Set(
       db.students
-        .filter((s) => s.sessionId === currentSession?.id && s.status !== 'archived')
+        .filter((s) => s.sessionId === currentSession?.id && isActiveRosterStudent(s))
         .map((s) => s.classId)
     );
     return sortClassesNaturally(

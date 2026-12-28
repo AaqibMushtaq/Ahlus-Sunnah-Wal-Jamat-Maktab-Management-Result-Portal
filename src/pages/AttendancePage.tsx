@@ -10,7 +10,7 @@ import {
 import { Modal } from '@/components/ui/Modal';
 import { Badge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/StatCard';
-import { isClassArchived, sortClassesNaturally } from '@/lib/maktabModel';
+import { isActiveRosterStudent, isClassArchived, sortClassesNaturally } from '@/lib/maktabModel';
 import { formatDate, formatNumber } from '@/lib/utils';
 
 export const AttendancePage: React.FC = () => {
@@ -65,7 +65,7 @@ export const AttendancePage: React.FC = () => {
           (s) =>
             s.sessionId === currentSession?.id &&
             s.classId === selectedClassId &&
-            s.status !== 'archived'
+            isActiveRosterStudent(s)
         )
         .sort((a, b) => a.rollNumber.localeCompare(b.rollNumber, undefined, { numeric: true })),
     [db.students, currentSession, selectedClassId]

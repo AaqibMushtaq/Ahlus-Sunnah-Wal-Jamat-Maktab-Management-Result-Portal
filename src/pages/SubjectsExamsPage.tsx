@@ -14,7 +14,7 @@ import { getApplicableSubjects } from '@/lib/calculations';
 import { Modal } from '@/components/ui/Modal';
 import { Badge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/StatCard';
-import { isClassArchived, sortClassesNaturally } from '@/lib/maktabModel';
+import { isActiveRosterStudent, isClassArchived, sortClassesNaturally } from '@/lib/maktabModel';
 import { formatNumber } from '@/lib/utils';
 import type { Subject } from '@/types/database';
 
@@ -71,7 +71,7 @@ export const SubjectsExamsPage: React.FC = () => {
           (s) =>
             s.sessionId === currentSession?.id &&
             s.classId === selectedClassId &&
-            s.status !== 'archived'
+            isActiveRosterStudent(s)
         )
         .sort((a, b) => a.rollNumber.localeCompare(b.rollNumber, undefined, { numeric: true })),
     [db.students, currentSession, selectedClassId]

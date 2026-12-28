@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { usePortal } from '@/context/PortalContext';
 import { AccessRestricted } from '@/components/auth/AccessRestricted';
-import { computeSuperAdminRollup } from '@/lib/maktabModel';
+import { computeSuperAdminRollup, isArchivedStudent } from '@/lib/maktabModel';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import {
   computeMaktabAccountKpis,
@@ -141,7 +141,7 @@ export const SuperAdminPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, []);
+  }, [db.students]);
 
   const accountKpis = useMemo(() => computeMaktabAccountKpis(accounts), [accounts]);
 
@@ -322,6 +322,23 @@ export const SuperAdminPage: React.FC = () => {
   const allResults = useMemo(() => getAllSessionResults(), [getAllSessionResults]);
   const pendingRequests = db.pendingRequests ?? [];
 
+  // Single source of truth across ALL Maktabs & sessions (overlay local db.students changes immediately)
+  const sourceStudents = useMemo(() => {
+    if (!globalStudents) return db.students;
+    const localById = new Map(db.students.map((s) => [s.id, s]));
+    const merged = globalStudents.map((s) => localById.get(s.id) ?? s);
+    const seen = new Set(merged.map((s) => s.id));
+    for (const s of db.students) {
+      if (!seen.has(s.id)) merged.push(s);
+    }
+    return merged;
+  }, [globalStudents, db.students]);
+
+  const activeStudentsCount = useMemo(
+    () => sourceStudents.filter((s) => !isArchivedStudent(s)).length,
+    [sourceStudents]
+  );
+
   const totals = useMemo(() => {
     const manualCollected = db.feePayments
       .filter((p) => p.entrySource !== 'auto_deduct')
@@ -335,22 +352,38 @@ export const SuperAdminPage: React.FC = () => {
       maktabs,
       pendingRequests,
       overviewStats,
-      fallbackStudentsCount: allResults.length,
+      fallbackStudentsCount: activeStudentsCount,
       fallbackClassesCount: db.classes.filter((c) => !c.isArchived).length,
       fallbackManualCollected: manualCollected,
       fallbackAutoCollected: autoCollected,
       fallbackPendingDues: pendingDues,
     });
-  }, [maktabs, pendingRequests, overviewStats, allResults, db.feePayments, db.classes]);
+  }, [maktabs, pendingRequests, overviewStats, activeStudentsCount, allResults, db.feePayments, db.classes]);
 
-  // Single source of truth across ALL Maktabs & sessions (never scoped down to activeMaktabId!)
-  const sourceStudents = globalStudents ?? db.students;
+  const { perMaktabStudentCounts, perMaktabArchivedCounts } = useMemo(() => {
+    const active: Record<string, number> = {};
+    const archived: Record<string, number> = {};
+    for (const m of maktabs) {
+      active[m.id] = 0;
+      archived[m.id] = 0;
+    }
+    for (const st of sourceStudents) {
+      if (!st.maktabId) continue;
+      if (isArchivedStudent(st)) {
+        archived[st.maktabId] = (archived[st.maktabId] ?? 0) + 1;
+      } else {
+        active[st.maktabId] = (active[st.maktabId] ?? 0) + 1;
+      }
+    }
+    return { perMaktabStudentCounts: active, perMaktabArchivedCounts: archived };
+  }, [maktabs, sourceStudents]);
+
   const allStudentsRows = useMemo(() => {
     const resultByStudentId = new Map(allResults.map((r) => [r.student.id, r]));
     const classById = new Map(db.classes.map((c) => [c.id, c]));
     const maktabById = new Map(maktabs.map((m) => [m.id, m]));
     return sourceStudents
-      .filter((s) => (includeArchivedStudents ? true : s.status !== 'archived'))
+      .filter((s) => (includeArchivedStudents ? true : !isArchivedStudent(s)))
       .map((student) => {
         const res = resultByStudentId.get(student.id);
         const cls = classById.get(student.classId);
@@ -364,16 +397,6 @@ export const SuperAdminPage: React.FC = () => {
         };
       });
   }, [sourceStudents, db.classes, globalClassNames, maktabs, allResults, includeArchivedStudents]);
-
-  const perMaktabStudentCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const m of maktabs) counts[m.id] = 0;
-    for (const row of allStudentsRows) {
-      const mId = row.student.maktabId;
-      if (mId) counts[mId] = (counts[mId] ?? 0) + 1;
-    }
-    return counts;
-  }, [maktabs, allStudentsRows]);
 
   const filteredStudents = useMemo(() => {
     const q = studentSearch.trim().toLowerCase();
@@ -509,7 +532,7 @@ export const SuperAdminPage: React.FC = () => {
         {[
           { id: 'maktabs', label: `Maktabs (${maktabs.length})` },
           { id: 'accounts', label: `Maktab Accounts & Credentials (${accounts.length})` },
-          { id: 'students', label: `Students Across Maktabs (${allStudentsRows.length})` },
+          { id: 'students', label: `Students Across Maktabs (${activeStudentsCount})` },
           { id: 'approvals', label: `Approvals & Requests (${totals.pendingUsers})` },
           { id: 'audit', label: `Global Audit Log (${db.auditLogs.length})` },
         ].map((t) => (
@@ -554,6 +577,11 @@ export const SuperAdminPage: React.FC = () => {
                       <td className="px-3 py-3.5 text-navy-700 whitespace-nowrap">{m.area || 'Khrew'}</td>
                       <td className="px-3 py-3.5 text-center font-bold text-navy-900 whitespace-nowrap">
                         {perMaktabStudentCounts[m.id] ?? 0}
+                        {(perMaktabArchivedCounts[m.id] ?? 0) > 0 && (
+                          <span className="ml-1 text-[11px] font-medium text-navy-400">
+                            (+{perMaktabArchivedCounts[m.id]} arch.)
+                          </span>
+                        )}
                       </td>
                       <td className="px-3 py-3.5 text-center font-semibold text-navy-700 whitespace-nowrap">
                         {rowStats?.classCount ?? 0}
@@ -764,7 +792,10 @@ export const SuperAdminPage: React.FC = () => {
                     {filteredStudents.map((r) => (
                       <tr key={r.student.id} className="hover:bg-cream-50/70">
                         <td className="px-4 py-3">
-                          <p className="font-bold text-navy-900">{r.student.fullName}</p>
+                          <div className="flex items-center gap-1.5">
+                            <p className="font-bold text-navy-900">{r.student.fullName}</p>
+                            {isArchivedStudent(r.student) && <Badge variant="slate">Archived</Badge>}
+                          </div>
                           <p className="text-xs text-navy-500">S/O {r.student.fatherName} • {r.student.studentCode}</p>
                         </td>
                         <td className="px-3 py-3 text-xs font-semibold text-navy-700 whitespace-nowrap">{r.maktabName}</td>

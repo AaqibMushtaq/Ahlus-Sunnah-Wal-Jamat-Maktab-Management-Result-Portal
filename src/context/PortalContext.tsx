@@ -31,6 +31,7 @@ import {
   validatePresentDays,
 } from '@/lib/calculations';
 import { DEFAULT_KHREW_MAKTABS, UMBRELLA_NAME, buildAttendancePeriod, createInitialDatabase } from '@/lib/seedData';
+import { mergeExamResultRecords } from '@/lib/examEntry';
 import {
   applySavedExamResultsToClassResults,
   canSwitchActiveMaktab,
@@ -151,6 +152,9 @@ interface PortalContextValue {
 
   // Unified 300-Mark Exam Results & Custom Field Template
   upsertExamResult: (record: SavedExamResultRecord) => void;
+  batchUpsertExamResults: (
+    records: SavedExamResultRecord[]
+  ) => Promise<{ ok: boolean; savedCount: number; error?: string }>;
   publishExamResult: (id: string) => void;
   deleteExamResult: (id: string) => void;
   updateExamFieldTemplate: (template: SavedExamFieldTemplate) => void;
@@ -1874,12 +1878,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const upsertExamResult = useCallback(
     (record: SavedExamResultRecord) => {
+      const studentObj = db.students.find((s) => s.id === record.studentId);
+      const targetMaktabId = studentObj?.maktabId || activeMaktabId || assignedMaktabId || null;
+      const prevSnapshot = db;
       setDb((prev) => {
-        const list = prev.examResults ?? [];
-        const exists = list.some((r) => r.id === record.id);
-        const nextList = exists
-          ? list.map((r) => (r.id === record.id ? record : r))
-          : [record, ...list];
+        const nextList = mergeExamResultRecords(prev.examResults ?? [], [record], false);
         return {
           ...prev,
           examResults: nextList,
@@ -1890,17 +1893,87 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }),
         };
       });
+      if (isSupabaseConfigured) {
+        runLiveSync(
+          prevSnapshot,
+          () => liveSync.upsertSavedExamResult(record, undefined, targetMaktabId),
+          'Save exam result'
+        );
+      }
       notify(
         'success',
         `Exam Result Saved (${record.examStatus.toUpperCase()})`,
         `${record.grandObtained.toFixed(2)} / ${record.grandMax} (${record.percentage.toFixed(2)}%) synced to Results.`
       );
     },
-    [notify]
+    [db, activeMaktabId, assignedMaktabId, notify, runLiveSync]
+  );
+
+  const batchUpsertExamResults = useCallback(
+    async (
+      records: SavedExamResultRecord[]
+    ): Promise<{ ok: boolean; savedCount: number; error?: string }> => {
+      if (records.length === 0) {
+        return { ok: false, savedCount: 0, error: 'Enter marks for at least one student.' };
+      }
+
+      const prevSnapshot = db;
+      setDb((prev) => ({
+        ...prev,
+        examResults: mergeExamResultRecords(prev.examResults ?? [], records, true),
+        auditLogs: appendAudit(prev.auditLogs, 'BATCH_UPSERT_EXAM_RESULTS', 'exam_result', records[0].classId, {
+          savedCount: records.length,
+          examType: records[0].examType,
+          classId: records[0].classId,
+        }),
+      }));
+
+      if (!isSupabaseConfigured) {
+        notify(
+          'success',
+          'All Marks Saved',
+          `${records.length} student exam record(s) updated across Results & Merit List.`
+        );
+        return { ok: true, savedCount: records.length };
+      }
+
+      const items = records.map((record) => {
+        const studentObj = prevSnapshot.students.find((s) => s.id === record.studentId);
+        return {
+          record,
+          maktabId: studentObj?.maktabId || activeMaktabId || assignedMaktabId || '',
+        };
+      });
+
+      const auditMaktabId = activeMaktabId || items[0]?.maktabId || assignedMaktabId || null;
+      const syncRes = await liveSync.batchUpsertSavedExamResults(items, auditMaktabId);
+
+      if (!syncRes.ok) {
+        setDb(prevSnapshot);
+        notify('error', 'Batch Save Failed (rolled back)', syncRes.error || 'Could not save marks to Supabase.');
+        return { ok: false, savedCount: 0, error: syncRes.error || 'Could not save marks to Supabase.' };
+      }
+
+      if (syncRes.auditWarning) {
+        notify('warning', `Saved ${records.length} student marks with warning`, syncRes.auditWarning);
+      } else {
+        notify(
+          'success',
+          'All Marks Saved',
+          `${records.length} student exam record(s) persisted and synced to Results & Merit List.`
+        );
+      }
+      return { ok: true, savedCount: records.length };
+    },
+    [db, activeMaktabId, assignedMaktabId, notify]
   );
 
   const publishExamResult = useCallback(
     (id: string) => {
+      const existing = (db.examResults ?? []).find((r) => r.id === id);
+      const studentObj = existing ? db.students.find((s) => s.id === existing.studentId) : undefined;
+      const targetMaktabId = studentObj?.maktabId || activeMaktabId || assignedMaktabId || null;
+      const prevSnapshot = db;
       setDb((prev) => ({
         ...prev,
         examResults: (prev.examResults ?? []).map((r) =>
@@ -1908,33 +1981,63 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ),
         auditLogs: appendAudit(prev.auditLogs, 'PUBLISH_EXAM_RESULT', 'exam_result', id),
       }));
-      notify('success', 'Exam Published', 'Official merit ranking updated.');
+      if (isSupabaseConfigured && existing) {
+        runLiveSync(
+          prevSnapshot,
+          () => liveSync.publishExamResult(id, existing.sessionId, undefined, targetMaktabId),
+          'Publish exam'
+        );
+      } else {
+        notify('success', 'Exam Published', 'Official merit ranking updated.');
+      }
     },
-    [notify]
+    [db, activeMaktabId, assignedMaktabId, notify, runLiveSync]
   );
 
   const deleteExamResult = useCallback(
     (id: string) => {
+      const existing = (db.examResults ?? []).find((r) => r.id === id);
+      const studentObj = existing ? db.students.find((s) => s.id === existing.studentId) : undefined;
+      const targetMaktabId = studentObj?.maktabId || activeMaktabId || assignedMaktabId || null;
+      const prevSnapshot = db;
       setDb((prev) => ({
         ...prev,
         examResults: (prev.examResults ?? []).filter((r) => r.id !== id),
         auditLogs: appendAudit(prev.auditLogs, 'DELETE_EXAM_RESULT', 'exam_result', id),
       }));
-      notify('info', 'Exam result deleted');
+      if (isSupabaseConfigured && existing) {
+        runLiveSync(
+          prevSnapshot,
+          () => liveSync.deleteExamResult(id, existing.sessionId, undefined, targetMaktabId),
+          'Delete exam'
+        );
+      } else {
+        notify('info', 'Exam result deleted');
+      }
     },
-    [notify]
+    [db, activeMaktabId, assignedMaktabId, notify, runLiveSync]
   );
 
   const updateExamFieldTemplate = useCallback(
     (template: SavedExamFieldTemplate) => {
+      const targetMaktabId = activeMaktabId || assignedMaktabId || null;
+      const prevSnapshot = db;
       setDb((prev) => ({
         ...prev,
         examFieldTemplate: template,
         auditLogs: appendAudit(prev.auditLogs, 'UPDATE_EXAM_FIELDS', 'exam_field_template', 'default'),
       }));
-      notify('success', 'Exam fields updated', 'Template synced to Student Profile & Results.');
+      if (isSupabaseConfigured && targetMaktabId && isValidUuid(targetMaktabId)) {
+        runLiveSync(
+          prevSnapshot,
+          () => liveSync.upsertExamFieldTemplate(template, undefined, targetMaktabId),
+          'Update exam fields'
+        );
+      } else {
+        notify('success', 'Exam fields updated', 'Template synced to Student Profile & Results.');
+      }
     },
-    [notify]
+    [db, activeMaktabId, assignedMaktabId, notify, runLiveSync]
   );
 
   const value = useMemo<PortalContextValue>(
@@ -1992,6 +2095,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       revokeFeeWaiver,
       syncIncomingAutoCollections,
       upsertExamResult,
+      batchUpsertExamResults,
       publishExamResult,
       deleteExamResult,
       updateExamFieldTemplate,
@@ -2050,6 +2154,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       revokeFeeWaiver,
       syncIncomingAutoCollections,
       upsertExamResult,
+      batchUpsertExamResults,
       publishExamResult,
       deleteExamResult,
       updateExamFieldTemplate,

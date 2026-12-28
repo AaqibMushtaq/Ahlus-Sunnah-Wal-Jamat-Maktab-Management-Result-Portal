@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, BookOpen, Printer, Save, Users, Award } from 'lucide-react';
 import { usePortal } from '@/context/PortalContext';
+import { BatchExamMarksModal } from '@/components/exams/BatchExamMarksModal';
 import { Badge, FeeStatusBadge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/StatCard';
 import { UMBRELLA_NAME } from '@/lib/seedData';
@@ -17,6 +18,7 @@ export const ClassDetailPage: React.FC = () => {
   const [quranSyllabus, setQuranSyllabus] = useState('');
   const [deeniyaatSyllabus, setDeeniyaatSyllabus] = useState('');
   const [notes, setNotes] = useState('');
+  const [batchMarksOpen, setBatchMarksOpen] = useState(false);
 
   const maktabClass = db.classes.find((c) => c.id === classId);
   const classResults = useMemo(
@@ -57,9 +59,14 @@ export const ClassDetailPage: React.FC = () => {
             <h2 className="text-2xl font-extrabold text-navy-900">{maktabClass.name}</h2>
           </div>
         </div>
-        <button onClick={() => window.print()} className="btn-primary">
-          <Printer className="h-4 w-4" /> Print Class Sheet
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => setBatchMarksOpen(true)} className="btn-gold">
+            <Award className="h-4 w-4" /> Add Exam Marks for All Students
+          </button>
+          <button onClick={() => window.print()} className="btn-primary">
+            <Printer className="h-4 w-4" /> Print Class Sheet
+          </button>
+        </div>
       </div>
 
       {/* Print Header */}
@@ -218,6 +225,12 @@ export const ClassDetailPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      <BatchExamMarksModal
+        open={batchMarksOpen}
+        onClose={() => setBatchMarksOpen(false)}
+        initialClassId={maktabClass.id}
+      />
     </div>
   );
 };

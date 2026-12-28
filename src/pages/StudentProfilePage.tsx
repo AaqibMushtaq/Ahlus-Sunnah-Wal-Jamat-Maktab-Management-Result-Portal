@@ -23,6 +23,12 @@ import {
 import { usePortal } from '@/context/PortalContext';
 import { Badge, FeeStatusBadge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
+import { SingleStudentExamModal } from '@/components/exams/SingleStudentExamModal';
+import {
+  getMaktabBadgeMeta,
+  getStudentInitials,
+  resolveStudentMaktab,
+} from '@/lib/studentDirectory';
 import {
   DEFAULT_DEENIYAAT_FIELDS,
   DEFAULT_QURAN_FIELDS,
@@ -73,6 +79,8 @@ export const StudentProfilePage: React.FC = () => {
   const {
     db,
     currentSession,
+    activeMaktab,
+    assignedMaktabId,
     getClassResults,
     updateStudent,
     archiveStudent,
@@ -143,6 +151,8 @@ export const StudentProfilePage: React.FC = () => {
 
   // Edit Details Modal state
   const [editModalOpen, setEditModalOpen] = useState(false);
+  const [quickExamModalOpen, setQuickExamModalOpen] = useState(false);
+  const [quickExamSlot, setQuickExamSlot] = useState<ExamType>('monthly');
   const [editFullName, setEditFullName] = useState('');
   const [editFatherName, setEditFatherName] = useState('');
   const [editClassId, setEditClassId] = useState('');
@@ -456,19 +466,43 @@ export const StudentProfilePage: React.FC = () => {
   const statusPillVariant = (st?: ExamStatus) =>
     st === 'published' ? 'green' : st === 'draft' ? 'gold' : 'amber';
 
+  const statusPillLabel = (st?: ExamStatus) =>
+    st === 'published' ? 'Recorded' : st === 'draft' ? 'Draft' : 'Pending';
+
+  const studentMaktab = resolveStudentMaktab(
+    student,
+    db.maktabs ?? [],
+    activeMaktab,
+    assignedMaktabId
+  );
+  const maktabBadge = getMaktabBadgeMeta(
+    studentMaktab,
+    db.settings.organizationName || UMBRELLA_NAME
+  );
+
+  const openQuickExamModal = (slotType: ExamType) => {
+    setQuickExamSlot(slotType);
+    setQuickExamModalOpen(true);
+  };
+
   return (
-    <div className="space-y-6 max-w-6xl mx-auto">
+    <div className="space-y-4 sm:space-y-5 max-w-6xl mx-auto bg-[#FAF8F3] overflow-x-hidden">
       {/* Top Action Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 no-print">
+      <div className="flex flex-wrap items-center justify-between gap-2 no-print">
         <Link
           to={fromClass ? `/classes/${student.classId}` : '/students'}
-          className="btn-secondary"
+          className="btn-secondary px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs"
+          title={fromClass ? 'Back to Class' : 'Back to Students'}
         >
-          <ArrowLeft className="h-4 w-4" /> {fromClass ? 'Back to Class' : 'Back to Students'}
+          <ArrowLeft className="h-3.5 w-3.5" /> Back
         </Link>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={openEditModal} className="btn-secondary">
-            <Edit3 className="h-4 w-4" /> Edit Details
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <button
+            type="button"
+            onClick={openEditModal}
+            className="btn-secondary px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs"
+          >
+            <Edit3 className="h-3.5 w-3.5" /> Edit Details
           </button>
           <button
             type="button"
@@ -476,10 +510,10 @@ export const StudentProfilePage: React.FC = () => {
               setDeleteError('');
               setDeleteModalOpen(true);
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-sm font-semibold text-red-700 hover:bg-red-100 transition"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-semibold text-red-700 hover:bg-red-100 transition"
           >
-            {isArchivedStudent(student) ? <RotateCcw className="h-4 w-4" /> : <Archive className="h-4 w-4" />}
-            {isArchivedStudent(student) ? 'Restore / Delete' : 'Archive / Delete'}
+            {isArchivedStudent(student) ? <RotateCcw className="h-3.5 w-3.5" /> : <Archive className="h-3.5 w-3.5" />}
+            {isArchivedStudent(student) ? 'Restore' : 'Archive'}
           </button>
           <Link
             to={
@@ -487,12 +521,16 @@ export const StudentProfilePage: React.FC = () => {
                 ? `/results/${student.id}?examId=${encodeURIComponent(result.savedExam.id)}`
                 : `/results/${student.id}`
             }
-            className="btn-gold"
+            className="btn-gold px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs"
           >
-            <Award className="h-4 w-4" /> Result Card
+            <Award className="h-3.5 w-3.5" /> Result Card
           </Link>
-          <button type="button" onClick={() => window.print()} className="btn-primary">
-            <Printer className="h-4 w-4" /> Print Profile
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="btn-primary px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs"
+          >
+            <Printer className="h-3.5 w-3.5" /> Print Profile
           </button>
         </div>
       </div>
@@ -506,25 +544,25 @@ export const StudentProfilePage: React.FC = () => {
         </p>
       </div>
 
-      {/* Student Hero Card */}
-      <div className="card p-6 flex flex-col sm:flex-row gap-6 items-center sm:items-start">
-        <div className="relative h-28 w-24 shrink-0">
-          <div className="h-full w-full rounded-2xl border-2 border-gold-400/70 bg-cream-50 overflow-hidden flex items-center justify-center">
+      {/* Compact Student Hero Card */}
+      <div className="card p-4 sm:p-5 flex flex-col sm:flex-row gap-4 items-center sm:items-start">
+        <div className="relative h-20 w-[72px] sm:h-24 sm:w-20 shrink-0">
+          <div className="h-full w-full rounded-2xl border-2 border-[#C59B27]/70 bg-cream-50 overflow-hidden flex items-center justify-center">
             {student.photoDataUrl ? (
               <img src={student.photoDataUrl} alt={student.fullName} className="h-full w-full object-contain" />
             ) : (
-              <span className="text-2xl font-extrabold text-navy-300">
-                {student.fullName.slice(0, 2).toUpperCase()}
+              <span className="text-lg sm:text-xl font-extrabold text-[#0F1E36]/60">
+                {getStudentInitials(student.fullName)}
               </span>
             )}
           </div>
           <button
             type="button"
             onClick={() => photoInputRef.current?.click()}
-            className="no-print absolute -bottom-2 -right-2 flex h-8 w-8 items-center justify-center rounded-full bg-navy-800 text-gold-300 border-2 border-white shadow hover:bg-navy-900"
+            className="no-print absolute -bottom-1.5 -right-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-[#0F1E36] text-[#C59B27] border-2 border-white shadow hover:bg-navy-900"
             title="Upload student photo (JPG/PNG/WebP, max 2 MB)"
           >
-            <Camera className="h-3.5 w-3.5" />
+            <Camera className="h-3 w-3" />
           </button>
           <input
             ref={photoInputRef}
@@ -538,15 +576,9 @@ export const StudentProfilePage: React.FC = () => {
           />
         </div>
 
-        <div className="flex-1 text-center sm:text-left">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-gold-700">
-            {UMBRELLA_NAME}
-            {db.settings.organizationName && db.settings.organizationName !== UMBRELLA_NAME
-              ? ` • ${db.settings.organizationName}`
-              : ''}
-          </p>
-          <h2 className="text-2xl font-extrabold text-navy-900">{student.fullName}</h2>
-          <p className="text-sm text-navy-600 mt-0.5">
+        <div className="flex-1 min-w-0 text-center sm:text-left">
+          <h2 className="text-lg sm:text-xl font-extrabold text-[#0F1E36] truncate">{student.fullName}</h2>
+          <p className="text-xs sm:text-sm text-navy-600 mt-0.5 break-words">
             S/O <strong>{student.fatherName}</strong> •{' '}
             <Link to={`/classes/${student.classId}`} className="font-semibold text-navy-800 hover:text-gold-700 underline-offset-2 hover:underline">
               {result?.className || studentClass?.name || 'Unassigned'}
@@ -558,9 +590,13 @@ export const StudentProfilePage: React.FC = () => {
             )}{' '}
             • Roll #{student.rollNumber} • <span className="font-mono text-xs">{student.studentCode}</span>
           </p>
-          <div className="mt-3 flex flex-wrap justify-center sm:justify-start gap-2">
+          <div className="mt-2.5 flex flex-wrap justify-center sm:justify-start gap-1.5">
             <Badge variant={isArchivedStudent(student) ? 'slate' : student.status === 'active' ? 'green' : 'gold'}>
               {isArchivedStudent(student) ? 'archived' : student.status}
+            </Badge>
+            <Badge variant={maktabBadge.variant}>
+              <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${maktabBadge.dotClass}`} />
+              <span className="truncate max-w-[160px]">{maktabBadge.shortLabel}</span>
             </Badge>
             {result && <FeeStatusBadge status={result.fee.status} />}
             <Badge variant="navy">{sessionObj?.name}</Badge>
@@ -569,15 +605,15 @@ export const StudentProfilePage: React.FC = () => {
             </Badge>
           </div>
           {isArchivedStudent(student) && (
-            <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-900">
-              This student is <strong>archived</strong> and excluded from active rosters, fee KPIs, attendance sheets, and merit rankings. Use <strong>Restore / Delete</strong> to restore them.
+            <div className="mt-2.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
+              This student is <strong>archived</strong> and excluded from active rosters, fee KPIs, attendance sheets, and merit rankings. Use <strong>Restore</strong> to reactivate them.
             </div>
           )}
         </div>
       </div>
 
       {/* 4-Tab Navigation Bar */}
-      <div className="flex flex-wrap gap-2 border-b border-cream-300 pb-3 no-print">
+      <div className="flex flex-wrap gap-1.5 sm:gap-2 border-b border-cream-300 pb-2.5 no-print">
         {(
           [
             { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -593,13 +629,13 @@ export const StudentProfilePage: React.FC = () => {
               key={item.id}
               type="button"
               onClick={() => switchTab(item.id)}
-              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition ${
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
                 active
-                  ? 'bg-navy-800 text-gold-300 shadow-sm'
+                  ? 'bg-[#0F1E36] text-[#C59B27] shadow-sm'
                   : 'bg-white border border-cream-300 text-navy-700 hover:bg-cream-50'
               }`}
             >
-              <Icon className="h-4 w-4" /> {item.label}
+              <Icon className="h-3.5 w-3.5" /> {item.label}
             </button>
           );
         })}
@@ -607,10 +643,10 @@ export const StudentProfilePage: React.FC = () => {
 
       {/* TAB 1: 360° OVERVIEW */}
       {tab === 'overview' && (
-        <div className="space-y-6">
+        <div className="space-y-4 sm:space-y-5">
           {/* 4 Equal KPI Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="card p-4">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            <div className="card p-3.5 sm:p-4">
               <p className="text-[11px] font-bold uppercase tracking-wide text-navy-400">Latest Result</p>
               {result && result.savedExam ? (
                 <>
@@ -634,7 +670,7 @@ export const StudentProfilePage: React.FC = () => {
               )}
             </div>
 
-            <div className="card p-4">
+            <div className="card p-3.5 sm:p-4">
               <p className="text-[11px] font-bold uppercase tracking-wide text-navy-400">Attendance</p>
               {latestAttExam ? (
                 <>
@@ -655,7 +691,7 @@ export const StudentProfilePage: React.FC = () => {
               )}
             </div>
 
-            <div className="card p-4">
+            <div className="card p-3.5 sm:p-4">
               <p className="text-[11px] font-bold uppercase tracking-wide text-navy-400">Fee Status</p>
               <div className="mt-1 flex items-center gap-2">
                 {result ? <FeeStatusBadge status={result.fee.status} /> : <Badge variant="slate">—</Badge>}
@@ -668,7 +704,7 @@ export const StudentProfilePage: React.FC = () => {
               </p>
             </div>
 
-            <div className="card p-4">
+            <div className="card p-3.5 sm:p-4">
               <p className="text-[11px] font-bold uppercase tracking-wide text-navy-400">Exams Recorded</p>
               <p className="mt-1 text-2xl font-extrabold text-navy-900">
                 {combinedExams.recordedCount} of {combinedExams.totalSlots}
@@ -756,10 +792,7 @@ export const StudentProfilePage: React.FC = () => {
                   </h3>
                   <button
                     type="button"
-                    onClick={() => {
-                      resetExamForm('monthly');
-                      switchTab('exams');
-                    }}
+                    onClick={() => openQuickExamModal('monthly')}
                     className="no-print btn-gold py-1.5 px-3 text-xs"
                   >
                     <Plus className="h-3.5 w-3.5" /> Enter Marks
@@ -804,7 +837,7 @@ export const StudentProfilePage: React.FC = () => {
                             <td className="px-3 py-2.5 text-center whitespace-nowrap">
                               {ex ? (
                                 <Badge variant={statusPillVariant(ex.examStatus)}>
-                                  {ex.examStatus.charAt(0).toUpperCase() + ex.examStatus.slice(1)}
+                                  {statusPillLabel(ex.examStatus)}
                                 </Badge>
                               ) : (
                                 <Badge variant="slate">Pending</Badge>
@@ -815,9 +848,9 @@ export const StudentProfilePage: React.FC = () => {
                                 <>
                                   <button
                                     type="button"
-                                    onClick={() => loadExamIntoForm(ex)}
+                                    onClick={() => openQuickExamModal(slot.type)}
                                     className="text-navy-600 hover:text-gold-700 inline-flex"
-                                    title="Edit exam"
+                                    title="Edit exam marks"
                                   >
                                     <Edit3 className="h-3.5 w-3.5" />
                                   </button>
@@ -832,10 +865,7 @@ export const StudentProfilePage: React.FC = () => {
                               ) : (
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    resetExamForm(slot.type);
-                                    switchTab('exams');
-                                  }}
+                                  onClick={() => openQuickExamModal(slot.type)}
                                   className="text-xs font-bold text-gold-700 hover:underline"
                                 >
                                   + Add
@@ -1694,6 +1724,18 @@ export const StudentProfilePage: React.FC = () => {
           </div>
         </form>
       </Modal>
+
+      {/* Single-Student Enter Exam Marks Modal */}
+      <SingleStudentExamModal
+        open={quickExamModalOpen}
+        onClose={() => setQuickExamModalOpen(false)}
+        student={student}
+        className={result?.className || studentClass?.name || 'Unassigned'}
+        initialExamType={quickExamSlot}
+        studentExams={studentExams}
+        template={activeTemplate}
+        onSave={upsertExamResult}
+      />
 
       {/* Safe Archive / Delete Modal */}
       <Modal

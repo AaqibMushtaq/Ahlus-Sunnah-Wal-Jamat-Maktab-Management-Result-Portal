@@ -9,24 +9,31 @@ import type {
   FeeWaiver,
   MaktabClass,
   PortalDatabase,
+  SavedExamFieldTemplate,
+  SavedExamResultRecord,
   Student,
   StudentMark,
   Subject,
 } from '@/types/database';
 import {
+  batchUpsertSavedExamResultsSupabase,
   dataUrlToFile,
+  deleteExamResultSupabase,
   deleteStudentSupabase,
   fetchServerMeritRankings,
   insertAuditLogSupabase,
   insertFeePaymentSupabase,
   insertFeeWaiverSupabase,
+  publishExamResultSupabase,
   revokeFeeWaiverSupabase,
   saveSettingsSupabase,
   uploadStudentPhotoToSupabase,
   upsertAttendancePeriodSupabase,
   upsertAttendanceRecordSupabase,
   upsertClassSupabase,
+  upsertExamFieldTemplateSupabase,
   upsertFeeAccountSupabase,
+  upsertSavedExamResultRecordSupabase,
   upsertSessionSupabase,
   upsertStudentMarkSupabase,
   upsertStudentSupabase,
@@ -279,6 +286,107 @@ export const liveSync = {
     runWriteWithAudit(() => revokeFeeWaiverSupabase(waiverId, client), {
       audit: { action: 'REVOKE_FEE_WAIVER', entityType: 'fee_waiver', entityId: waiverId },
       refreshRankingsSessionId: sessionId,
+      client,
+      maktabId,
+    }),
+
+  upsertSavedExamResult: (
+    record: SavedExamResultRecord,
+    client?: SupabaseClient,
+    maktabId?: string | null
+  ) =>
+    runWriteWithAudit(
+      () => upsertSavedExamResultRecordSupabase(record, maktabId || '', client),
+      {
+        audit: {
+          action: 'UPSERT_EXAM_RESULT',
+          entityType: 'exam_result',
+          entityId: record.id,
+          details: {
+            studentId: record.studentId,
+            examType: record.examType,
+            examStatus: record.examStatus,
+            grandObtained: record.grandObtained,
+          },
+        },
+        refreshRankingsSessionId: record.sessionId,
+        refreshRankingsClassId: record.classId,
+        client,
+        maktabId,
+      }
+    ),
+
+  batchUpsertSavedExamResults: async (
+    items: ReadonlyArray<{ record: SavedExamResultRecord; maktabId: string }>,
+    auditMaktabId?: string | null,
+    client?: SupabaseClient
+  ): Promise<SyncResult<{ savedCount: number }>> => {
+    const res = await batchUpsertSavedExamResultsSupabase(items, client);
+    if (!res.ok) {
+      return { ok: false, error: res.error || 'Batch exam save failed.' };
+    }
+
+    const firstMaktabId = auditMaktabId || items[0]?.maktabId || null;
+    const firstClassId = items[0]?.record.classId || null;
+    const firstExamType = items[0]?.record.examType || null;
+    let auditWarning: string | undefined;
+
+    const auditRes = await insertAuditLogSupabase(
+      'BATCH_UPSERT_EXAM_RESULTS',
+      'exam_result',
+      firstClassId,
+      { savedCount: res.savedCount, examType: firstExamType, classId: firstClassId },
+      client,
+      firstMaktabId
+    );
+    if (!auditRes.ok) {
+      auditWarning = `Audit log failed: ${auditRes.error}`;
+    }
+
+    const uniqueSessions = Array.from(new Set(items.map((i) => i.record.sessionId).filter(Boolean)));
+    for (const sid of uniqueSessions) {
+      const rankRes = await fetchServerMeritRankings(sid, undefined, client);
+      if (!rankRes.ok && !auditWarning) {
+        auditWarning = `Rankings refresh failed: ${rankRes.error}`;
+      }
+    }
+
+    return { ok: true, data: { savedCount: res.savedCount }, auditWarning };
+  },
+
+  publishExamResult: (
+    examResultId: string,
+    sessionId: string,
+    client?: SupabaseClient,
+    maktabId?: string | null
+  ) =>
+    runWriteWithAudit(() => publishExamResultSupabase(examResultId, client), {
+      audit: { action: 'PUBLISH_EXAM_RESULT', entityType: 'exam_result', entityId: examResultId },
+      refreshRankingsSessionId: sessionId,
+      client,
+      maktabId,
+    }),
+
+  deleteExamResult: (
+    examResultId: string,
+    sessionId: string,
+    client?: SupabaseClient,
+    maktabId?: string | null
+  ) =>
+    runWriteWithAudit(() => deleteExamResultSupabase(examResultId, client), {
+      audit: { action: 'DELETE_EXAM_RESULT', entityType: 'exam_result', entityId: examResultId },
+      refreshRankingsSessionId: sessionId,
+      client,
+      maktabId,
+    }),
+
+  upsertExamFieldTemplate: (
+    template: SavedExamFieldTemplate,
+    client?: SupabaseClient,
+    maktabId?: string | null
+  ) =>
+    runWriteWithAudit(() => upsertExamFieldTemplateSupabase(template, maktabId || '', client), {
+      audit: { action: 'UPDATE_EXAM_FIELDS', entityType: 'exam_field_template', entityId: 'default' },
       client,
       maktabId,
     }),

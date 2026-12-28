@@ -31,7 +31,7 @@ export default {
         },
         cream: {
           50: '#fdfcfa',
-          100: '#f8f6f1',
+          100: '#FAF8F3',
           200: '#f0ece1',
           300: '#e3dcc9',
         },

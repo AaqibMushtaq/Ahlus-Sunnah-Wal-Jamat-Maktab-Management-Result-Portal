@@ -207,19 +207,19 @@ export const AppLayout: React.FC = () => {
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0 min-h-0 print:h-auto print:overflow-visible">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-x-hidden print:h-auto print:overflow-visible">
         {/* Top Header */}
-        <header className="sticky top-0 z-30 shrink-0 flex items-center justify-between gap-2 sm:gap-4 border-b border-cream-300 bg-white/95 backdrop-blur px-3 sm:px-6 py-2.5 sm:py-3.5 no-print">
+        <header className="sticky top-0 z-30 shrink-0 flex items-center justify-between gap-2 sm:gap-4 border-b border-navy-800 bg-navy-900 text-white sm:border-cream-300 sm:bg-white/95 sm:text-navy-900 backdrop-blur px-3 sm:px-6 py-2.5 sm:py-3.5 no-print">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
             <button
-              className="lg:hidden shrink-0 rounded-xl border border-cream-300 p-2 text-navy-700 hover:bg-cream-50"
+              className="lg:hidden shrink-0 rounded-xl border border-navy-700 bg-navy-800 p-2 text-gold-300 hover:bg-navy-700 sm:border-cream-300 sm:bg-transparent sm:text-navy-700 sm:hover:bg-cream-50"
               onClick={() => setSidebarOpen(true)}
               aria-label="Open menu"
             >
               <Menu className="h-5 w-5" />
             </button>
             <div className="sm:hidden min-w-0 flex-1">
-              <p className="truncate text-sm font-extrabold text-navy-900">
+              <p className="truncate text-sm font-extrabold text-white">
                 {presentation.headerTitle}
               </p>
             </div>
@@ -271,17 +271,17 @@ export const AppLayout: React.FC = () => {
             )}
 
             {/* 2. Session Pill */}
-            <div className="flex items-center gap-1.5 rounded-xl border border-cream-300 bg-cream-50 px-2.5 py-1.5 min-w-0 max-w-[155px] sm:max-w-[235px]">
-              <CalendarDays className="h-3.5 w-3.5 text-gold-600 shrink-0" />
+            <div className="flex items-center gap-1.5 rounded-xl border border-navy-700 bg-navy-800 sm:border-cream-300 sm:bg-cream-50 px-2.5 py-1.5 min-w-0 max-w-[145px] sm:max-w-[235px]">
+              <CalendarDays className="h-3.5 w-3.5 text-gold-400 sm:text-gold-600 shrink-0" />
               <span className="hidden md:inline text-[11px] font-semibold text-navy-500 shrink-0">Session:</span>
               <select
                 value={activeSessionId || currentSession?.id || ''}
                 onChange={(e) => setActiveSessionId(e.target.value)}
-                className="bg-transparent text-[11px] sm:text-xs font-bold text-navy-800 focus:outline-none cursor-pointer truncate w-full"
+                className="bg-transparent text-[11px] sm:text-xs font-bold text-white sm:text-navy-800 focus:outline-none cursor-pointer truncate w-full"
                 aria-label="Select Academic Session"
               >
                 {db.sessions.length === 0 ? (
-                  <option value="">No session configured</option>
+                  <option value="" className="bg-white text-navy-900">No session configured</option>
                 ) : (
                   db.sessions.map((s) => {
                     const maktabTag =
@@ -290,7 +290,7 @@ export const AppLayout: React.FC = () => {
                         : null;
                     const suffix = s.isCurrent ? ' · Active' : s.status === 'archived' ? ' · Archived' : '';
                     return (
-                      <option key={s.id} value={s.id}>
+                      <option key={s.id} value={s.id} className="bg-white text-navy-900">
                         {s.name}{maktabTag ? ` (${maktabTag})` : ''}{suffix}
                       </option>
                     );

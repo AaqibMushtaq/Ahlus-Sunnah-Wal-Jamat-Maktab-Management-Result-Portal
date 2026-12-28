@@ -1,14 +1,16 @@
 import React from 'react';
 import { cn } from '@/lib/utils';
 
-type BadgeVariant = 'navy' | 'gold' | 'green' | 'red' | 'amber' | 'slate';
+export type BadgeVariant = 'navy' | 'gold' | 'green' | 'blue' | 'red' | 'amber' | 'purple' | 'slate';
 
 const variants: Record<BadgeVariant, string> = {
   navy: 'bg-navy-100 text-navy-800 border-navy-200',
   gold: 'bg-gold-100 text-gold-800 border-gold-300',
   green: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  blue: 'bg-blue-50 text-blue-700 border-blue-200',
   red: 'bg-red-50 text-red-700 border-red-200',
   amber: 'bg-amber-50 text-amber-800 border-amber-200',
+  purple: 'bg-purple-50 text-purple-700 border-purple-200',
   slate: 'bg-slate-100 text-slate-700 border-slate-200',
 };
 

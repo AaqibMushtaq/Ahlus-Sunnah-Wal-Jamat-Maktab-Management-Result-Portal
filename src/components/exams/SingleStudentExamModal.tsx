@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Award, CheckCircle2, Clock } from 'lucide-react';
+import { useLanguage } from '@/context/LanguageContext';
 import { Modal } from '@/components/ui/Modal';
 import { Badge } from '@/components/ui/Badge';
 import {
@@ -35,6 +36,7 @@ export const SingleStudentExamModal: React.FC<SingleStudentExamModalProps> = ({
   template,
   onSave,
 }) => {
+  const { t, tTerm } = useLanguage();
   const [examType, setExamType] = useState<ExamType>(initialExamType);
   const [quranInput, setQuranInput] = useState('');
   const [deeniyaatInput, setDeeniyaatInput] = useState('');
@@ -114,8 +116,8 @@ export const SingleStudentExamModal: React.FC<SingleStudentExamModalProps> = ({
     <Modal
       open={open}
       onClose={onClose}
-      title="Enter Exam Marks"
-      subtitle={`${student.fullName} • ${className} • Roll #${student.rollNumber}`}
+      title={t('profile.enterMarks')}
+      subtitle={`${student.fullName} • ${className} • #${student.rollNumber}`}
       size="sm"
     >
       <form onSubmit={handleSubmit} className="space-y-4">
@@ -123,17 +125,17 @@ export const SingleStudentExamModal: React.FC<SingleStudentExamModalProps> = ({
           <div className="min-w-0">
             <p className="text-xs font-extrabold text-[#0F1E36] truncate">{student.fullName}</p>
             <p className="text-[11px] text-navy-500">
-              {formatExamBasisLabel(examType)} • Out of 300
+              {tTerm(formatExamBasisLabel(examType))} • /300
             </p>
           </div>
           <Badge variant={isRecorded ? 'green' : 'amber'}>
             {isRecorded ? (
               <>
-                <CheckCircle2 className="h-3 w-3" /> Recorded
+                <CheckCircle2 className="h-3 w-3" /> {t('exam.recorded')}
               </>
             ) : (
               <>
-                <Clock className="h-3 w-3" /> Pending
+                <Clock className="h-3 w-3" /> {t('exam.pending')}
               </>
             )}
           </Badge>
@@ -141,7 +143,7 @@ export const SingleStudentExamModal: React.FC<SingleStudentExamModalProps> = ({
 
         <div>
           <label className="label" htmlFor="single-exam-type">
-            Exam
+            {t('exam.basis')}
           </label>
           <select
             id="single-exam-type"
@@ -149,16 +151,16 @@ export const SingleStudentExamModal: React.FC<SingleStudentExamModalProps> = ({
             onChange={(e) => setExamType(e.target.value as ExamType)}
             className="input py-2"
           >
-            <option value="monthly">Monthly Exam</option>
-            <option value="six_month">6-Month Exam</option>
-            <option value="yearly">Yearly Exam</option>
+            <option value="monthly">{t('exam.monthly')}</option>
+            <option value="six_month">{t('exam.sixMonth')}</option>
+            <option value="yearly">{t('exam.yearly')}</option>
           </select>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label className="label" htmlFor="single-exam-quran">
-              Quran (/100)
+              {t('exam.quranQaida')} (/100)
             </label>
             <input
               id="single-exam-quran"
@@ -172,13 +174,13 @@ export const SingleStudentExamModal: React.FC<SingleStudentExamModalProps> = ({
                 if (errors.length > 0) setErrors([]);
               }}
               placeholder="0–100"
-              className="input text-center font-bold"
+              className="input text-center font-bold ltr-num"
               required
             />
           </div>
           <div>
             <label className="label" htmlFor="single-exam-deeniyaat">
-              Deeniyaat (/100)
+              {t('exam.deeniyaat')} (/100)
             </label>
             <input
               id="single-exam-deeniyaat"
@@ -192,13 +194,13 @@ export const SingleStudentExamModal: React.FC<SingleStudentExamModalProps> = ({
                 if (errors.length > 0) setErrors([]);
               }}
               placeholder="0–100"
-              className="input text-center font-bold"
+              className="input text-center font-bold ltr-num"
               required
             />
           </div>
           <div>
             <label className="label" htmlFor="single-exam-attendance">
-              Attendance (/100)
+              {t('exam.attendance')} (/100)
             </label>
             <input
               id="single-exam-attendance"
@@ -212,7 +214,7 @@ export const SingleStudentExamModal: React.FC<SingleStudentExamModalProps> = ({
                 if (errors.length > 0) setErrors([]);
               }}
               placeholder="0–100"
-              className="input text-center font-bold"
+              className="input text-center font-bold ltr-num"
               required
             />
           </div>
@@ -231,9 +233,9 @@ export const SingleStudentExamModal: React.FC<SingleStudentExamModalProps> = ({
             <Award className="h-4 w-4 text-[#C59B27]" />
             <div>
               <p className="text-[10px] font-bold uppercase tracking-wider text-cream-200/80">
-                Total / 300
+                {t('exam.grandTotal')} / 300
               </p>
-              <p className="text-lg font-extrabold text-[#C59B27]">
+              <p className="text-lg font-extrabold text-[#C59B27] ltr-num">
                 {hasTypedAny && liveComputation.ok
                   ? `${formatNumber(liveComputation.grandObtained)} / 300`
                   : hasTypedAny
@@ -242,22 +244,22 @@ export const SingleStudentExamModal: React.FC<SingleStudentExamModalProps> = ({
               </p>
             </div>
           </div>
-          <div className="text-right">
-            <p className="text-xs font-bold text-cream-100">
+          <div className="text-end">
+            <p className="text-xs font-bold text-cream-100 ltr-num">
               {liveComputation.ok ? `${formatNumber(liveComputation.percentage)}%` : '—'}
             </p>
             <p className="text-[10px] text-cream-200/80">
-              Status: {isRecorded || (hasTypedAny && liveComputation.ok) ? 'Recorded' : 'Pending'}
+              {isRecorded || (hasTypedAny && liveComputation.ok) ? t('exam.recorded') : t('exam.pending')}
             </p>
           </div>
         </div>
 
         <div className="flex justify-end gap-2 pt-1">
           <button type="button" onClick={onClose} className="btn-secondary">
-            Cancel
+            {t('common.cancel')}
           </button>
           <button type="submit" className="btn-gold">
-            Save Marks
+            {t('exam.saveMarks')}
           </button>
         </div>
       </form>

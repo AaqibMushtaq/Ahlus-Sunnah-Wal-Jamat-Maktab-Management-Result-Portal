@@ -21,12 +21,15 @@ import {
   Wallet,
 } from 'lucide-react';
 import { usePortal } from '@/context/PortalContext';
-import { Badge, FeeStatusBadge } from '@/components/ui/Badge';
+import { useLanguage } from '@/context/LanguageContext';
+import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { SingleStudentExamModal } from '@/components/exams/SingleStudentExamModal';
 import {
+  getFeeDotMeta,
   getMaktabBadgeMeta,
   getStudentInitials,
+  getStudentStatusBadgeMeta,
   resolveStudentMaktab,
 } from '@/lib/studentDirectory';
 import {
@@ -43,6 +46,7 @@ import {
   getStudentDeleteGuard,
   isArchivedStudent,
   isClassArchived,
+  isSuspendedStudent,
   sortClassesNaturally,
   type ExamAttendanceMonth,
   type ExamStatus,
@@ -56,7 +60,7 @@ import {
   type FeePaymentMode,
 } from '@/lib/feeMode';
 import { UMBRELLA_NAME } from '@/lib/seedData';
-import { formatCurrency, formatDate, formatNumber, generateId, ordinalSuffix } from '@/lib/utils';
+import { cn, formatCurrency, formatDate, formatNumber, generateId, ordinalSuffix } from '@/lib/utils';
 import type { SavedExamResultRecord } from '@/types/database';
 
 type ProfileTab = 'overview' | 'exams' | 'attendance' | 'fees';
@@ -79,11 +83,11 @@ export const StudentProfilePage: React.FC = () => {
   const {
     db,
     currentSession,
+    isSuperAdmin,
     activeMaktab,
     assignedMaktabId,
     getClassResults,
     updateStudent,
-    archiveStudent,
     deleteStudent,
     updateApplicableFee,
     upsertExamResult,
@@ -91,6 +95,7 @@ export const StudentProfilePage: React.FC = () => {
     deleteExamResult,
     notify,
   } = usePortal();
+  const { isRtl, t, tTerm } = useLanguage();
 
   const student = db.students.find((s) => s.id === studentId);
   const fromClass = searchParams.get('from') === 'class';
@@ -132,6 +137,8 @@ export const StudentProfilePage: React.FC = () => {
   const [scoresByFieldId, setScoresByFieldId] = useState<Record<string, string>>({});
   const [quranSyllabus, setQuranSyllabus] = useState('');
   const [deeniyaatSyllabus, setDeeniyaatSyllabus] = useState('');
+  const [subjectRemarks, setSubjectRemarks] = useState<Record<string, string>>({});
+  const [overallRemark, setOverallRemark] = useState('');
   const [formErrors, setFormErrors] = useState<string[]>([]);
   const [attMonths, setAttMonths] = useState<ExamAttendanceMonth[]>([
     { monthKey: '2026-10', workingDays: getMonthDateBounds('2026-10').daysInMonth, presentDays: 0 },
@@ -162,11 +169,15 @@ export const StudentProfilePage: React.FC = () => {
   const [editAddress, setEditAddress] = useState('');
   const [editQuranProgress, setEditQuranProgress] = useState('');
   const [editNotes, setEditNotes] = useState('');
-  const [editStatus, setEditStatus] = useState<'active' | 'archived'>('active');
+  const [editMaktabId, setEditMaktabId] = useState('');
+  const [editStatus, setEditStatus] = useState<'active' | 'suspended' | 'archived'>('active');
+  const [editSuspensionReason, setEditSuspensionReason] = useState('');
   const [editError, setEditError] = useState('');
 
-  // Safe Archive / Delete Modal state
+  // Suspend / Archive / Delete Modal state
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [manageStatus, setManageStatus] = useState<'active' | 'suspended' | 'archived'>('active');
+  const [manageReason, setManageReason] = useState('');
   const [deleteError, setDeleteError] = useState('');
 
   const sortedActiveClasses = useMemo(
@@ -268,6 +279,8 @@ export const StudentProfilePage: React.FC = () => {
     setScoresByFieldId({});
     setQuranSyllabus('');
     setDeeniyaatSyllabus('');
+    setSubjectRemarks({});
+    setOverallRemark('');
     setFormErrors([]);
     setAttMonths([
       { monthKey: '2026-10', workingDays: getMonthDateBounds('2026-10').daysInMonth, presentDays: 0 },
@@ -285,6 +298,8 @@ export const StudentProfilePage: React.FC = () => {
     setPeriodTill(ex.periodTillDate || '');
     setQuranSyllabus(ex.quranSyllabusCovered || '');
     setDeeniyaatSyllabus(ex.deeniyaatSyllabusCovered || '');
+    setSubjectRemarks({ ...(ex.subjectRemarks ?? {}) });
+    setOverallRemark(ex.remarks || '');
     setFormErrors([]);
 
     // Pre-fill custom scores if stored, otherwise map legacy 50/30/20 + Deeniyaat cleanly
@@ -363,6 +378,10 @@ export const StudentProfilePage: React.FC = () => {
       percentage: dynTotals.percentage,
       quranSyllabusCovered: quranSyllabus,
       deeniyaatSyllabusCovered: deeniyaatSyllabus,
+      remarks: overallRemark.trim(),
+      subjectRemarks: Object.fromEntries(
+        Object.entries(subjectRemarks).filter(([, v]) => v && v.trim() !== '')
+      ),
       customScoresByFieldId: { ...numericScores },
       fieldSchemaSnapshot: formTemplate,
       updatedAt: new Date().toISOString(),
@@ -401,9 +420,20 @@ export const StudentProfilePage: React.FC = () => {
     setEditAddress(student.guardianAddress || '');
     setEditQuranProgress(student.quranProgress || '');
     setEditNotes(student.notes || '');
-    setEditStatus(isArchivedStudent(student) ? 'archived' : 'active');
+    setEditMaktabId(student.maktabId || studentMaktab?.id || '');
+    const statusMeta = getStudentStatusBadgeMeta(student);
+    setEditStatus(statusMeta.statusKey);
+    setEditSuspensionReason(student.suspensionReason || '');
     setEditError('');
     setEditModalOpen(true);
+  };
+
+  const openManageStatusModal = () => {
+    const statusMeta = getStudentStatusBadgeMeta(student);
+    setManageStatus(statusMeta.statusKey);
+    setManageReason(student.suspensionReason || '');
+    setDeleteError('');
+    setDeleteModalOpen(true);
   };
 
   const handleSaveDetails = (e: React.FormEvent) => {
@@ -422,13 +452,27 @@ export const StudentProfilePage: React.FC = () => {
       guardianAddress: editAddress.trim(),
       quranProgress: editQuranProgress.trim(),
       notes: editNotes.trim(),
+      ...(isSuperAdmin && editMaktabId ? { maktabId: editMaktabId } : {}),
       status: editStatus,
+      suspensionReason: editStatus === 'suspended' ? editSuspensionReason.trim() || null : null,
     });
     if (!res.ok) {
       setEditError(res.error || 'Could not update student details.');
       return;
     }
     setEditModalOpen(false);
+  };
+
+  const handleSaveManagedStatus = () => {
+    const res = updateStudent(student.id, {
+      status: manageStatus,
+      suspensionReason: manageStatus === 'suspended' ? manageReason.trim() || null : null,
+    });
+    if (!res.ok) {
+      setDeleteError(res.error || 'Could not update student status.');
+      return;
+    }
+    setDeleteModalOpen(false);
   };
 
   const handleConfirmDelete = () => {
@@ -467,7 +511,7 @@ export const StudentProfilePage: React.FC = () => {
     st === 'published' ? 'green' : st === 'draft' ? 'gold' : 'amber';
 
   const statusPillLabel = (st?: ExamStatus) =>
-    st === 'published' ? 'Recorded' : st === 'draft' ? 'Draft' : 'Pending';
+    st === 'published' ? t('exam.recorded') : st === 'draft' ? t('exam.draft') : t('exam.pending');
 
   const studentMaktab = resolveStudentMaktab(
     student,
@@ -479,6 +523,8 @@ export const StudentProfilePage: React.FC = () => {
     studentMaktab,
     db.settings.organizationName || UMBRELLA_NAME
   );
+  const studentStatusMeta = getStudentStatusBadgeMeta(student);
+  const feeDot = getFeeDotMeta(result?.fee.status);
 
   const openQuickExamModal = (slotType: ExamType) => {
     setQuickExamSlot(slotType);
@@ -487,14 +533,14 @@ export const StudentProfilePage: React.FC = () => {
 
   return (
     <div className="space-y-4 sm:space-y-5 max-w-6xl mx-auto bg-[#FAF8F3] overflow-x-hidden">
-      {/* Top Action Bar */}
+      {/* Compact Top Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 no-print">
         <Link
           to={fromClass ? `/classes/${student.classId}` : '/students'}
           className="btn-secondary px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs"
           title={fromClass ? 'Back to Class' : 'Back to Students'}
         >
-          <ArrowLeft className="h-3.5 w-3.5" /> Back
+          <ArrowLeft className={cn('h-3.5 w-3.5', isRtl && 'rotate-180')} /> {t('common.back')}
         </Link>
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <button
@@ -502,18 +548,15 @@ export const StudentProfilePage: React.FC = () => {
             onClick={openEditModal}
             className="btn-secondary px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs"
           >
-            <Edit3 className="h-3.5 w-3.5" /> Edit Details
+            <Edit3 className="h-3.5 w-3.5" /> {t('profile.editDetails')}
           </button>
           <button
             type="button"
-            onClick={() => {
-              setDeleteError('');
-              setDeleteModalOpen(true);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-semibold text-red-700 hover:bg-red-100 transition"
+            onClick={openManageStatusModal}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 transition"
           >
             {isArchivedStudent(student) ? <RotateCcw className="h-3.5 w-3.5" /> : <Archive className="h-3.5 w-3.5" />}
-            {isArchivedStudent(student) ? 'Restore' : 'Archive'}
+            {t('profile.suspendArchive')}
           </button>
           <Link
             to={
@@ -523,14 +566,14 @@ export const StudentProfilePage: React.FC = () => {
             }
             className="btn-gold px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs"
           >
-            <Award className="h-3.5 w-3.5" /> Result Card
+            <Award className="h-3.5 w-3.5" /> {t('profile.resultCard')}
           </Link>
           <button
             type="button"
             onClick={() => window.print()}
             className="btn-primary px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs"
           >
-            <Printer className="h-3.5 w-3.5" /> Print Profile
+            <Printer className="h-3.5 w-3.5" /> {t('profile.printProfile')}
           </button>
         </div>
       </div>
@@ -540,7 +583,7 @@ export const StudentProfilePage: React.FC = () => {
         <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-gold-700">{UMBRELLA_NAME}</p>
         <h1 className="text-xl font-extrabold text-navy-900">{db.settings.organizationName}</h1>
         <p className="text-xs text-navy-600">
-          360° Student Profile • {student.fullName} ({student.studentCode}) • {sessionObj?.name}
+          {student.fullName} ({student.studentCode}) • {sessionObj?.name}
         </p>
       </div>
 
@@ -551,7 +594,7 @@ export const StudentProfilePage: React.FC = () => {
             {student.photoDataUrl ? (
               <img src={student.photoDataUrl} alt={student.fullName} className="h-full w-full object-contain" />
             ) : (
-              <span className="text-lg sm:text-xl font-extrabold text-[#0F1E36]/60">
+              <span className="text-lg sm:text-xl font-extrabold text-[#0F1E36]/60 ltr-num">
                 {getStudentInitials(student.fullName)}
               </span>
             )}
@@ -559,7 +602,7 @@ export const StudentProfilePage: React.FC = () => {
           <button
             type="button"
             onClick={() => photoInputRef.current?.click()}
-            className="no-print absolute -bottom-1.5 -right-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-[#0F1E36] text-[#C59B27] border-2 border-white shadow hover:bg-navy-900"
+            className="no-print absolute -bottom-1.5 -end-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-[#0F1E36] text-[#C59B27] border-2 border-white shadow hover:bg-navy-900"
             title="Upload student photo (JPG/PNG/WebP, max 2 MB)"
           >
             <Camera className="h-3 w-3" />
@@ -576,37 +619,45 @@ export const StudentProfilePage: React.FC = () => {
           />
         </div>
 
-        <div className="flex-1 min-w-0 text-center sm:text-left">
+        <div className="flex-1 min-w-0 text-center sm:text-start">
           <h2 className="text-lg sm:text-xl font-extrabold text-[#0F1E36] truncate">{student.fullName}</h2>
           <p className="text-xs sm:text-sm text-navy-600 mt-0.5 break-words">
-            S/O <strong>{student.fatherName}</strong> •{' '}
+            {t('dir.sonOf')} <strong>{student.fatherName}</strong> •{' '}
             <Link to={`/classes/${student.classId}`} className="font-semibold text-navy-800 hover:text-gold-700 underline-offset-2 hover:underline">
               {result?.className || studentClass?.name || 'Unassigned'}
             </Link>
             {classArchived && (
-              <span className="ml-1 inline-flex rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
-                Archived
+              <span className="ms-1 inline-flex rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                {t('status.archived')}
               </span>
             )}{' '}
-            • Roll #{student.rollNumber} • <span className="font-mono text-xs">{student.studentCode}</span>
+            • <span className="ltr-num">#{student.rollNumber} · {student.studentCode}</span>
           </p>
-          <div className="mt-2.5 flex flex-wrap justify-center sm:justify-start gap-1.5">
-            <Badge variant={isArchivedStudent(student) ? 'slate' : student.status === 'active' ? 'green' : 'gold'}>
-              {isArchivedStudent(student) ? 'archived' : student.status}
+          <div className="mt-2.5 flex flex-wrap items-center justify-center sm:justify-start gap-2">
+            <Badge variant={studentStatusMeta.variant}>
+              {t(`status.${studentStatusMeta.statusKey}` as 'status.active' | 'status.suspended' | 'status.archived')}
             </Badge>
             <Badge variant={maktabBadge.variant}>
-              <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${maktabBadge.dotClass}`} />
+              <span className={cn('h-1.5 w-1.5 rounded-full shrink-0', maktabBadge.dotClass)} />
               <span className="truncate max-w-[160px]">{maktabBadge.shortLabel}</span>
             </Badge>
-            {result && <FeeStatusBadge status={result.fee.status} />}
-            <Badge variant="navy">{sessionObj?.name}</Badge>
-            <Badge variant={student.feePaymentMode === 'auto' ? 'green' : 'gold'}>
-              {student.feePaymentMode === 'auto' ? 'Auto-Collect' : 'Monthly Base'}
-            </Badge>
+            <span className={cn('inline-flex items-center gap-1.5 rounded-full border border-cream-300 bg-white px-2.5 py-0.5 text-xs font-bold', feeDot.textClass)}>
+              <span className={cn('h-2 w-2 rounded-full shrink-0', feeDot.dotClass)} />
+              <span>{t(`fee.${feeDot.labelKey}` as 'fee.paid' | 'fee.due' | 'fee.unknown')}</span>
+            </span>
+            <Badge variant="navy" className="ltr-num">{sessionObj?.name}</Badge>
           </div>
-          {isArchivedStudent(student) && (
+          {isSuspendedStudent(student) && (
             <div className="mt-2.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
-              This student is <strong>archived</strong> and excluded from active rosters, fee KPIs, attendance sheets, and merit rankings. Use <strong>Restore</strong> to reactivate them.
+              {t('profile.suspendedNotice')}
+              {student.suspensionReason ? (
+                <span className="block font-bold mt-0.5">{student.suspensionReason}</span>
+              ) : null}
+            </div>
+          )}
+          {isArchivedStudent(student) && (
+            <div className="mt-2.5 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800">
+              {t('profile.archivedNotice')}
             </div>
           )}
         </div>
@@ -616,10 +667,10 @@ export const StudentProfilePage: React.FC = () => {
       <div className="flex flex-wrap gap-1.5 sm:gap-2 border-b border-cream-300 pb-2.5 no-print">
         {(
           [
-            { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-            { id: 'exams', label: `Exams & Marks (${studentExams.length})`, icon: Award },
-            { id: 'attendance', label: 'Attendance', icon: CalendarCheck },
-            { id: 'fees', label: 'Fees & Auto-Collect', icon: Wallet },
+            { id: 'overview', label: t('profile.tabOverview'), icon: LayoutDashboard },
+            { id: 'exams', label: `${t('profile.tabExams')} (${studentExams.length})`, icon: Award },
+            { id: 'attendance', label: t('profile.tabAttendance'), icon: CalendarCheck },
+            { id: 'fees', label: t('profile.tabFees'), icon: Wallet },
           ] as const
         ).map((item) => {
           const Icon = item.icon;
@@ -647,7 +698,7 @@ export const StudentProfilePage: React.FC = () => {
           {/* 4 Equal KPI Cards */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             <div className="card p-3.5 sm:p-4">
-              <p className="text-[11px] font-bold uppercase tracking-wide text-navy-400">Latest Result</p>
+              <p className="text-[11px] font-bold uppercase tracking-wide text-navy-400">{t('profile.latestResult')}</p>
               {result && result.savedExam ? (
                 <>
                   <p className="mt-1 text-2xl font-extrabold text-navy-900">
@@ -692,20 +743,23 @@ export const StudentProfilePage: React.FC = () => {
             </div>
 
             <div className="card p-3.5 sm:p-4">
-              <p className="text-[11px] font-bold uppercase tracking-wide text-navy-400">Fee Status</p>
-              <div className="mt-1 flex items-center gap-2">
-                {result ? <FeeStatusBadge status={result.fee.status} /> : <Badge variant="slate">—</Badge>}
+              <p className="text-[11px] font-bold uppercase tracking-wide text-navy-400">{t('profile.feeStatus')}</p>
+              <div className="mt-1.5 flex items-center gap-2">
+                <span className={cn('inline-flex items-center gap-1.5 text-sm font-extrabold', feeDot.textClass)}>
+                  <span className={cn('h-2.5 w-2.5 rounded-full shrink-0', feeDot.dotClass)} />
+                  <span>{t(`fee.${feeDot.labelKey}` as 'fee.paid' | 'fee.due' | 'fee.unknown')}</span>
+                </span>
               </div>
-              <p className="mt-2 text-xs font-semibold text-navy-600">
-                {formatCurrency(result?.fee.totalPaid ?? 0)} Paid •{' '}
+              <p className="mt-2 text-xs font-semibold text-navy-600 ltr-num">
+                {formatCurrency(result?.fee.totalPaid ?? 0)} {t('fee.paid')} •{' '}
                 <span className={(result?.fee.outstandingFee ?? 0) > 0 ? 'text-red-600' : 'text-emerald-700'}>
-                  {formatCurrency(result?.fee.outstandingFee ?? 0)} Due
+                  {formatCurrency(result?.fee.outstandingFee ?? 0)} {t('fee.due')}
                 </span>
               </p>
             </div>
 
             <div className="card p-3.5 sm:p-4">
-              <p className="text-[11px] font-bold uppercase tracking-wide text-navy-400">Exams Recorded</p>
+              <p className="text-[11px] font-bold uppercase tracking-wide text-navy-400">{t('profile.examsRecorded')}</p>
               <p className="mt-1 text-2xl font-extrabold text-navy-900">
                 {combinedExams.recordedCount} of {combinedExams.totalSlots}
               </p>
@@ -728,33 +782,33 @@ export const StudentProfilePage: React.FC = () => {
                 <div className="flex items-center justify-between px-5 py-3.5 border-b border-cream-200 bg-cream-50">
                   <div className="flex items-center gap-2">
                     <User className="h-4 w-4 text-navy-700" />
-                    <h3 className="text-sm font-extrabold text-navy-900">Personal &amp; Guardian Details</h3>
+                    <h3 className="text-sm font-extrabold text-navy-900">{t('profile.detailsTitle')}</h3>
                   </div>
                   <button
                     type="button"
                     onClick={openEditModal}
                     className="no-print text-xs font-bold text-gold-700 hover:underline"
                   >
-                    Edit
+                    {t('common.edit')}
                   </button>
                 </div>
                 <dl className="divide-y divide-cream-200 text-xs">
                   {[
-                    ['Full Name', student.fullName],
-                    ['Father Name', student.fatherName],
-                    ['Class', result?.className || studentClass?.name || 'Unassigned'],
-                    ['Roll & Code', `Roll #${student.rollNumber} • ${student.studentCode}`],
-                    ['Maktab', db.settings.organizationName],
-                    ['Session', sessionObj?.name || '—'],
-                    ['Admission Date', student.admissionDate ? formatDate(student.admissionDate) : 'Not added'],
+                    [t('result.studentName'), student.fullName],
+                    [t('result.fatherName'), student.fatherName],
+                    [t('dir.colClass'), result?.className || studentClass?.name || '—'],
+                    [t('dir.colRollId'), `#${student.rollNumber} · ${student.studentCode}`],
+                    [t('dir.colMaktab'), maktabBadge.label],
+                    [t('app.session'), sessionObj?.name || '—'],
+                    [t('dir.colStatus'), t(`status.${studentStatusMeta.statusKey}` as 'status.active' | 'status.suspended' | 'status.archived')],
                     ['Fee Mode', effectiveFeeLabel],
-                    ['Area / Address', student.guardianAddress || 'Not added'],
-                    ['Guardian Phone', student.contactPhone || 'Not added'],
-                    ['Notes / Remarks', student.notes || 'Not added'],
+                    ...(student.guardianAddress ? [['Area / Address', student.guardianAddress]] : []),
+                    ...(student.contactPhone ? [['Phone', student.contactPhone]] : []),
+                    ...(student.notes ? [['Notes', student.notes]] : []),
                   ].map(([k, v]) => (
-                    <div key={k} className="flex items-start justify-between gap-3 px-5 py-2.5">
+                    <div key={k} className="flex items-start justify-between gap-3 px-4 py-2">
                       <dt className="font-semibold text-navy-500 shrink-0">{k}</dt>
-                      <dd className="text-right font-bold text-navy-900 break-words">{v}</dd>
+                      <dd className="text-end font-bold text-navy-900 break-words">{v}</dd>
                     </div>
                   ))}
                 </dl>
@@ -1122,18 +1176,20 @@ export const StudentProfilePage: React.FC = () => {
               </div>
             )}
 
-            {/* Dynamic Quran & Qaida Fields */}
+            {/* Dynamic Quran & Qaida Fields + Per-Field & Subtotal Remarks */}
             <div className="rounded-xl bg-cream-50 border border-cream-200 p-4 space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-extrabold uppercase tracking-wide text-navy-800">
-                  Quran &amp; Qaida ({dynTotals.quranMax} Marks)
+                  {t('exam.quranQaida')} ({dynTotals.quranMax})
                 </p>
-                <Badge variant="gold">Quran Total: {dynTotals.quranObtained} / {dynTotals.quranMax}</Badge>
+                <Badge variant="gold" className="ltr-num">
+                  {t('exam.quranSubtotal')}: {dynTotals.quranObtained} / {dynTotals.quranMax}
+                </Badge>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {formTemplate.quranFields.map((f) => (
-                  <div key={f.id}>
-                    <label className="label">{f.label} (0–{f.maxMarks})</label>
+                  <div key={f.id} className="rounded-xl border border-cream-200 bg-white p-3 space-y-2">
+                    <label className="label mb-0">{tTerm(f.label)} (0–{f.maxMarks})</label>
                     <input
                       type="number"
                       min="0"
@@ -1147,42 +1203,82 @@ export const StudentProfilePage: React.FC = () => {
                         }))
                       }
                       placeholder="0"
-                      className="input"
+                      className="input py-1.5 ltr-num"
+                    />
+                    <input
+                      type="text"
+                      dir="auto"
+                      value={subjectRemarks[f.id] ?? ''}
+                      onChange={(e) =>
+                        setSubjectRemarks((prev) => ({ ...prev, [f.id]: e.target.value }))
+                      }
+                      placeholder={t('exam.teacherRemark')}
+                      className="input py-1.5 text-xs"
                     />
                   </div>
                 ))}
               </div>
-            </div>
-
-            {/* Dynamic Deeniyaat + Syllabus */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              {formTemplate.deeniyaatFields.map((f) => (
-                <div key={f.id}>
-                  <label className="label">{f.label} (0–{f.maxMarks})</label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div>
+                  <label className="label">{t('exam.quranSyllabus')}</label>
+                  <input dir="auto" value={quranSyllabus} onChange={(e) => setQuranSyllabus(e.target.value)} className="input py-2" placeholder="e.g. Para 1 completed" />
+                </div>
+                <div>
+                  <label className="label">{t('exam.quranSubtotal')} — {t('exam.remarks')}</label>
                   <input
-                    type="number"
-                    min="0"
-                    max={f.maxMarks}
-                    step="0.5"
-                    value={scoresByFieldId[f.id] ?? ''}
+                    type="text"
+                    dir="auto"
+                    value={subjectRemarks.quran_subtotal ?? ''}
                     onChange={(e) =>
-                      setScoresByFieldId((prev) => ({
-                        ...prev,
-                        [f.id]: normalizeNumInput(e.target.value),
-                      }))
+                      setSubjectRemarks((prev) => ({ ...prev, quran_subtotal: e.target.value }))
                     }
-                    placeholder="0"
-                    className="input"
+                    placeholder={t('exam.teacherRemark')}
+                    className="input py-2"
                   />
                 </div>
+              </div>
+            </div>
+
+            {/* Dynamic Deeniyaat + Syllabus + Remark */}
+            <div className="rounded-xl bg-cream-50 border border-cream-200 p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {formTemplate.deeniyaatFields.map((f) => (
+                <React.Fragment key={f.id}>
+                  <div>
+                    <label className="label">{tTerm(f.label)} (0–{f.maxMarks})</label>
+                    <input
+                      type="number"
+                      min="0"
+                      max={f.maxMarks}
+                      step="0.5"
+                      value={scoresByFieldId[f.id] ?? ''}
+                      onChange={(e) =>
+                        setScoresByFieldId((prev) => ({
+                          ...prev,
+                          [f.id]: normalizeNumInput(e.target.value),
+                        }))
+                      }
+                      placeholder="0"
+                      className="input py-2 ltr-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="label">{tTerm(f.label)} — {t('exam.remarks')}</label>
+                    <input
+                      type="text"
+                      dir="auto"
+                      value={subjectRemarks[f.id] ?? ''}
+                      onChange={(e) =>
+                        setSubjectRemarks((prev) => ({ ...prev, [f.id]: e.target.value }))
+                      }
+                      placeholder={t('exam.teacherRemark')}
+                      className="input py-2"
+                    />
+                  </div>
+                </React.Fragment>
               ))}
               <div>
-                <label className="label">Quran / Qaida Syllabus Covered</label>
-                <input value={quranSyllabus} onChange={(e) => setQuranSyllabus(e.target.value)} className="input" placeholder="e.g. Para 1 completed" />
-              </div>
-              <div>
-                <label className="label">Deeniyaat Syllabus Covered</label>
-                <input value={deeniyaatSyllabus} onChange={(e) => setDeeniyaatSyllabus(e.target.value)} className="input" placeholder="e.g. 5 Kalmas & Duas" />
+                <label className="label">{t('exam.deeniyaatSyllabus')}</label>
+                <input dir="auto" value={deeniyaatSyllabus} onChange={(e) => setDeeniyaatSyllabus(e.target.value)} className="input py-2" placeholder="e.g. 5 Kalmas & Duas" />
               </div>
             </div>
 
@@ -1307,29 +1403,66 @@ export const StudentProfilePage: React.FC = () => {
 
               <div className="px-4 py-3 border-t border-emerald-200 bg-emerald-50/70 text-xs font-bold text-navy-900 flex flex-wrap justify-between gap-2">
                 <span>
-                  Total Present: {attCalc.totalPresentDays} / {attCalc.totalWorkingDays} days (incl. {attCalc.totalSundays} Sundays)
+                  {t('exam.presentDays')}: {attCalc.totalPresentDays} / {attCalc.totalWorkingDays} ({attCalc.totalSundays} Sun)
                 </span>
-                <span className="text-emerald-800">
+                <span className="text-emerald-800 ltr-num">
                   {attCalc.totalPresentDays} ÷ {attCalc.totalWorkingDays || 1} × {formTemplate.attendanceMaxMarks} ={' '}
                   {dynTotals.attendanceObtained.toFixed(2)} / {formTemplate.attendanceMaxMarks}
                 </span>
               </div>
+              <div className="px-4 py-3 bg-white border-t border-emerald-100">
+                <label className="label">{t('exam.attendance')} — {t('exam.remarks')}</label>
+                <input
+                  type="text"
+                  dir="auto"
+                  value={subjectRemarks.attendance ?? ''}
+                  onChange={(e) =>
+                    setSubjectRemarks((prev) => ({ ...prev, attendance: e.target.value }))
+                  }
+                  placeholder={t('exam.teacherRemark')}
+                  className="input py-2"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="label">{t('exam.overallRemark')}</label>
+              <input
+                type="text"
+                dir="auto"
+                value={overallRemark}
+                onChange={(e) => setOverallRemark(e.target.value)}
+                placeholder={t('exam.teacherRemark')}
+                className="input py-2"
+              />
             </div>
 
             {/* Live Grand Total Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl bg-navy-900 text-white px-5 py-4">
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl bg-[#0F1E36] text-white px-5 py-4">
               <div>
-                <p className="text-[11px] uppercase tracking-wider text-gold-400 font-bold">Live Grand Total</p>
-                <p className="text-2xl font-extrabold">
+                <p className="text-[11px] uppercase tracking-wider text-[#C59B27] font-bold">{t('exam.grandTotal')}</p>
+                <p className="text-2xl font-extrabold ltr-num">
                   {dynTotals.grandObtained.toFixed(2)} / {dynTotals.grandMax} ({dynTotals.percentage.toFixed(2)}%)
                 </p>
-                <p className="text-xs text-cream-200/80 mt-0.5">
+                <p className="text-xs text-cream-200/80 mt-0.5 ltr-num">
                   Quran {dynTotals.quranObtained} • Deeniyaat {dynTotals.deeniyaatObtained} • Attendance {dynTotals.attendanceObtained.toFixed(2)}
                 </p>
               </div>
-              <button type="submit" disabled={hasAnyExamError} className="btn-gold">
-                <Save className="h-4 w-4" /> {editingExamId ? 'Update Exam Marks' : 'Save Exam Marks'}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetExamForm('monthly');
+                    switchTab('overview');
+                  }}
+                  className="rounded-xl border border-navy-600 bg-navy-800 px-3.5 py-2 text-xs font-semibold text-cream-100 hover:bg-navy-700"
+                >
+                  {t('common.cancel')}
+                </button>
+                <button type="submit" disabled={hasAnyExamError} className="btn-gold">
+                  <Save className="h-4 w-4" /> {t('exam.saveMarks')}
+                </button>
+              </div>
             </div>
           </form>
         </div>
@@ -1398,15 +1531,26 @@ export const StudentProfilePage: React.FC = () => {
                         {ex.attendanceMonths!.map((m) => {
                           const bounds = getMonthDateBounds(m.monthKey);
                           const absent = Math.max(0, m.workingDays - m.presentDays);
-                          const pct = m.workingDays > 0 ? ((m.presentDays / m.workingDays) * 100).toFixed(1) : '0.0';
+                          const pctNum = m.workingDays > 0 ? Math.min(100, (m.presentDays / m.workingDays) * 100) : 0;
+                          const pct = pctNum.toFixed(1);
                           return (
                             <tr key={m.monthKey}>
                               <td className="px-4 py-2.5 font-bold text-navy-900">{formatMonthShortLabel(m.monthKey)}</td>
-                              <td className="px-3 py-2.5 text-center text-navy-600">{formatDate(bounds.fromDate)} → {formatDate(bounds.tillDate)}</td>
-                              <td className="px-3 py-2.5 text-center">{m.workingDays}</td>
-                              <td className="px-3 py-2.5 text-center font-bold text-emerald-700">{m.presentDays}</td>
-                              <td className="px-3 py-2.5 text-center text-red-600">{absent}</td>
-                              <td className="px-4 py-2.5 text-center font-bold">{pct}%</td>
+                              <td className="px-3 py-2.5 text-center text-navy-600 ltr-num">{formatDate(bounds.fromDate)} → {formatDate(bounds.tillDate)}</td>
+                              <td className="px-3 py-2.5 text-center ltr-num">{m.workingDays}</td>
+                              <td className="px-3 py-2.5 text-center font-bold text-emerald-700 ltr-num">{m.presentDays}</td>
+                              <td className="px-3 py-2.5 text-center text-red-600 ltr-num">{absent}</td>
+                              <td className="px-4 py-2.5 text-center font-bold min-w-[110px]">
+                                <div className="flex items-center gap-2 justify-center">
+                                  <div className="w-16 h-1.5 rounded-full bg-cream-200 overflow-hidden">
+                                    <div
+                                      className={`h-full rounded-full ${pctNum >= 75 ? 'bg-emerald-500' : pctNum >= 50 ? 'bg-amber-500' : 'bg-red-500'}`}
+                                      style={{ width: `${pctNum}%` }}
+                                    />
+                                  </div>
+                                  <span className="ltr-num">{pct}%</span>
+                                </div>
+                              </td>
                             </tr>
                           );
                         })}
@@ -1668,59 +1812,102 @@ export const StudentProfilePage: React.FC = () => {
           )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="label">Full Name *</label>
-              <input value={editFullName} onChange={(e) => setEditFullName(e.target.value)} className="input" required />
+              <label className="label">{t('result.studentName')} *</label>
+              <input dir="auto" value={editFullName} onChange={(e) => setEditFullName(e.target.value)} className="input" required />
             </div>
             <div>
-              <label className="label">Father's Name *</label>
-              <input value={editFatherName} onChange={(e) => setEditFatherName(e.target.value)} className="input" required />
+              <label className="label">{t('result.fatherName')} *</label>
+              <input dir="auto" value={editFatherName} onChange={(e) => setEditFatherName(e.target.value)} className="input" required />
             </div>
             <div>
-              <label className="label">Class *</label>
+              <label className="label">{t('dir.colClass')} *</label>
               <select value={editClassId} onChange={(e) => setEditClassId(e.target.value)} className="input" required>
                 {sortedActiveClasses.map((c) => (
                   <option key={c.id} value={c.id}>{c.name}</option>
                 ))}
                 {classArchived && studentClass && (
-                  <option value={studentClass.id}>{studentClass.name} (Archived)</option>
+                  <option value={studentClass.id}>{studentClass.name} ({t('status.archived')})</option>
                 )}
               </select>
             </div>
             <div>
-              <label className="label">Roll Number</label>
-              <input value={editRollNumber} onChange={(e) => setEditRollNumber(e.target.value)} className="input" />
+              <label className="label">Roll #</label>
+              <input value={editRollNumber} onChange={(e) => setEditRollNumber(e.target.value)} className="input ltr-num" />
             </div>
+            {isSuperAdmin && (db.maktabs ?? []).length > 0 && (
+              <div>
+                <label className="label">{t('dir.colMaktab')}</label>
+                <select value={editMaktabId} onChange={(e) => setEditMaktabId(e.target.value)} className="input">
+                  {(db.maktabs ?? []).map((m) => (
+                    <option key={m.id} value={m.id}>{m.name}</option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div>
               <label className="label">Admission Date</label>
               <input type="date" value={editAdmissionDate} onChange={(e) => setEditAdmissionDate(e.target.value)} className="input" />
             </div>
             <div>
-              <label className="label">Status</label>
-              <select value={editStatus} onChange={(e) => setEditStatus(e.target.value as 'active' | 'archived')} className="input">
-                <option value="active">Active</option>
-                <option value="archived">Archived</option>
-              </select>
-            </div>
-            <div>
               <label className="label">Guardian Phone</label>
-              <input value={editPhone} onChange={(e) => setEditPhone(e.target.value)} className="input" placeholder="e.g. 9876543210" />
+              <input value={editPhone} onChange={(e) => setEditPhone(e.target.value)} className="input ltr-num" placeholder="e.g. 9876543210" />
             </div>
             <div>
               <label className="label">Area / Address</label>
-              <input value={editAddress} onChange={(e) => setEditAddress(e.target.value)} className="input" placeholder="e.g. Khrew" />
+              <input dir="auto" value={editAddress} onChange={(e) => setEditAddress(e.target.value)} className="input" placeholder="e.g. Khrew" />
             </div>
           </div>
+
+          <div className="rounded-xl border border-cream-200 bg-[#FAF8F3] p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="label mb-0">{t('dir.colStatus')}</label>
+              <div className="inline-flex rounded-xl border border-cream-300 bg-white p-0.5">
+                {(['active', 'suspended', 'archived'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setEditStatus(st)}
+                    className={cn(
+                      'rounded-lg px-3 py-1 text-xs font-bold transition',
+                      editStatus === st
+                        ? st === 'suspended'
+                          ? 'bg-amber-500 text-white'
+                          : st === 'archived'
+                            ? 'bg-slate-600 text-white'
+                            : 'bg-emerald-600 text-white'
+                        : 'text-navy-600 hover:bg-cream-50'
+                    )}
+                  >
+                    {t(`status.${st}` as 'status.active' | 'status.suspended' | 'status.archived')}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {editStatus === 'suspended' && (
+              <div>
+                <label className="label">{t('profile.reasonLabel')}</label>
+                <input
+                  dir="auto"
+                  value={editSuspensionReason}
+                  onChange={(e) => setEditSuspensionReason(e.target.value)}
+                  placeholder={t('profile.reasonPlaceholder')}
+                  className="input"
+                />
+              </div>
+            )}
+          </div>
+
           <div>
             <label className="label">Quran Progress</label>
-            <input value={editQuranProgress} onChange={(e) => setEditQuranProgress(e.target.value)} className="input" placeholder="e.g. Para 2 Nazra" />
+            <input dir="auto" value={editQuranProgress} onChange={(e) => setEditQuranProgress(e.target.value)} className="input" placeholder="e.g. Para 2 Nazra" />
           </div>
           <div>
             <label className="label">Notes / Remarks</label>
-            <textarea rows={2} value={editNotes} onChange={(e) => setEditNotes(e.target.value)} className="input" placeholder="Optional notes..." />
+            <textarea dir="auto" rows={2} value={editNotes} onChange={(e) => setEditNotes(e.target.value)} className="input" placeholder="Optional notes..." />
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setEditModalOpen(false)} className="btn-secondary">Cancel</button>
-            <button type="submit" className="btn-primary">Save Details</button>
+            <button type="button" onClick={() => setEditModalOpen(false)} className="btn-secondary">{t('common.cancel')}</button>
+            <button type="submit" className="btn-primary">{t('profile.saveDetails')}</button>
           </div>
         </form>
       </Modal>
@@ -1737,16 +1924,12 @@ export const StudentProfilePage: React.FC = () => {
         onSave={upsertExamResult}
       />
 
-      {/* Safe Archive / Delete Modal */}
+      {/* Safe Suspend / Archive / Delete Modal */}
       <Modal
         open={deleteModalOpen}
         onClose={() => setDeleteModalOpen(false)}
-        title={`Manage "${student.fullName}"`}
-        subtitle={
-          deleteGuard.canHardDelete
-            ? 'No linked exam, fee, or attendance records exist.'
-            : 'Linked historical records protect this student from permanent deletion.'
-        }
+        title={t('profile.suspendArchive')}
+        subtitle={`${student.fullName} • ${student.studentCode}`}
       >
         <div className="space-y-4">
           {deleteError && (
@@ -1755,8 +1938,44 @@ export const StudentProfilePage: React.FC = () => {
             </div>
           )}
 
+          <div className="rounded-xl border border-cream-200 bg-[#FAF8F3] p-4 space-y-3">
+            <label className="label mb-0">{t('dir.colStatus')}</label>
+            <div className="grid grid-cols-3 gap-2">
+              {(['active', 'suspended', 'archived'] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setManageStatus(st)}
+                  className={cn(
+                    'rounded-xl border px-3 py-2 text-xs font-bold transition',
+                    manageStatus === st
+                      ? st === 'suspended'
+                        ? 'border-amber-600 bg-amber-500 text-white shadow-sm'
+                        : st === 'archived'
+                          ? 'border-slate-700 bg-slate-600 text-white shadow-sm'
+                          : 'border-emerald-700 bg-emerald-600 text-white shadow-sm'
+                      : 'border-cream-300 bg-white text-navy-700 hover:bg-cream-50'
+                  )}
+                >
+                  {t(`status.${st}` as 'status.active' | 'status.suspended' | 'status.archived')}
+                </button>
+              ))}
+            </div>
+            <div>
+              <label className="label">{t('profile.reasonLabel')}</label>
+              <input
+                type="text"
+                dir="auto"
+                value={manageReason}
+                onChange={(e) => setManageReason(e.target.value)}
+                placeholder={t('profile.reasonPlaceholder')}
+                className="input"
+              />
+            </div>
+          </div>
+
           {!deleteGuard.canHardDelete ? (
-            <div className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-900">
+            <div className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-900">
               <AlertCircle className="h-5 w-5 shrink-0 text-amber-600 mt-0.5" />
               <div className="space-y-1">
                 <p className="font-bold">Hard delete is blocked to preserve financial &amp; academic history.</p>
@@ -1769,32 +1988,26 @@ export const StudentProfilePage: React.FC = () => {
               </div>
             </div>
           ) : (
-            <div className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900">
+            <div className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs text-emerald-900">
               <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600 mt-0.5" />
-              <p>This student has zero linked records and may be safely archived or deleted permanently.</p>
+              <p>This student has zero linked records and may be updated or deleted permanently.</p>
             </div>
           )}
 
           <div className="flex flex-wrap justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setDeleteModalOpen(false)} className="btn-secondary">Cancel</button>
-            <button
-              type="button"
-              onClick={() => {
-                archiveStudent(student.id);
-                setDeleteModalOpen(false);
-              }}
-              className="btn-primary"
-            >
-              {isArchivedStudent(student) ? <RotateCcw className="h-4 w-4" /> : <Archive className="h-4 w-4" />}
-              {isArchivedStudent(student) ? 'Restore Student' : 'Archive Student'}
+            <button type="button" onClick={() => setDeleteModalOpen(false)} className="btn-secondary">
+              {t('common.cancel')}
+            </button>
+            <button type="button" onClick={handleSaveManagedStatus} className="btn-gold">
+              {t('profile.updateStatus')}
             </button>
             {deleteGuard.canHardDelete && (
               <button
                 type="button"
                 onClick={handleConfirmDelete}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-700"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-red-700"
               >
-                <Trash2 className="h-4 w-4" /> Delete Permanently
+                <Trash2 className="h-3.5 w-3.5" /> Delete Permanently
               </button>
             )}
           </div>

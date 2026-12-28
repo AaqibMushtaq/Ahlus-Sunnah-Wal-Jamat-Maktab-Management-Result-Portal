@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import { createInitialDatabase } from './seedData';
 import {
   DEFAULT_DEENIYAAT_FIELDS,
   DEFAULT_QURAN_FIELDS,
+  applySavedExamResultsToClassResults,
   calculateCombinedExamsSummary,
   calculateDynamicExamTotals,
   getStudentDeleteGuard,
+  resolveScopedResultRowBadge,
 } from './maktabModel';
+import type { ComputedStudentResult, SavedExamResultRecord } from '@/types/database';
 
 describe('360° Student Profile — Combined Exams Summary', () => {
   it('computes Monthly (210.00/300) + 6-Month (210.22/300) -> 2 of 3, 420.22/600 (70.04%), Avg 210.11/300', () => {
@@ -96,5 +100,157 @@ describe('360° Student Profile — Dynamic ExamFieldTemplate (incl. Makharij)',
     expect(res.grandObtained).toBe(254);
     expect(res.grandMax).toBe(300);
     expect(res.percentage).toBe(84.67);
+  });
+});
+
+describe('Official Result Card — Scoped Passed Badges & Per-Subject Remarks', () => {
+  it('shows Passed/Failed ONLY on Quran Subtotal & Deeniyaat, never on Adayegi/Rawanee/Lehja/Attendance, and shows Grade on Grand Total', () => {
+    expect(
+      resolveScopedResultRowBadge({
+        rowKind: 'quran_component',
+        obtainedMarks: 45,
+        maxMarks: 50,
+      }).showBadge
+    ).toBe(false);
+
+    expect(
+      resolveScopedResultRowBadge({
+        rowKind: 'attendance',
+        obtainedMarks: 95,
+        maxMarks: 100,
+      }).showBadge
+    ).toBe(false);
+
+    const quranSubPass = resolveScopedResultRowBadge({
+      rowKind: 'quran_subtotal',
+      obtainedMarks: 78,
+      maxMarks: 100,
+      passingPercentage: 33,
+    });
+    expect(quranSubPass).toEqual({ showBadge: true, tone: 'green', statusKey: 'passed' });
+
+    const deeniyaatFail = resolveScopedResultRowBadge({
+      rowKind: 'deeniyaat',
+      obtainedMarks: 20,
+      maxMarks: 100,
+      passingPercentage: 33,
+    });
+    expect(deeniyaatFail).toEqual({ showBadge: true, tone: 'red', statusKey: 'failed' });
+
+    const grandGrade = resolveScopedResultRowBadge({
+      rowKind: 'grand_total',
+      grade: 'B+',
+    });
+    expect(grandGrade).toEqual({ showBadge: true, tone: 'navy', statusKey: 'grade' });
+  });
+
+  it('hydrates per-subject and overall teacher remarks onto exam breakdown cleanly', () => {
+    const init = createInitialDatabase();
+    const session = init.sessions[0];
+    const studentId = 'stu-rem-1';
+    const baseResults: ComputedStudentResult[] = [
+      {
+        student: {
+          id: studentId,
+          studentCode: 'ASWJ-2026-0009',
+          rollNumber: '9',
+          fullName: 'Bilal Ahmad',
+          fatherName: 'Bashir Ahmad',
+          classId: init.classes[0].id,
+          sessionId: session.id,
+          admissionDate: '2026-09-01',
+          quranProgress: 'Para 3',
+          status: 'active',
+          createdAt: '2026-09-01T00:00:00Z',
+          updatedAt: '2026-09-01T00:00:00Z',
+        },
+        className: init.classes[0].name,
+        attendance: {
+          totalWorkingDays: 30,
+          totalPresentDays: 24,
+          totalAbsentDays: 6,
+          attendancePercentage: 80,
+          attendanceMarks: 80,
+          attendanceMaxMarks: 100,
+          enteredPeriodsCount: 1,
+          totalPeriodsCount: 1,
+          hasMissingEntries: false,
+          breakdown: [],
+        },
+        exam: {
+          examObtained: 0,
+          examMaxMarks: 200,
+          configuredExamMaxMarks: 200,
+          examPercentage: 0,
+          hasMaxMarksMismatch: false,
+          enteredSubjectsCount: 0,
+          totalSubjectsCount: 0,
+          hasMissingMarks: true,
+          breakdown: [],
+        },
+        fee: {
+          totalApplicableFee: 1500,
+          totalPaid: 1500,
+          totalWaived: 0,
+          outstandingFee: 0,
+          status: 'CLEARED',
+          paymentCount: 1,
+        },
+        grandTotal: 80,
+        grandMaxMarks: 300,
+        percentage: 26.67,
+        grade: 'F',
+        gradeRemarks: 'Needs Improvement',
+        isComplete: false,
+        isPass: false,
+        isRankingEligible: false,
+        ineligibilityReason: null,
+        officialRank: null,
+      },
+    ];
+
+    const savedExam: SavedExamResultRecord = {
+      id: 'ex-rem-1',
+      sessionId: session.id,
+      classId: init.classes[0].id,
+      studentId,
+      examType: 'monthly',
+      examDate: '2026-12-20',
+      examStatus: 'published',
+      quranAdayegi: 42,
+      quranRawanee: 26,
+      quranLehja: 17,
+      quranObtained: 85,
+      quranMax: 100,
+      deeniyaatObtained: 88,
+      deeniyaatMax: 100,
+      attendanceObtained: 90,
+      attendanceMax: 100,
+      grandObtained: 263,
+      grandMax: 300,
+      percentage: 87.67,
+      remarks: 'Ma sha Allah, steady improvement overall',
+      subjectRemarks: {
+        'qf-adayegi': 'Makharij واضح ہیں',
+        'qf-rawanee': 'Good fluency',
+        'qf-lehja': 'Needs gentle tone practice',
+        'df-deeniyaat': 'All 5 Kalmas memorised',
+      },
+      updatedAt: '2026-12-20T00:00:00Z',
+    };
+
+    const computed = applySavedExamResultsToClassResults({
+      baseResults,
+      examResults: [savedExam],
+      session,
+      settings: init.settings,
+    });
+
+    expect(computed[0].grandTotal).toBe(263);
+    expect(computed[0].exam.breakdown[0].remarks).toBe('Makharij واضح ہیں');
+    expect(computed[0].exam.breakdown[1].remarks).toBe('Good fluency');
+    expect(computed[0].exam.breakdown[2].remarks).toBe('Needs gentle tone practice');
+    expect(computed[0].exam.breakdown[3].remarks).toBe('All 5 Kalmas memorised');
+    expect(computed[0].savedExam?.remarks).toBe('Ma sha Allah, steady improvement overall');
   });
 });

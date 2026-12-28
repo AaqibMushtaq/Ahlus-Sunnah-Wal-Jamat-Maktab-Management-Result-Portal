@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, Building2, CheckCircle2, Lock, Save, Users } from 'lucide-react';
 import { usePortal } from '@/context/PortalContext';
+import { useLanguage } from '@/context/LanguageContext';
 import { Modal } from '@/components/ui/Modal';
 import { Badge } from '@/components/ui/Badge';
 import {
@@ -39,6 +40,7 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
     activeMaktab,
     batchUpsertExamResults,
   } = usePortal();
+  const { t } = useLanguage();
 
   const maktabs = useMemo(() => db.maktabs ?? [], [db.maktabs]);
   const activeClasses = useMemo(
@@ -233,7 +235,7 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-xl border border-cream-200 bg-[#FAF8F3] p-3.5">
           <div>
             <label className="label" htmlFor="batch-maktab-select">
-              Maktab
+              {t('dir.colMaktab')}
             </label>
             {isSuperAdmin ? (
               <select
@@ -242,7 +244,7 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
                 onChange={(e) => setSelectedMaktab(e.target.value)}
                 className="input py-2"
               >
-                <option value="all">All Maktabs</option>
+                <option value="all">{t('app.allMaktabs')}</option>
                 {maktabs.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.name}
@@ -264,7 +266,7 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
 
           <div>
             <label className="label" htmlFor="batch-class-select">
-              Class
+              {t('dir.colClass')}
             </label>
             <select
               id="batch-class-select"
@@ -272,7 +274,7 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
               onChange={(e) => setSelectedClassId(e.target.value)}
               className="input py-2"
             >
-              <option value="">All Classes</option>
+              <option value="">{t('dir.allClasses')}</option>
               {activeClasses.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
@@ -283,7 +285,7 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
 
           <div>
             <label className="label" htmlFor="batch-exam-select">
-              Exam
+              {t('exam.basis')}
             </label>
             <select
               id="batch-exam-select"
@@ -291,9 +293,9 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
               onChange={(e) => setExamType(e.target.value as ExamType)}
               className="input py-2"
             >
-              <option value="monthly">Monthly Exam</option>
-              <option value="six_month">6-Month Exam</option>
-              <option value="yearly">Yearly Exam</option>
+              <option value="monthly">{t('exam.monthly')}</option>
+              <option value="six_month">{t('exam.sixMonth')}</option>
+              <option value="yearly">{t('exam.yearly')}</option>
             </select>
           </div>
         </div>

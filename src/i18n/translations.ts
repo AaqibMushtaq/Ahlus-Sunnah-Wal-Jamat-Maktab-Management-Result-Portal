@@ -1,0 +1,221 @@
+export type Locale = 'en' | 'ur';
+
+export const TRANSLATIONS = {
+  // Navigation
+  'nav.superAdmin': { en: 'Super Admin Panel', ur: 'سپر ایڈمن پینل' },
+  'nav.dashboard': { en: 'Dashboard', ur: 'ڈیش بورڈ' },
+  'nav.classes': { en: 'Classes', ur: 'کلاسز' },
+  'nav.students': { en: 'Students', ur: 'طلبہ' },
+  'nav.attendance': { en: 'Attendance', ur: 'حاضری' },
+  'nav.subjects': { en: 'Subjects & Exams', ur: 'مضامین و امتحانات' },
+  'nav.fees': { en: 'Fee Management', ur: 'فیس کا انتظام' },
+  'nav.expenses': { en: 'Expenses', ur: 'اخراجات' },
+  'nav.results': { en: 'Results', ur: 'نتائج' },
+  'nav.meritList': { en: 'Merit List', ur: 'میرٹ لسٹ' },
+  'nav.reports': { en: 'Reports', ur: 'رپورٹس' },
+  'nav.settings': { en: 'Settings', ur: 'ترتیبات' },
+
+  // Header & Roles
+  'app.subtitle': { en: 'Maktab Result Portal', ur: 'مکتب رزلٹ پورٹل' },
+  'app.umbrella': { en: 'Ihya-ul-Makatib Khrew', ur: 'احیاء المکاتب کھریو' },
+  'app.session': { en: 'Session', ur: 'تعلیمی سال' },
+  'app.signOut': { en: 'Sign Out', ur: 'سائن آؤٹ' },
+  'app.openMenu': { en: 'Open menu', ur: 'مینو کھولیں' },
+  'app.closeSidebar': { en: 'Close sidebar', ur: 'سائیڈبار بند کریں' },
+  'app.allMaktabs': { en: 'All Maktabs', ur: 'تمام مکاتب' },
+  'app.allKhrewMaktabs': { en: 'All Khrew Maktabs', ur: 'تمام کھریو مکاتب' },
+  'app.allMaktabsCombined': { en: 'All Maktabs (Combined)', ur: 'تمام مکاتب (مشترکہ)' },
+  'app.assignedMaktab': { en: 'Assigned Maktab', ur: 'مختص مکتب' },
+  'role.superAdmin': { en: 'Super Admin', ur: 'سپر ایڈمن' },
+  'role.maktabAdmin': { en: 'Maktab Admin', ur: 'مکتب ایڈمن' },
+  'role.demoAdmin': { en: 'Demo Admin', ur: 'ڈیمو ایڈمن' },
+  'common.searchPlaceholder': { en: 'Search students...', ur: 'طلبہ تلاش کریں...' },
+  'common.back': { en: 'Back', ur: 'واپس' },
+  'common.cancel': { en: 'Cancel', ur: 'منسوخ' },
+  'common.save': { en: 'Save', ur: 'محفوظ کریں' },
+  'common.edit': { en: 'Edit', ur: 'ترمیم' },
+  'common.add': { en: '+ Add', ur: '+ شامل کریں' },
+  'common.print': { en: 'Print', ur: 'پرنٹ' },
+  'common.downloadPdf': { en: 'Download PDF', ur: 'پی ڈی ایف ڈاؤنلوڈ' },
+  'common.none': { en: 'None recorded', ur: 'کوئی اندراج نہیں' },
+  'common.notAdded': { en: 'Not added', ur: 'درج نہیں' },
+
+  // Statuses & Fee Dots
+  'status.active': { en: 'Active', ur: 'فعال' },
+  'status.suspended': { en: 'Suspended', ur: 'معطل' },
+  'status.archived': { en: 'Archived', ur: 'آرکائیو' },
+  'status.activeOnly': { en: 'Active Only', ur: 'صرف فعال' },
+  'status.allStudents': { en: 'All Students', ur: 'تمام طلبہ' },
+  'status.all': { en: 'All', ur: 'سب' },
+  'fee.paid': { en: 'Paid', ur: 'ادا شدہ' },
+  'fee.due': { en: 'Due', ur: 'واجب الادا' },
+  'fee.waived': { en: 'Waived', ur: 'معاف' },
+  'fee.partial': { en: 'Due', ur: 'واجب الادا' },
+  'fee.unknown': { en: '—', ur: '—' },
+
+  // Student Directory
+  'dir.title': { en: 'Student Directory', ur: 'طلبہ کی فہرست' },
+  'dir.addStudent': { en: 'Add Student', ur: 'طالب علم شامل کریں' },
+  'dir.shown': { en: 'Shown', ur: 'ظاہر' },
+  'dir.allClasses': { en: 'All Classes', ur: 'تمام کلاسز' },
+  'dir.listView': { en: 'List view', ur: 'فہرست' },
+  'dir.gridView': { en: 'Grid view', ur: 'گرڈ' },
+  'dir.colStudent': { en: 'Student', ur: 'طالب علم' },
+  'dir.colRollId': { en: 'Roll / ID', ur: 'رول / آئی ڈی' },
+  'dir.colMaktab': { en: 'Maktab', ur: 'مکتب' },
+  'dir.colClass': { en: 'Class', ur: 'کلاس' },
+  'dir.colStatus': { en: 'Status', ur: 'حیثیت' },
+  'dir.colFee': { en: 'Fee', ur: 'فیس' },
+  'dir.sonOf': { en: 'S/O', ur: 'ولد' },
+  'dir.rollPrefix': { en: 'Roll #', ur: 'رول نمبر ' },
+  'dir.emptyTitle': { en: 'No students found', ur: 'کوئی طالب علم نہیں ملا' },
+  'dir.emptySearchDesc': {
+    en: 'Try clearing your search or switching status/class filters.',
+    ur: 'اپنی تلاش صاف کریں یا کلاس اور حیثیت کا فلٹر تبدیل کریں۔',
+  },
+  'dir.emptyDefaultDesc': {
+    en: 'Enroll your first student to begin managing attendance, exams, fees, and rankings.',
+    ur: 'حاضری، امتحانات اور فیس کے انتظام کے لیے پہلا طالب علم درج کریں۔',
+  },
+  'dir.enrollStudent': { en: 'Enroll Student', ur: 'نیا داخلہ' },
+
+  // Student Profile & Action Modals
+  'profile.editDetails': { en: 'Edit Details', ur: 'تفصیلات میں ترمیم' },
+  'profile.suspendArchive': { en: 'Suspend / Archive', ur: 'معطل / آرکائیو' },
+  'profile.resultCard': { en: 'Result Card', ur: 'رزلٹ کارڈ' },
+  'profile.printProfile': { en: 'Print', ur: 'پرنٹ' },
+  'profile.latestResult': { en: 'Latest Result', ur: 'تازہ ترین نتیجہ' },
+  'profile.attendance': { en: 'Attendance', ur: 'حاضری' },
+  'profile.feeStatus': { en: 'Fee Status', ur: 'فیس کی کیفیت' },
+  'profile.examsRecorded': { en: 'Exams Recorded', ur: 'درج امتحانات' },
+  'profile.tabOverview': { en: 'Overview', ur: 'مجموعی جائزہ' },
+  'profile.tabExams': { en: 'Exams & Marks', ur: 'امتحانات و نمبرات' },
+  'profile.tabAttendance': { en: 'Attendance', ur: 'حاضری' },
+  'profile.tabFees': { en: 'Fees & Auto-Collect', ur: 'فیس و آٹو کلیکٹ' },
+  'profile.detailsTitle': { en: 'Details', ur: 'تفصیلات' },
+  'profile.syllabusTitle': { en: 'Syllabus Progress', ur: 'نصاب کی پیش رفت' },
+  'profile.allExamsSummary': { en: 'All Exams Summary', ur: 'تمام امتحانات کا خلاصہ' },
+  'profile.enterMarks': { en: 'Enter Marks', ur: 'نمبر درج کریں' },
+  'profile.reasonLabel': { en: 'Reason / Note (Optional)', ur: 'وجہ / نوٹ (اختیاری)' },
+  'profile.reasonPlaceholder': {
+    en: 'e.g. Fee overdue, irregular attendance, left mid-term...',
+    ur: 'مثلاً غیر حاضری، فیس بقایا، یا رخصت کی وجہ...',
+  },
+  'profile.updateStatus': { en: 'Save Status', ur: 'حیثیت محفوظ کریں' },
+  'profile.saveDetails': { en: 'Save Details', ur: 'تفصیلات محفوظ کریں' },
+  'profile.suspendedNotice': {
+    en: 'This student is suspended and excluded from active rosters and official merit rankings.',
+    ur: 'یہ طالب علم معطل ہے اور فعال فہرست اور میرٹ لسٹ سے خارج ہے۔',
+  },
+  'profile.archivedNotice': {
+    en: 'This student is archived and excluded from active rosters, fee KPIs, and merit rankings.',
+    ur: 'یہ طالب علم آرکائیو شدہ ہے اور فعال فہرست اور میرٹ لسٹ سے خارج ہے۔',
+  },
+  'profile.monthlyBase': { en: 'Monthly Base', ur: 'ماہانہ بنیاد' },
+  'profile.autoCollect': { en: 'Auto-Collect', ur: 'آٹو کلیکٹ' },
+  'profile.pendingBalance': { en: 'Pending Balance', ur: 'واجب الادا رقم' },
+  'profile.recordPay': { en: '+ Pay', ur: '+ فیس جمع کریں' },
+  'profile.paymentHistory': { en: 'Payment History', ur: 'فیس کی ادائیگی کی تاریخ' },
+
+  // Exam Basis & Subjects
+  'exam.monthly': { en: 'Monthly Exam', ur: 'ماہانہ امتحان' },
+  'exam.sixMonth': { en: '6-Month Exam', ur: 'ششماہی امتحان' },
+  'exam.yearly': { en: 'Yearly Exam', ur: 'سالانہ امتحان' },
+  'exam.basis': { en: 'Exam Basis', ur: 'امتحان کی قسم' },
+  'exam.date': { en: 'Exam Date', ur: 'تاریخِ امتحان' },
+  'exam.status': { en: 'Status', ur: 'حالت' },
+  'exam.period': { en: 'Period (From → Till)', ur: 'مدت (از ← تا)' },
+  'exam.draft': { en: 'Draft', ur: 'مسودہ' },
+  'exam.published': { en: 'Published', ur: 'شائع شدہ' },
+  'exam.pending': { en: 'Pending', ur: 'زیرِ التوا' },
+  'exam.recorded': { en: 'Recorded', ur: 'درج شدہ' },
+  'exam.quranQaida': { en: 'Quran & Qaida', ur: 'قرآن و قاعدہ' },
+  'exam.quranSubtotal': { en: 'Quran & Qaida Subtotal', ur: 'قرآن و قاعدہ کل' },
+  'exam.adayegi': { en: 'Adayegi', ur: 'ادائیگی' },
+  'exam.rawanee': { en: 'Rawanee', ur: 'روانی' },
+  'exam.lehja': { en: 'Lehja', ur: 'لہجہ' },
+  'exam.makharij': { en: 'Makharij', ur: 'مخارج' },
+  'exam.deeniyaat': { en: 'Deeniyaat', ur: 'دینیات' },
+  'exam.attendance': { en: 'Attendance', ur: 'حاضری' },
+  'exam.remarks': { en: 'Remarks', ur: 'کیفیت' },
+  'exam.overallRemark': { en: 'Overall Remark', ur: 'مجموعی کیفیت' },
+  'exam.teacherRemark': { en: 'Teacher remark...', ur: 'استاد کی رائے / کیفیت...' },
+  'exam.quranSyllabus': { en: 'Quran / Qaida Syllabus', ur: 'قرآن و قاعدہ نصاب' },
+  'exam.deeniyaatSyllabus': { en: 'Deeniyaat Syllabus', ur: 'دینیات نصاب' },
+  'exam.workingDays': { en: 'Working Days', ur: 'کل ایامِ کار' },
+  'exam.presentDays': { en: 'Present Days', ur: 'حاضری کے دن' },
+  'exam.absentDays': { en: 'Absent Days', ur: 'غیر حاضری' },
+  'exam.rate': { en: 'Rate', ur: 'تناسب' },
+  'exam.grandTotal': { en: 'Grand Total', ur: 'مجموعی نمبر' },
+  'exam.saveMarks': { en: 'Save Marks', ur: 'نمبر محفوظ کریں' },
+
+  // Result Card
+  'result.officialCardTitle': { en: 'OFFICIAL ACADEMIC RESULT CARD', ur: 'سرکاری تعلیمی نتیجہ کارڈ' },
+  'result.studentName': { en: 'Student Name', ur: 'نام طالب علم' },
+  'result.fatherName': { en: "Father's Name", ur: 'ولدیت' },
+  'result.quranMemorised': { en: 'Quran Memorised / Studied', ur: 'حفظ / ناظرہ مقدار' },
+  'result.totalAttendance': { en: 'Total Attendance', ur: 'کل حاضری' },
+  'result.marksTableTitle': { en: 'Examination Marks', ur: 'امتحانی نمبرات' },
+  'result.colSubject': { en: 'Subject / Component', ur: 'مضمون / جزو' },
+  'result.colMarks': { en: 'Marks', ur: 'نمبرات' },
+  'result.colPct': { en: '%', ur: 'فیصد' },
+  'result.colStatus': { en: 'Status', ur: 'کیفیتِ کامیابی' },
+  'result.colRemarks': { en: 'Remarks', ur: 'کیفیت' },
+  'result.passed': { en: 'Passed', ur: 'کامیاب' },
+  'result.failed': { en: 'Failed', ur: 'ناکام' },
+  'result.grade': { en: 'Grade', ur: 'درجہ' },
+  'result.percentage': { en: 'Percentage', ur: 'فیصد' },
+  'result.result': { en: 'Result', ur: 'نتیجہ' },
+  'result.officialRank': { en: 'Official Rank', ur: 'مقام / پوزیشن' },
+  'result.withheld': { en: 'Withheld', ur: 'روکا گیا' },
+  'result.rankWithheldNote': {
+    en: 'Actual marks and grade are shown below. Official rank is withheld until eligibility criteria are satisfied.',
+    ur: 'حقیقی نمبرات اور گریڈ نیچے درج ہیں۔ اہلیت مکمل ہونے تک سرکاری پوزیشن روکی گئی ہے۔',
+  },
+  'result.sigTeacher': { en: 'Class Teacher', ur: 'کلاس ٹیچر' },
+  'result.sigController': { en: 'Controller of Exams', ur: 'ناظم امتحانات' },
+  'result.sigHead': { en: 'Head of Maktab', ur: 'مہتمم مکتب' },
+} as const;
+
+export type TranslationKey = keyof typeof TRANSLATIONS;
+
+export function getTranslation(locale: Locale, key: TranslationKey, fallback?: string): string {
+  const entry = TRANSLATIONS[key];
+  if (!entry) return fallback ?? key;
+  return entry[locale] || entry.en || fallback || key;
+}
+
+/**
+ * Translates common subject/exam terms (e.g. "Quran & Qaida — Adayegi") cleanly in Urdu UI.
+ */
+export function translateDynamicTerm(text: string, locale: Locale): string {
+  if (locale === 'en' || !text) return text;
+  const lower = text.toLowerCase();
+  if (lower === 'adayegi' || lower === 'quran & qaida — adayegi') {
+    return lower.includes('—')
+      ? `${TRANSLATIONS['exam.quranQaida'].ur} — ${TRANSLATIONS['exam.adayegi'].ur}`
+      : TRANSLATIONS['exam.adayegi'].ur;
+  }
+  if (lower === 'rawanee' || lower === 'quran & qaida — rawanee') {
+    return lower.includes('—')
+      ? `${TRANSLATIONS['exam.quranQaida'].ur} — ${TRANSLATIONS['exam.rawanee'].ur}`
+      : TRANSLATIONS['exam.rawanee'].ur;
+  }
+  if (lower === 'lehja' || lower === 'quran & qaida — lehja') {
+    return lower.includes('—')
+      ? `${TRANSLATIONS['exam.quranQaida'].ur} — ${TRANSLATIONS['exam.lehja'].ur}`
+      : TRANSLATIONS['exam.lehja'].ur;
+  }
+  if (lower === 'makharij' || lower === 'quran & qaida — makharij') {
+    return lower.includes('—')
+      ? `${TRANSLATIONS['exam.quranQaida'].ur} — ${TRANSLATIONS['exam.makharij'].ur}`
+      : TRANSLATIONS['exam.makharij'].ur;
+  }
+  if (lower === 'deeniyaat') return TRANSLATIONS['exam.deeniyaat'].ur;
+  if (lower === 'quran & qaida') return TRANSLATIONS['exam.quranQaida'].ur;
+  if (lower === 'attendance') return TRANSLATIONS['exam.attendance'].ur;
+  if (lower === 'monthly exam') return TRANSLATIONS['exam.monthly'].ur;
+  if (lower === '6-month exam') return TRANSLATIONS['exam.sixMonth'].ur;
+  if (lower === 'yearly exam') return TRANSLATIONS['exam.yearly'].ur;
+  return text;
+}

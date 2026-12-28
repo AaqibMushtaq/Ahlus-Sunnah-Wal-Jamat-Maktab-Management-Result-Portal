@@ -1,5 +1,6 @@
 import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { LanguageProvider } from '@/context/LanguageContext';
 import { PortalProvider } from '@/context/PortalContext';
 import { AuthGate } from '@/components/auth/AuthGate';
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
@@ -24,9 +25,10 @@ import { ExpensesPage } from '@/pages/ExpensesPage';
 export function App() {
   return (
     <ErrorBoundary>
-      <AuthGate>
-        <PortalProvider>
-          <BrowserRouter>
+      <LanguageProvider>
+        <AuthGate>
+          <PortalProvider>
+            <BrowserRouter>
             <Routes>
               <Route element={<AppLayout />}>
                 <Route path="/" element={<DashboardPage />} />
@@ -58,6 +60,7 @@ export function App() {
           </BrowserRouter>
         </PortalProvider>
       </AuthGate>
+      </LanguageProvider>
     </ErrorBoundary>
   );
 }

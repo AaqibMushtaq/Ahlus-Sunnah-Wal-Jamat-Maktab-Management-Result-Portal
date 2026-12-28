@@ -449,6 +449,7 @@ export async function loadPortalDatabaseFromSupabase(
         contactPhone: r.contact_phone || undefined,
         guardianAddress: r.guardian_address || undefined,
         notes: r.notes || undefined,
+        suspensionReason: r.suspension_reason ?? null,
         status: r.status,
         photoStoragePath: storagePath,
         photoDataUrl: signedUrl,
@@ -658,6 +659,11 @@ export async function loadPortalDatabaseFromSupabase(
         percentage,
         quranSyllabusCovered: String(r.quran_syllabus_covered ?? ''),
         deeniyaatSyllabusCovered: String(r.deeniyaat_syllabus_covered ?? ''),
+        remarks: r.remarks ? String(r.remarks) : '',
+        subjectRemarks:
+          r.subject_remarks && typeof r.subject_remarks === 'object' && !Array.isArray(r.subject_remarks)
+            ? (r.subject_remarks as Record<string, string>)
+            : {},
         customScoresByFieldId: rawCustomScores,
         fieldSchemaSnapshot: rawSnapshot?.[0],
         updatedAt: String(r.updated_at || new Date().toISOString()),
@@ -919,6 +925,9 @@ export async function upsertStudentSupabase(
     notes: student.notes || null,
     status: student.status,
   };
+  if (student.suspensionReason !== undefined) {
+    payload.suspension_reason = student.suspensionReason || null;
+  }
   if (maktabId !== undefined) {
     const clean = maktabId?.trim() || null;
     if (!clean || !isValidUuid(clean)) {
@@ -926,7 +935,19 @@ export async function upsertStudentSupabase(
     }
     payload.maktab_id = clean;
   }
-  const { error } = await client.from('students').upsert(payload);
+  let { error } = await client.from('students').upsert(payload);
+  // Tolerant fallback if migration 011 column suspension_reason is not yet applied
+  if (error && 'suspension_reason' in payload && /suspension_reason/i.test(error.message)) {
+    delete payload.suspension_reason;
+    const retry = await client.from('students').upsert(payload);
+    error = retry.error;
+  }
+  if (error && student.status === 'suspended' && /check constraint/i.test(error.message)) {
+    return {
+      ok: false,
+      error: "Database constraint missing 'suspended' status. Run supabase/migrations/011_suspended_students_and_subject_remarks.sql in Supabase SQL Editor.",
+    };
+  }
   return error ? { ok: false, error: formatPostgresConflictError(error) } : { ok: true };
 }
 
@@ -1415,11 +1436,23 @@ export async function upsertSavedExamResultRecordSupabase(
     custom_grand_total: record.grandObtained,
     quran_syllabus_covered: record.quranSyllabusCovered ?? '',
     deeniyaat_syllabus_covered: record.deeniyaatSyllabusCovered ?? '',
+    remarks: record.remarks ?? null,
+    subject_remarks: record.subjectRemarks ?? {},
   };
 
-  const { error } = await client
+  let { error } = await client
     .from('exam_results')
     .upsert(payload, { onConflict: 'maktab_id,exam_id,student_id' });
+
+  // Tolerant fallback if migration 011 subject_remarks column is not yet deployed
+  if (error && /subject_remarks/i.test(error.message)) {
+    const fallbackPayload: Record<string, unknown> = { ...payload };
+    delete fallbackPayload.subject_remarks;
+    const retry = await client
+      .from('exam_results')
+      .upsert(fallbackPayload, { onConflict: 'maktab_id,exam_id,student_id' });
+    error = retry.error;
+  }
 
   return error ? { ok: false, error: error.message } : { ok: true, id: record.id, examId };
 }

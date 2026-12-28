@@ -176,6 +176,8 @@ export function buildSavedExamResultFromQuickEntry(params: {
   quranObtained: number;
   deeniyaatObtained: number;
   attendanceObtained: number;
+  remarks?: string;
+  subjectRemarks?: Record<string, string>;
   template?: SavedExamFieldTemplate;
 }): SavedExamResultRecord {
   const {
@@ -187,6 +189,8 @@ export function buildSavedExamResultFromQuickEntry(params: {
     quranObtained,
     deeniyaatObtained,
     attendanceObtained,
+    remarks,
+    subjectRemarks,
     template,
   } = params;
 
@@ -227,6 +231,8 @@ export function buildSavedExamResultFromQuickEntry(params: {
     percentage,
     quranSyllabusCovered: existingRecord?.quranSyllabusCovered || student.quranProgress || '',
     deeniyaatSyllabusCovered: existingRecord?.deeniyaatSyllabusCovered || '',
+    remarks: remarks ?? existingRecord?.remarks ?? '',
+    subjectRemarks: subjectRemarks ?? existingRecord?.subjectRemarks ?? {},
     customScoresByFieldId: customScores,
     fieldSchemaSnapshot: template ?? existingRecord?.fieldSchemaSnapshot,
     updatedAt: new Date().toISOString(),

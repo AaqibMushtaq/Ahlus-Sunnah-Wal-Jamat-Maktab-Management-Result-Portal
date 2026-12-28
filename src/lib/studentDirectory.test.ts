@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_KHREW_MAKTABS } from '@/lib/seedData';
+import { isActiveRosterStudent, isSuspendedStudent } from '@/lib/calculations';
 import {
   countActiveScopedStudents,
   filterDirectoryStudents,
+  getFeeDotMeta,
   getMaktabBadgeMeta,
   getStudentInitials,
+  getStudentStatusBadgeMeta,
   resolveEffectiveMaktabFilter,
   resolveStudentMaktab,
 } from '@/lib/studentDirectory';
@@ -214,5 +217,80 @@ describe('studentDirectory helpers', () => {
       maktabFilter: 'all',
     });
     expect(adminLocked).toBe(1);
+  });
+
+  it('filters Suspended students accurately and excludes them from Active counts & rosters', () => {
+    const sessions = [makeSession('session-lone', 'maktab-lone-masjid', true)];
+    const students = [
+      makeStudent({ id: 'a1', rollNumber: '1', status: 'active', fullName: 'Active One' }),
+      makeStudent({ id: 'sp1', rollNumber: '2', status: 'suspended', suspensionReason: 'Overdue fees', fullName: 'Suspended One' }),
+      makeStudent({ id: 'ar1', rollNumber: '3', status: 'archived', fullName: 'Archived One' }),
+    ];
+
+    expect(isSuspendedStudent(students[1])).toBe(true);
+    expect(isActiveRosterStudent(students[1])).toBe(false);
+    expect(getStudentStatusBadgeMeta(students[1])).toEqual({ statusKey: 'suspended', variant: 'amber' });
+
+    const activeOnly = filterDirectoryStudents({
+      students,
+      maktabs: allMaktabs,
+      sessions,
+      currentSessionId: 'session-lone',
+      isSuperAdmin: true,
+      activeMaktabId: null,
+      assignedMaktabId: null,
+      maktabFilter: 'all',
+      classFilter: 'all',
+      statusFilter: 'active',
+      search: '',
+    });
+    expect(activeOnly.map((s) => s.id)).toEqual(['a1']);
+
+    const suspendedOnly = filterDirectoryStudents({
+      students,
+      maktabs: allMaktabs,
+      sessions,
+      currentSessionId: 'session-lone',
+      isSuperAdmin: true,
+      activeMaktabId: null,
+      assignedMaktabId: null,
+      maktabFilter: 'all',
+      classFilter: 'all',
+      statusFilter: 'suspended',
+      search: '',
+    });
+    expect(suspendedOnly.map((s) => s.id)).toEqual(['sp1']);
+
+    expect(
+      countActiveScopedStudents({
+        students,
+        maktabs: allMaktabs,
+        sessions,
+        currentSessionId: 'session-lone',
+        isSuperAdmin: true,
+        activeMaktabId: null,
+        assignedMaktabId: null,
+        maktabFilter: 'all',
+      })
+    ).toBe(1);
+  });
+
+  it('computes crisp red/green fee dot metadata consistently', () => {
+    const cleared = getFeeDotMeta('CLEARED');
+    expect(cleared.kind).toBe('paid');
+    expect(cleared.dotClass).toContain('emerald');
+
+    const waived = getFeeDotMeta('WAIVED');
+    expect(waived.kind).toBe('paid');
+    expect(waived.dotClass).toContain('emerald');
+
+    const due = getFeeDotMeta('DUE');
+    expect(due.kind).toBe('due');
+    expect(due.dotClass).toContain('red');
+
+    const partial = getFeeDotMeta('PARTIALLY_PAID');
+    expect(partial.kind).toBe('partial');
+    expect(partial.dotClass).toContain('red');
+    expect(partial.labelKey).toBe('due');
   });
 });

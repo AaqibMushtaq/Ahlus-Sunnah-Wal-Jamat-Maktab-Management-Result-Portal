@@ -22,7 +22,12 @@ import {
 } from 'lucide-react';
 import { usePortal } from '@/context/PortalContext';
 import { AccessRestricted } from '@/components/auth/AccessRestricted';
-import { computeSuperAdminRollup, isArchivedStudent } from '@/lib/maktabModel';
+import {
+  computeSuperAdminRollup,
+  isActiveRosterStudent,
+  isArchivedStudent,
+  isSuspendedStudent,
+} from '@/lib/maktabModel';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import {
   computeMaktabAccountKpis,
@@ -335,7 +340,7 @@ export const SuperAdminPage: React.FC = () => {
   }, [globalStudents, db.students]);
 
   const activeStudentsCount = useMemo(
-    () => sourceStudents.filter((s) => !isArchivedStudent(s)).length,
+    () => sourceStudents.filter((s) => isActiveRosterStudent(s)).length,
     [sourceStudents]
   );
 
@@ -369,7 +374,7 @@ export const SuperAdminPage: React.FC = () => {
     }
     for (const st of sourceStudents) {
       if (!st.maktabId) continue;
-      if (isArchivedStudent(st)) {
+      if (!isActiveRosterStudent(st)) {
         archived[st.maktabId] = (archived[st.maktabId] ?? 0) + 1;
       } else {
         active[st.maktabId] = (active[st.maktabId] ?? 0) + 1;
@@ -383,7 +388,7 @@ export const SuperAdminPage: React.FC = () => {
     const classById = new Map(db.classes.map((c) => [c.id, c]));
     const maktabById = new Map(maktabs.map((m) => [m.id, m]));
     return sourceStudents
-      .filter((s) => (includeArchivedStudents ? true : !isArchivedStudent(s)))
+      .filter((s) => (includeArchivedStudents ? true : isActiveRosterStudent(s)))
       .map((student) => {
         const res = resultByStudentId.get(student.id);
         const cls = classById.get(student.classId);
@@ -795,6 +800,7 @@ export const SuperAdminPage: React.FC = () => {
                           <div className="flex items-center gap-1.5">
                             <p className="font-bold text-navy-900">{r.student.fullName}</p>
                             {isArchivedStudent(r.student) && <Badge variant="slate">Archived</Badge>}
+                            {isSuspendedStudent(r.student) && <Badge variant="amber">Suspended</Badge>}
                           </div>
                           <p className="text-xs text-navy-500">S/O {r.student.fatherName} • {r.student.studentCode}</p>
                         </td>

@@ -26,7 +26,7 @@ export interface PendingSignupRequest {
   requestedMaktabId?: string | null;
   createdAt: string;
 }
-export type StudentStatus = 'active' | 'inactive' | 'archived' | 'transferred';
+export type StudentStatus = 'active' | 'inactive' | 'archived' | 'transferred' | 'suspended';
 export type FeeStatus = 'CLEARED' | 'PARTIALLY_PAID' | 'DUE' | 'WAIVED';
 export type PaymentMethod = 'cash' | 'bank_transfer' | 'upi' | 'cheque' | 'other';
 export type PaymentEntryType = 'payment' | 'correction' | 'reversal';
@@ -106,6 +106,7 @@ export interface Student {
   contactPhone?: string;
   guardianAddress?: string;
   notes?: string;
+  suspensionReason?: string | null;
   status: StudentStatus;
   archived?: boolean;
   isArchived?: boolean;
@@ -290,6 +291,7 @@ export interface SubjectMarkBreakdown {
   maxMarks: number;
   obtainedMarks: number | null;
   isAbsent: boolean;
+  remarks?: string;
   passMarks?: number | null;
 }
 
@@ -352,6 +354,8 @@ export interface SavedExamResultRecord {
   percentage: number;
   quranSyllabusCovered?: string;
   deeniyaatSyllabusCovered?: string;
+  remarks?: string;
+  subjectRemarks?: Record<string, string>;
   customScoresByFieldId?: Record<string, number>;
   fieldSchemaSnapshot?: SavedExamFieldTemplate;
   updatedAt: string;

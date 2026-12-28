@@ -64,13 +64,20 @@ export function isArchivedStudent(student?: StudentArchiveCheckInput | null): bo
 }
 
 /**
+ * Single source of truth for whether a student is currently suspended.
+ */
+export function isSuspendedStudent(student?: StudentArchiveCheckInput | null): boolean {
+  return Boolean(student && student.status === 'suspended');
+}
+
+/**
  * Single source of truth for active roster/calculation/ranking membership.
- * Excludes archived, soft-deleted, and transferred students cleanly.
+ * Excludes archived, soft-deleted, transferred, and suspended students cleanly.
  */
 export function isActiveRosterStudent(student?: StudentArchiveCheckInput | null): boolean {
   if (!student) return false;
   if (isArchivedStudent(student)) return false;
-  return student.status !== 'transferred';
+  return student.status !== 'transferred' && student.status !== 'suspended';
 }
 
 /**
@@ -302,6 +309,7 @@ export function calculateExamSummary(
       maxMarks: subject.maxMarks,
       obtainedMarks,
       isAbsent,
+      remarks: mark?.remarks || undefined,
       passMarks: subject.passMarks ?? null,
     };
   });

@@ -3,8 +3,14 @@
  * Pure calculation & validation helpers matching `005_maktab_model_exams_syllabus_expenses.sql`.
  */
 
-import { isActiveRosterStudent, isArchivedStudent, resolveGrade, round2 } from '@/lib/calculations';
-export { isActiveRosterStudent, isArchivedStudent };
+import {
+  isActiveRosterStudent,
+  isArchivedStudent,
+  isSuspendedStudent,
+  resolveGrade,
+  round2,
+} from '@/lib/calculations';
+export { isActiveRosterStudent, isArchivedStudent, isSuspendedStudent };
 import type {
   AcademicSession,
   ApplicationSettings,
@@ -736,64 +742,118 @@ export function applySavedExamResultsToClassResults(params: {
       ];
     }
 
-    // Examination marks breakdown: preserve legacy 50/30/20 Quran components if present
-    const hasLegacyQuranSplit =
-      (saved.quranAdayegi ?? 0) + (saved.quranRawanee ?? 0) + (saved.quranLehja ?? 0) > 0 ||
-      quranMax === 100;
+    // Examination marks breakdown: use saved dynamic template schema when recorded,
+    // otherwise preserve legacy 50/30/20 Quran + Deeniyaat components with per-field remarks.
+    const lookupRemark = (...keys: (string | undefined)[]): string | undefined => {
+      const sr = saved.subjectRemarks;
+      if (!sr) return undefined;
+      for (const k of keys) {
+        if (!k) continue;
+        const val = sr[k] ?? sr[k.toLowerCase()];
+        if (val && val.trim()) return val.trim();
+      }
+      return undefined;
+    };
 
-    const examBreakdown: SubjectMarkBreakdown[] = hasLegacyQuranSplit
-      ? [
-          {
-            subjectId: `saved-adayegi-${saved.id}`,
-            subjectName: 'Quran & Qaida — Adayegi',
-            groupId: 'quran',
-            maxMarks: 50,
-            obtainedMarks: round2(saved.quranAdayegi),
+    const tplSnapshot = saved.fieldSchemaSnapshot;
+    const customScores = saved.customScoresByFieldId;
+    const hasDynamicFields =
+      Boolean(tplSnapshot && tplSnapshot.quranFields.length > 0 && customScores && Object.keys(customScores).length > 0);
+
+    let examBreakdown: SubjectMarkBreakdown[];
+    if (hasDynamicFields && tplSnapshot && customScores) {
+      examBreakdown = [
+        ...tplSnapshot.quranFields.map((f) => {
+          const val = customScores[f.id];
+          return {
+            subjectId: f.id,
+            subjectName: f.label,
+            groupId: 'quran' as const,
+            maxMarks: f.maxMarks,
+            obtainedMarks: val !== undefined && val !== null ? round2(Number(val) || 0) : null,
             isAbsent: false,
-          },
-          {
-            subjectId: `saved-rawanee-${saved.id}`,
-            subjectName: 'Quran & Qaida — Rawanee',
-            groupId: 'quran',
-            maxMarks: 30,
-            obtainedMarks: round2(saved.quranRawanee),
+            remarks: lookupRemark(f.id, f.key, f.label),
+          };
+        }),
+        ...tplSnapshot.deeniyaatFields.map((f) => {
+          const val = customScores[f.id];
+          return {
+            subjectId: f.id,
+            subjectName: f.label,
+            groupId: 'deeniyaat' as const,
+            maxMarks: f.maxMarks,
+            obtainedMarks:
+              val !== undefined && val !== null ? round2(Number(val) || 0) : deeniyaatObtained,
             isAbsent: false,
-          },
-          {
-            subjectId: `saved-lehja-${saved.id}`,
-            subjectName: 'Quran & Qaida — Lehja',
-            groupId: 'quran',
-            maxMarks: 20,
-            obtainedMarks: round2(saved.quranLehja),
-            isAbsent: false,
-          },
-          {
-            subjectId: `saved-deeniyaat-${saved.id}`,
-            subjectName: 'Deeniyaat',
-            groupId: 'deeniyaat',
-            maxMarks: deeniyaatMax,
-            obtainedMarks: deeniyaatObtained,
-            isAbsent: false,
-          },
-        ]
-      : [
-          {
-            subjectId: `saved-quran-${saved.id}`,
-            subjectName: 'Quran & Qaida',
-            groupId: 'quran',
-            maxMarks: quranMax,
-            obtainedMarks: quranObtained,
-            isAbsent: false,
-          },
-          {
-            subjectId: `saved-deeniyaat-${saved.id}`,
-            subjectName: 'Deeniyaat',
-            groupId: 'deeniyaat',
-            maxMarks: deeniyaatMax,
-            obtainedMarks: deeniyaatObtained,
-            isAbsent: false,
-          },
-        ];
+            remarks: lookupRemark(f.id, f.key, 'deeniyaat', f.label),
+          };
+        }),
+      ];
+    } else {
+      const hasLegacyQuranSplit =
+        (saved.quranAdayegi ?? 0) + (saved.quranRawanee ?? 0) + (saved.quranLehja ?? 0) > 0 ||
+        quranMax === 100;
+
+      examBreakdown = hasLegacyQuranSplit
+        ? [
+            {
+              subjectId: `saved-adayegi-${saved.id}`,
+              subjectName: 'Quran & Qaida — Adayegi',
+              groupId: 'quran',
+              maxMarks: 50,
+              obtainedMarks: round2(saved.quranAdayegi),
+              isAbsent: false,
+              remarks: lookupRemark('qf-adayegi', 'adayegi'),
+            },
+            {
+              subjectId: `saved-rawanee-${saved.id}`,
+              subjectName: 'Quran & Qaida — Rawanee',
+              groupId: 'quran',
+              maxMarks: 30,
+              obtainedMarks: round2(saved.quranRawanee),
+              isAbsent: false,
+              remarks: lookupRemark('qf-rawanee', 'rawanee'),
+            },
+            {
+              subjectId: `saved-lehja-${saved.id}`,
+              subjectName: 'Quran & Qaida — Lehja',
+              groupId: 'quran',
+              maxMarks: 20,
+              obtainedMarks: round2(saved.quranLehja),
+              isAbsent: false,
+              remarks: lookupRemark('qf-lehja', 'lehja'),
+            },
+            {
+              subjectId: `saved-deeniyaat-${saved.id}`,
+              subjectName: 'Deeniyaat',
+              groupId: 'deeniyaat',
+              maxMarks: deeniyaatMax,
+              obtainedMarks: deeniyaatObtained,
+              isAbsent: false,
+              remarks: lookupRemark('df-deeniyaat', 'deeniyaat'),
+            },
+          ]
+        : [
+            {
+              subjectId: `saved-quran-${saved.id}`,
+              subjectName: 'Quran & Qaida',
+              groupId: 'quran',
+              maxMarks: quranMax,
+              obtainedMarks: quranObtained,
+              isAbsent: false,
+              remarks: lookupRemark('quran_subtotal', 'quran'),
+            },
+            {
+              subjectId: `saved-deeniyaat-${saved.id}`,
+              subjectName: 'Deeniyaat',
+              groupId: 'deeniyaat',
+              maxMarks: deeniyaatMax,
+              obtainedMarks: deeniyaatObtained,
+              isAbsent: false,
+              remarks: lookupRemark('df-deeniyaat', 'deeniyaat'),
+            },
+          ];
+    }
 
     const grandTotal = round2(saved.grandObtained ?? examObtained + attObtained);
     const grandMaxMarks = round2(saved.grandMax || examMaxMarks + attMaxMarks);
@@ -1186,4 +1246,55 @@ export function computeSuperAdminRollup(params: {
     totalDues: round2(totalDues),
     byMaktabId,
   };
+}
+
+export type ResultRowKind =
+  | 'quran_component'
+  | 'quran_subtotal'
+  | 'deeniyaat'
+  | 'attendance'
+  | 'grand_total'
+  | 'other_subject';
+
+export interface ScopedResultStatusBadge {
+  showBadge: boolean;
+  tone?: 'green' | 'red' | 'amber' | 'navy';
+  statusKey?: 'passed' | 'failed' | 'pending' | 'grade';
+}
+
+/**
+ * Enforces Result Card badge scoping:
+ * - Passed/Failed badges render ONLY on 'quran_subtotal' and 'deeniyaat'
+ * - Never shows Passed on sub-components (Adayegi, Rawanee, Lehja) or Attendance
+ * - Grand Total renders the Grade badge
+ */
+export function resolveScopedResultRowBadge(params: {
+  rowKind: ResultRowKind;
+  obtainedMarks?: number | null;
+  maxMarks?: number;
+  passingPercentage?: number;
+  grade?: string;
+}): ScopedResultStatusBadge {
+  const { rowKind, obtainedMarks, maxMarks = 100, passingPercentage = 33, grade } = params;
+
+  if (rowKind === 'grand_total') {
+    return {
+      showBadge: Boolean(grade),
+      tone: 'navy',
+      statusKey: 'grade',
+    };
+  }
+
+  if (rowKind !== 'quran_subtotal' && rowKind !== 'deeniyaat') {
+    return { showBadge: false };
+  }
+
+  if (obtainedMarks === null || obtainedMarks === undefined || maxMarks <= 0) {
+    return { showBadge: true, tone: 'amber', statusKey: 'pending' };
+  }
+
+  const pct = (obtainedMarks / maxMarks) * 100;
+  return pct >= passingPercentage
+    ? { showBadge: true, tone: 'green', statusKey: 'passed' }
+    : { showBadge: true, tone: 'red', statusKey: 'failed' };
 }

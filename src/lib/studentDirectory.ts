@@ -1,10 +1,69 @@
 import type { BadgeVariant } from '@/components/ui/Badge';
-import { isArchivedStudent } from '@/lib/calculations';
-import type { AcademicSession, Maktab, Student } from '@/types/database';
+import { isActiveRosterStudent, isArchivedStudent, isSuspendedStudent } from '@/lib/calculations';
+import type { AcademicSession, FeeStatus, Maktab, Student } from '@/types/database';
 
 export type StudentDirectoryViewMode = 'list' | 'grid';
 
-export type StudentDirectoryStatusFilter = 'active' | 'all' | 'archived';
+export type StudentDirectoryStatusFilter = 'active' | 'suspended' | 'archived' | 'all';
+
+export interface FeeDotMeta {
+  kind: 'paid' | 'due' | 'partial' | 'unknown';
+  dotClass: string;
+  textClass: string;
+  labelKey: 'paid' | 'due' | 'partial' | 'unknown';
+}
+
+/**
+ * Crisp fee indicator meta replacing heavy fee pills (green dot Paid / red dot Due).
+ */
+export function getFeeDotMeta(status?: FeeStatus | string | null): FeeDotMeta {
+  if (status === 'CLEARED' || status === 'WAIVED') {
+    return {
+      kind: 'paid',
+      dotClass: 'bg-emerald-500',
+      textClass: 'text-emerald-700',
+      labelKey: 'paid',
+    };
+  }
+  if (status === 'PARTIALLY_PAID') {
+    return {
+      kind: 'partial',
+      dotClass: 'bg-red-500',
+      textClass: 'text-red-700',
+      labelKey: 'due',
+    };
+  }
+  if (status === 'DUE') {
+    return {
+      kind: 'due',
+      dotClass: 'bg-red-500',
+      textClass: 'text-red-700',
+      labelKey: 'due',
+    };
+  }
+  return {
+    kind: 'unknown',
+    dotClass: 'bg-slate-400',
+    textClass: 'text-slate-500',
+    labelKey: 'unknown',
+  };
+}
+
+/**
+ * Returns status badge variant and translation key for Active / Suspended / Archived students.
+ */
+export function getStudentStatusBadgeMeta(student: Pick<Student, 'status' | 'archived' | 'isArchived' | 'archivedAt' | 'deletedAt'>): {
+  statusKey: 'active' | 'suspended' | 'archived';
+  variant: BadgeVariant;
+} {
+  if (isArchivedStudent(student)) {
+    return { statusKey: 'archived', variant: 'slate' };
+  }
+  if (isSuspendedStudent(student)) {
+    return { statusKey: 'suspended', variant: 'amber' };
+  }
+  return { statusKey: 'active', variant: 'green' };
+}
 
 export interface MaktabBadgeMeta {
   variant: BadgeVariant;
@@ -216,7 +275,8 @@ export function filterDirectoryStudents(input: FilterDirectoryStudentsInput): St
       return currentSessionId ? student.sessionId === currentSessionId : true;
     })
     .filter((student) => {
-      if (statusFilter === 'active') return !isArchivedStudent(student);
+      if (statusFilter === 'active') return isActiveRosterStudent(student);
+      if (statusFilter === 'suspended') return isSuspendedStudent(student) && !isArchivedStudent(student);
       if (statusFilter === 'archived') return isArchivedStudent(student);
       return true;
     })

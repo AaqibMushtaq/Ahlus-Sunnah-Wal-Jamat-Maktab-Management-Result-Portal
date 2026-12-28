@@ -1703,7 +1703,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
 
       const candidates = db.students
-        .filter((s) => s.sessionId === currentSession?.id && !isArchivedStudent(s))
+        .filter((s) => s.sessionId === currentSession?.id && isActiveRosterStudent(s))
         .map((s) => {
           const cls = db.classes.find((c) => c.id === s.classId);
           const acc = db.feeAccounts.find((f) => f.sessionId === s.sessionId && f.studentId === s.id);

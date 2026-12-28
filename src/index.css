@@ -11,6 +11,25 @@
     @apply bg-cream-100 text-navy-900;
   }
 
+  html[lang="ur"] body {
+    font-family: 'Noto Nastaliq Urdu', 'Noto Sans Arabic', 'Inter', system-ui, sans-serif;
+    line-height: 1.9;
+  }
+
+  html[lang="ur"] button,
+  html[lang="ur"] select,
+  html[lang="ur"] th,
+  html[lang="ur"] td,
+  html[lang="ur"] label,
+  html[lang="ur"] .badge-ur {
+    line-height: 1.85;
+  }
+
+  .ltr-num {
+    direction: ltr;
+    unicode-bidi: isolate;
+  }
+
   h1, h2, h3, h4 {
     font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
   }

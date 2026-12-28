@@ -1,12 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Archive,
-  ArrowRightLeft,
-  Award,
   Building2,
   Camera,
-  Edit3,
+  ChevronRight,
   LayoutGrid,
   List,
   Lock,
@@ -14,25 +11,27 @@ import {
   Search,
   UserPlus,
   Users,
-  Wallet,
 } from 'lucide-react';
 import { usePortal } from '@/context/PortalContext';
+import { useLanguage } from '@/context/LanguageContext';
 import { Modal } from '@/components/ui/Modal';
-import { Badge, FeeStatusBadge } from '@/components/ui/Badge';
+import { Badge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/StatCard';
-import { isArchivedStudent, isClassArchived, sortClassesNaturally } from '@/lib/maktabModel';
+import { isActiveRosterStudent, isClassArchived, sortClassesNaturally } from '@/lib/maktabModel';
 import {
   countActiveScopedStudents,
   filterDirectoryStudents,
+  getFeeDotMeta,
   getMaktabBadgeMeta,
   getStudentInitials,
+  getStudentStatusBadgeMeta,
   resolveEffectiveMaktabFilter,
   resolveStudentMaktab,
   type StudentDirectoryStatusFilter,
   type StudentDirectoryViewMode,
 } from '@/lib/studentDirectory';
-import { cn, formatDate } from '@/lib/utils';
-import type { ComputedStudentResult, Student } from '@/types/database';
+import { cn } from '@/lib/utils';
+import type { ComputedStudentResult, Student, StudentStatus } from '@/types/database';
 
 export const StudentsPage: React.FC = () => {
   const {
@@ -47,8 +46,9 @@ export const StudentsPage: React.FC = () => {
     addStudent,
     updateStudent,
     transferStudent,
-    archiveStudent,
   } = usePortal();
+  const { isRtl, t } = useLanguage();
+  const navigate = useNavigate();
 
   const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState(searchParams.get('q') || '');
@@ -78,6 +78,8 @@ export const StudentsPage: React.FC = () => {
   const [notes, setNotes] = useState('');
   const [applicableFee, setApplicableFee] = useState('');
   const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
+  const [studentStatus, setStudentStatus] = useState<StudentStatus>('active');
+  const [suspensionReason, setSuspensionReason] = useState('');
 
   const activeClasses = useMemo(
     () => sortClassesNaturally(db.classes.filter((c) => !isClassArchived(c))),
@@ -199,6 +201,60 @@ export const StudentsPage: React.FC = () => {
     ]
   );
 
+  const suspendedScopedCount = useMemo(
+    () =>
+      filterDirectoryStudents({
+        students: db.students,
+        maktabs,
+        sessions: db.sessions,
+        currentSessionId: currentSession?.id,
+        isSuperAdmin,
+        activeMaktabId,
+        assignedMaktabId,
+        maktabFilter: effectiveMaktabFilter,
+        classFilter: 'all',
+        statusFilter: 'suspended',
+        search: '',
+      }).length,
+    [
+      db.students,
+      maktabs,
+      db.sessions,
+      currentSession,
+      isSuperAdmin,
+      activeMaktabId,
+      assignedMaktabId,
+      effectiveMaktabFilter,
+    ]
+  );
+
+  const archivedScopedCount = useMemo(
+    () =>
+      filterDirectoryStudents({
+        students: db.students,
+        maktabs,
+        sessions: db.sessions,
+        currentSessionId: currentSession?.id,
+        isSuperAdmin,
+        activeMaktabId,
+        assignedMaktabId,
+        maktabFilter: effectiveMaktabFilter,
+        classFilter: 'all',
+        statusFilter: 'archived',
+        search: '',
+      }).length,
+    [
+      db.students,
+      maktabs,
+      db.sessions,
+      currentSession,
+      isSuperAdmin,
+      activeMaktabId,
+      assignedMaktabId,
+      effectiveMaktabFilter,
+    ]
+  );
+
   const handleMaktabFilterChange = (nextValue: string) => {
     if (!isSuperAdmin) return;
     setMaktabFilter(nextValue);
@@ -216,7 +272,7 @@ export const StudentsPage: React.FC = () => {
     setRollNumber(
       String(
         db.students.filter(
-          (s) => s.classId === defaultClass?.id && s.sessionId === currentSession?.id && !isArchivedStudent(s)
+          (s) => s.classId === defaultClass?.id && s.sessionId === currentSession?.id && isActiveRosterStudent(s)
         ).length + 1
       )
     );
@@ -228,6 +284,8 @@ export const StudentsPage: React.FC = () => {
     setNotes('');
     setApplicableFee(String(defaultClass?.defaultFee ?? currentSession?.defaultAnnualFee ?? 1500));
     setPhotoDataUrl(null);
+    setStudentStatus('active');
+    setSuspensionReason('');
     setFormError('');
     setModalOpen(true);
   };
@@ -245,6 +303,9 @@ export const StudentsPage: React.FC = () => {
     setNotes(student.notes || '');
     setApplicableFee('');
     setPhotoDataUrl(student.photoDataUrl ?? null);
+    const meta = getStudentStatusBadgeMeta(student);
+    setStudentStatus(meta.statusKey);
+    setSuspensionReason(student.suspensionReason || '');
     setFormError('');
     setModalOpen(true);
   };
@@ -286,6 +347,8 @@ export const StudentsPage: React.FC = () => {
         guardianAddress,
         notes,
         photoDataUrl,
+        status: studentStatus,
+        suspensionReason: studentStatus === 'suspended' ? suspensionReason.trim() || null : null,
       });
       if (!res.ok) {
         setFormError(res.error || 'Could not update student.');
@@ -325,119 +388,81 @@ export const StudentsPage: React.FC = () => {
     setTransferTarget(null);
   };
 
-  const renderStudentActions = (s: Student, compact = false) => (
-    <div className={cn('inline-flex items-center', compact ? 'w-full justify-between gap-0.5' : 'gap-1')}>
-      <Link
-        to={`/results/${s.id}`}
-        className={cn(
-          'rounded-lg text-navy-600 hover:bg-gold-100 hover:text-gold-800 transition',
-          compact ? 'p-1' : 'p-1.5'
-        )}
-        title="View Result Card"
-      >
-        <Award className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
-      </Link>
-      <Link
-        to={`/fees?studentId=${s.id}`}
-        className={cn(
-          'rounded-lg text-navy-600 hover:bg-emerald-100 hover:text-emerald-800 transition',
-          compact ? 'p-1' : 'p-1.5'
-        )}
-        title="Fee History"
-      >
-        <Wallet className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
-      </Link>
-      <button
-        type="button"
-        onClick={() => openEdit(s)}
-        className={cn('rounded-lg text-navy-600 hover:bg-cream-200 transition', compact ? 'p-1' : 'p-1.5')}
-        title="Edit Student"
-      >
-        <Edit3 className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          setTransferTarget(s);
-          setTransferClassId(activeClasses.find((c) => c.id !== s.classId)?.id || s.classId);
-          setTransferRoll(s.rollNumber);
-          setFormError('');
-        }}
-        className={cn('rounded-lg text-navy-600 hover:bg-navy-100 transition', compact ? 'p-1' : 'p-1.5')}
-        title="Transfer Class"
-      >
-        <ArrowRightLeft className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
-      </button>
-      <button
-        type="button"
-        onClick={() => archiveStudent(s.id)}
-        className={cn(
-          'rounded-lg text-navy-600 hover:bg-red-50 hover:text-red-700 transition',
-          compact ? 'p-1' : 'p-1.5'
-        )}
-        title={isArchivedStudent(s) ? 'Restore' : 'Archive'}
-      >
-        <Archive className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
-      </button>
-    </div>
-  );
+  const scopeCountLabel =
+    statusFilter === 'suspended'
+      ? `${suspendedScopedCount} ${t('status.suspended')}`
+      : statusFilter === 'archived'
+        ? `${archivedScopedCount} ${t('status.archived')}`
+        : `${activeScopedCount} ${t('status.active')}`;
+
+  const renderFeeDot = (status?: string | null) => {
+    const feeMeta = getFeeDotMeta(status);
+    return (
+      <span className={cn('inline-flex items-center gap-1.5 text-xs font-bold whitespace-nowrap', feeMeta.textClass)}>
+        <span className={cn('h-2 w-2 rounded-full shrink-0', feeMeta.dotClass)} />
+        <span>{t(`fee.${feeMeta.labelKey}` as 'fee.paid' | 'fee.due' | 'fee.unknown')}</span>
+      </span>
+    );
+  };
+
+  const openStudentProfile = (studentId: string) => {
+    navigate(`/students/${studentId}`);
+  };
 
   return (
-    <div className="space-y-4 sm:space-y-5 bg-[#FAF8F3] overflow-x-hidden">
-      {/* Directory Header */}
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-xl sm:text-2xl font-extrabold text-navy-900 truncate">Student Directory</h2>
-            <Badge variant="navy" className="text-[11px]">
-              {filteredStudents.length} Shown · {activeScopedCount} Active
-            </Badge>
-          </div>
-          <p className="hidden sm:block text-sm text-navy-500 mt-0.5">
-            Complete student profiles, photographs, class transfers, and academic/fee records.
-          </p>
+    <div className="space-y-3 sm:space-y-4 bg-[#FAF8F3] overflow-x-hidden">
+      {/* Compact Tight Header Row (zero subtitle) */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <h2 className="text-lg sm:text-xl font-extrabold text-[#0F1E36] truncate">
+            {t('dir.title')}
+          </h2>
+          <Badge variant="navy" className="text-[11px] ltr-num">
+            {filteredStudents.length} {t('dir.shown')} · {scopeCountLabel}
+          </Badge>
         </div>
         <button
           type="button"
           onClick={openCreate}
-          className="btn-gold px-3 py-2 sm:px-4 sm:py-2.5 text-xs sm:text-sm shrink-0"
+          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#C59B27] hover:bg-[#dfb03b] text-[#0F1E36] px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-bold shadow-sm transition shrink-0"
         >
-          <Plus className="h-4 w-4 sm:hidden" />
-          <UserPlus className="hidden sm:block h-4 w-4" />
-          <span className="sm:hidden">Add</span>
-          <span className="hidden sm:inline">Add Student</span>
+          <Plus className="h-3.5 w-3.5 sm:hidden" />
+          <UserPlus className="hidden sm:block h-3.5 w-3.5" />
+          <span className="sm:hidden">{t('common.add')}</span>
+          <span className="hidden sm:inline">{t('dir.addStudent')}</span>
         </button>
       </div>
 
-      {/* Filters + Grid/List Segmented Control */}
-      <div className="card p-3 sm:p-4 space-y-2.5 sm:space-y-3">
-        <div className="flex items-center gap-2.5">
-          <div className="relative flex-1 min-w-0">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-navy-400" />
+      {/* Inline Desktop Toolbar / 2-Row Mobile Toolbar */}
+      <div className="card p-2.5 sm:p-3 flex flex-col lg:flex-row lg:items-center gap-2">
+        <div className="flex items-center gap-2 lg:contents">
+          <div className="relative flex-1 min-w-0 lg:order-1">
+            <Search className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-navy-400" />
             <input
               type="text"
+              dir="auto"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search name, father name, student ID, roll..."
-              className="input pl-10"
+              placeholder={t('common.searchPlaceholder')}
+              className="input ps-9 py-1.5 text-xs sm:text-sm"
             />
           </div>
           <div
             role="group"
             aria-label="Student directory layout"
-            className="inline-flex shrink-0 items-center rounded-xl border border-cream-300 bg-cream-100 p-1"
+            className="inline-flex shrink-0 items-center rounded-xl border border-cream-300 bg-cream-100 p-0.5 lg:order-5"
           >
             <button
               type="button"
               onClick={() => setViewMode('list')}
-              aria-label="List view"
+              aria-label={t('dir.listView')}
               aria-pressed={viewMode === 'list'}
-              title="List view"
+              title={t('dir.listView')}
               className={cn(
-                'inline-flex items-center justify-center rounded-lg px-2.5 py-1.5 text-xs font-semibold transition',
+                'inline-flex items-center justify-center rounded-lg px-2 py-1.5 text-xs font-semibold transition',
                 viewMode === 'list'
-                  ? 'bg-navy-800 text-gold-300 shadow-sm'
-                  : 'text-navy-500 hover:text-navy-900'
+                  ? 'bg-[#0F1E36] text-[#C59B27] shadow-sm'
+                  : 'text-navy-500 hover:text-[#0F1E36]'
               )}
             >
               <List className="h-4 w-4" />
@@ -445,14 +470,14 @@ export const StudentsPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setViewMode('grid')}
-              aria-label="Grid view"
+              aria-label={t('dir.gridView')}
               aria-pressed={viewMode === 'grid'}
-              title="Grid view"
+              title={t('dir.gridView')}
               className={cn(
-                'inline-flex items-center justify-center rounded-lg px-2.5 py-1.5 text-xs font-semibold transition',
+                'inline-flex items-center justify-center rounded-lg px-2 py-1.5 text-xs font-semibold transition',
                 viewMode === 'grid'
-                  ? 'bg-navy-800 text-gold-300 shadow-sm'
-                  : 'text-navy-500 hover:text-navy-900'
+                  ? 'bg-[#0F1E36] text-[#C59B27] shadow-sm'
+                  : 'text-navy-500 hover:text-[#0F1E36]'
               )}
             >
               <LayoutGrid className="h-4 w-4" />
@@ -460,31 +485,31 @@ export const StudentsPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-3 gap-1.5 sm:gap-2 lg:contents">
           {isSuperAdmin ? (
             <select
               aria-label="Filter by Maktab"
               value={effectiveMaktabFilter}
               onChange={(e) => handleMaktabFilterChange(e.target.value)}
-              className="input"
+              className="input py-1.5 px-2 text-xs min-w-0 lg:order-2 lg:w-40"
             >
-              <option value="all">All Maktabs</option>
+              <option value="all">{t('app.allMaktabs')}</option>
               {maktabs.map((m) => (
                 <option key={m.id} value={m.id}>{m.name}</option>
               ))}
             </select>
           ) : (
             <div
-              className="input flex items-center justify-between gap-2 bg-cream-100 text-navy-700 cursor-not-allowed"
-              title="Scope locked to your assigned Maktab"
+              className="input py-1.5 px-2 text-xs flex items-center justify-between gap-1 bg-cream-100 text-navy-700 cursor-not-allowed min-w-0 lg:order-2 lg:w-40"
+              title={t('app.assignedMaktab')}
             >
-              <span className="inline-flex items-center gap-1.5 min-w-0">
-                <Building2 className="h-3.5 w-3.5 text-navy-500 shrink-0" />
-                <span className="truncate font-semibold text-xs sm:text-sm">
-                  {lockedMaktab?.name || activeMaktab?.name || 'Assigned Maktab'}
+              <span className="inline-flex items-center gap-1 min-w-0">
+                <Building2 className="h-3 w-3 text-navy-500 shrink-0" />
+                <span className="truncate font-semibold">
+                  {lockedMaktab?.name || activeMaktab?.name || t('app.assignedMaktab')}
                 </span>
               </span>
-              <Lock className="h-3.5 w-3.5 text-navy-400 shrink-0" />
+              <Lock className="h-3 w-3 text-navy-400 shrink-0" />
             </div>
           )}
 
@@ -492,9 +517,9 @@ export const StudentsPage: React.FC = () => {
             aria-label="Filter by Class"
             value={classFilter}
             onChange={(e) => setClassFilter(e.target.value)}
-            className="input"
+            className="input py-1.5 px-2 text-xs min-w-0 lg:order-3 lg:w-36"
           >
-            <option value="all">All Classes</option>
+            <option value="all">{t('dir.allClasses')}</option>
             {activeClasses.map((c) => (
               <option key={c.id} value={c.id}>{c.name}</option>
             ))}
@@ -504,11 +529,12 @@ export const StudentsPage: React.FC = () => {
             aria-label="Filter by Status"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as StudentDirectoryStatusFilter)}
-            className="input"
+            className="input py-1.5 px-2 text-xs min-w-0 lg:order-4 lg:w-32"
           >
-            <option value="active">Active Only</option>
-            <option value="all">All Students</option>
-            <option value="archived">Archived</option>
+            <option value="active">{t('status.activeOnly')}</option>
+            <option value="suspended">{t('status.suspended')}</option>
+            <option value="archived">{t('status.archived')}</option>
+            <option value="all">{t('status.all')}</option>
           </select>
         </div>
       </div>
@@ -517,82 +543,92 @@ export const StudentsPage: React.FC = () => {
       {filteredStudents.length === 0 ? (
         <EmptyState
           icon={Users}
-          title="No students found"
-          description={search ? 'Try clearing your search or filter criteria.' : 'Enroll your first student to begin managing attendance, exams, fees, and rankings.'}
+          title={t('dir.emptyTitle')}
+          description={search ? t('dir.emptySearchDesc') : t('dir.emptyDefaultDesc')}
           action={
             <button type="button" onClick={openCreate} className="btn-primary">
-              <Plus className="h-4 w-4" /> Enroll Student
+              <Plus className="h-4 w-4" /> {t('dir.enrollStudent')}
             </button>
           }
         />
       ) : viewMode === 'grid' ? (
-        <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-3">
           {filteredStudents.map((s) => {
             const cls = classById.get(s.classId);
             const studentMaktab = resolveStudentMaktab(s, maktabs, activeMaktab, assignedMaktabId);
-            const maktabMeta = getMaktabBadgeMeta(studentMaktab, activeMaktab?.name || 'Current Maktab');
+            const maktabMeta = getMaktabBadgeMeta(studentMaktab, activeMaktab?.name || t('app.assignedMaktab'));
             const res = resultsMap.get(s.id);
-            const archived = isArchivedStudent(s);
+            const statusMeta = getStudentStatusBadgeMeta(s);
 
             return (
               <div
                 key={s.id}
-                className="rounded-xl bg-white border border-cream-300/90 shadow-card hover:shadow-card-hover p-3 sm:p-4 flex flex-col justify-between gap-2.5 transition min-w-0"
+                role="button"
+                tabIndex={0}
+                onClick={() => openStudentProfile(s.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    openStudentProfile(s.id);
+                  }
+                }}
+                className="rounded-xl bg-white border border-cream-300/90 shadow-card hover:shadow-card-hover hover:border-[#C59B27]/60 p-3 flex flex-col justify-between gap-2 transition min-w-0 cursor-pointer text-start"
               >
-                <div className="space-y-2.5 min-w-0">
+                <div className="space-y-2 min-w-0">
                   <div className="flex items-start justify-between gap-2">
-                    <div className="relative h-11 w-11 shrink-0">
-                      <div className="h-11 w-11 rounded-xl bg-navy-100 border border-cream-300 overflow-hidden flex items-center justify-center">
+                    <div className="relative h-10 w-10 shrink-0">
+                      <div className="h-10 w-10 rounded-xl bg-navy-100 border border-cream-300 overflow-hidden flex items-center justify-center">
                         {s.photoDataUrl ? (
                           <img src={s.photoDataUrl} alt={s.fullName} className="h-full w-full object-contain bg-white" />
                         ) : (
-                          <span className="text-xs font-extrabold text-navy-700">
+                          <span className="text-xs font-extrabold text-navy-700 ltr-num">
                             {getStudentInitials(s.fullName)}
                           </span>
                         )}
                       </div>
                       <span
-                        title={archived ? 'Archived' : 'Active'}
                         className={cn(
-                          'absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full ring-2 ring-white',
-                          archived ? 'bg-slate-400' : 'bg-emerald-500'
+                          'absolute -bottom-0.5 -end-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-white',
+                          statusMeta.statusKey === 'active'
+                            ? 'bg-emerald-500'
+                            : statusMeta.statusKey === 'suspended'
+                              ? 'bg-amber-500'
+                              : 'bg-slate-400'
                         )}
                       />
                     </div>
-                    <div className="shrink-0">
-                      {res ? <FeeStatusBadge status={res.fee.status} /> : <Badge variant="slate">—</Badge>}
-                    </div>
+                    {renderFeeDot(res?.fee.status)}
                   </div>
 
                   <div className="min-w-0">
-                    <Link
-                      to={`/students/${s.id}`}
-                      className="block text-sm font-bold text-navy-900 truncate hover:text-gold-600"
-                    >
-                      {s.fullName}
-                    </Link>
-                    <p className="text-xs text-navy-500 truncate">S/O {s.fatherName}</p>
-                    <p className="text-[11px] font-semibold text-navy-600 truncate mt-0.5">
-                      Roll #{s.rollNumber} · <span className="font-mono text-navy-400">{s.studentCode}</span>
+                    <p className="text-sm font-bold text-[#0F1E36] truncate">{s.fullName}</p>
+                    <p className="text-xs text-navy-500 truncate">
+                      {t('dir.sonOf')} {s.fatherName}
+                    </p>
+                    <p className="text-[11px] font-semibold text-navy-600 truncate mt-0.5 ltr-num">
+                      #{s.rollNumber} · <span className="font-mono text-navy-400">{s.studentCode}</span>
                     </p>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1 min-w-0">
-                    <Badge variant={maktabMeta.variant} className="max-w-full px-2 py-0.5 text-[10px]">
+                    <Badge variant={maktabMeta.variant} className="max-w-full px-1.5 py-0.5 text-[10px]">
                       <span className={cn('h-1.5 w-1.5 rounded-full shrink-0', maktabMeta.dotClass)} />
                       <span className="truncate">{maktabMeta.shortLabel}</span>
                     </Badge>
-                    <Badge variant="navy" className="max-w-full px-2 py-0.5 text-[10px]">
+                    <Badge variant="navy" className="max-w-full px-1.5 py-0.5 text-[10px]">
                       <span className="truncate">{cls?.name || '—'}</span>
                     </Badge>
-                    {archived && (
-                      <Badge variant="slate" className="px-2 py-0.5 text-[10px]">Archived</Badge>
+                    {statusMeta.statusKey !== 'active' && (
+                      <Badge variant={statusMeta.variant} className="px-1.5 py-0.5 text-[10px]">
+                        {t(`status.${statusMeta.statusKey}` as 'status.suspended' | 'status.archived')}
+                      </Badge>
                     )}
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between pt-2 border-t border-cream-100">
-                  {renderStudentActions(s, true)}
+                <div className="flex items-center justify-between pt-1.5 border-t border-cream-100 text-[11px] font-semibold text-navy-500">
+                  <span className="truncate">{t(`status.${statusMeta.statusKey}` as 'status.active' | 'status.suspended' | 'status.archived')}</span>
+                  <ChevronRight className={cn('h-4 w-4 text-navy-400 shrink-0', isRtl && 'rotate-180')} />
                 </div>
               </div>
             );
@@ -600,141 +636,165 @@ export const StudentsPage: React.FC = () => {
         </div>
       ) : (
         <>
-          {/* Mobile List View: Separated Floating White Cards */}
-          <div className="md:hidden space-y-3">
+          {/* Mobile List View: Floating 2-Line Clickable Cards */}
+          <div className="md:hidden space-y-2.5">
             {filteredStudents.map((s) => {
               const cls = classById.get(s.classId);
               const studentMaktab = resolveStudentMaktab(s, maktabs, activeMaktab, assignedMaktabId);
-              const maktabMeta = getMaktabBadgeMeta(studentMaktab, activeMaktab?.name || 'Current Maktab');
+              const maktabMeta = getMaktabBadgeMeta(studentMaktab, activeMaktab?.name || t('app.assignedMaktab'));
               const res = resultsMap.get(s.id);
-              const archived = isArchivedStudent(s);
+              const statusMeta = getStudentStatusBadgeMeta(s);
 
               return (
                 <div
                   key={s.id}
-                  className="rounded-xl bg-white border border-cream-300/90 shadow-card p-3.5 space-y-2.5 min-w-0"
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => openStudentProfile(s.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      openStudentProfile(s.id);
+                    }
+                  }}
+                  className="rounded-xl bg-white border border-cream-300/90 shadow-card hover:border-[#C59B27]/60 p-3 space-y-2 min-w-0 cursor-pointer transition text-start"
                 >
-                  <div className="flex items-start justify-between gap-3">
+                  {/* Line 1 */}
+                  <div className="flex items-center justify-between gap-2.5 min-w-0">
                     <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                      <div className="h-10 w-10 shrink-0 rounded-xl bg-navy-100 border border-cream-300 overflow-hidden flex items-center justify-center">
+                      <div className="h-9 w-9 shrink-0 rounded-lg bg-navy-100 border border-cream-300 overflow-hidden flex items-center justify-center">
                         {s.photoDataUrl ? (
                           <img src={s.photoDataUrl} alt={s.fullName} className="h-full w-full object-contain bg-white" />
                         ) : (
-                          <span className="text-xs font-extrabold text-navy-700">
+                          <span className="text-xs font-extrabold text-navy-700 ltr-num">
                             {getStudentInitials(s.fullName)}
                           </span>
                         )}
                       </div>
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <Link to={`/students/${s.id}`} className="text-sm font-bold text-navy-900 truncate hover:text-gold-600">
-                            {s.fullName}
-                          </Link>
-                          {archived && <Badge variant="slate">Archived</Badge>}
-                        </div>
-                        <p className="text-xs text-navy-500 truncate">S/O {s.fatherName}</p>
-                        <p className="text-[11px] font-semibold text-navy-600 mt-0.5 truncate">
-                          Roll #{s.rollNumber} · <span className="font-mono text-navy-400">{s.studentCode}</span>
+                        <p className="text-sm font-bold text-[#0F1E36] truncate">{s.fullName}</p>
+                        <p className="text-xs text-navy-500 truncate">
+                          {t('dir.sonOf')} {s.fatherName}
                         </p>
                       </div>
                     </div>
-                    <div className="shrink-0">
-                      {res ? <FeeStatusBadge status={res.fee.status} /> : <Badge variant="slate">—</Badge>}
+                    <div className="flex items-center gap-2 shrink-0">
+                      {renderFeeDot(res?.fee.status)}
+                      <ChevronRight className={cn('h-4 w-4 text-navy-400', isRtl && 'rotate-180')} />
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5 text-xs min-w-0">
-                    <Badge variant={maktabMeta.variant} className="max-w-full">
+                  {/* Line 2 */}
+                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                    <Badge variant={maktabMeta.variant} className="max-w-[140px] px-2 py-0.5 text-[10px]">
                       <span className={cn('h-1.5 w-1.5 rounded-full shrink-0', maktabMeta.dotClass)} />
                       <span className="truncate">{maktabMeta.shortLabel}</span>
                     </Badge>
-                    <Badge variant="navy" className="max-w-full">
+                    <Badge variant="navy" className="max-w-[120px] px-2 py-0.5 text-[10px]">
                       <span className="truncate">{cls?.name || '—'}</span>
                     </Badge>
-                    {s.quranProgress && (
-                      <span className="rounded-lg bg-cream-100 border border-cream-200 px-2 py-0.5 text-[11px] font-medium text-navy-700 truncate max-w-[170px]">
-                        {s.quranProgress}
-                      </span>
+                    <span className="text-[11px] font-semibold text-navy-500 ltr-num">
+                      #{s.rollNumber}
+                    </span>
+                    {statusMeta.statusKey !== 'active' && (
+                      <Badge variant={statusMeta.variant} className="px-2 py-0.5 text-[10px] ms-auto">
+                        {t(`status.${statusMeta.statusKey}` as 'status.suspended' | 'status.archived')}
+                      </Badge>
                     )}
-                    <span className="text-[11px] text-navy-400 ml-auto">{formatDate(s.admissionDate)}</span>
-                  </div>
-
-                  <div className="flex items-center justify-end pt-1.5 border-t border-cream-100">
-                    {renderStudentActions(s)}
                   </div>
                 </div>
               );
             })}
           </div>
 
-          {/* Desktop List View: Full Readable Table with Dedicated Maktab Column */}
+          {/* Desktop List View: Dense Clickable Table (no extra action clutter) */}
           <div className="hidden md:block card overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
-                <thead className="table-header">
+                <thead className="bg-[#0F1E36] text-start text-xs font-semibold uppercase tracking-wider text-cream-100">
                   <tr>
-                    <th className="px-4 py-3">Student</th>
-                    <th className="px-4 py-3">Roll / ID</th>
-                    <th className="px-4 py-3">Maktab</th>
-                    <th className="px-4 py-3">Class</th>
-                    <th className="px-4 py-3">Quran Progress</th>
-                    <th className="px-4 py-3">Admission</th>
-                    <th className="px-4 py-3 text-center">Fee Status</th>
-                    <th className="px-4 py-3 text-right">Actions</th>
+                    <th className="px-4 py-2.5 text-start">{t('dir.colStudent')}</th>
+                    <th className="px-3 py-2.5 text-start">{t('dir.colRollId')}</th>
+                    <th className="px-3 py-2.5 text-start">{t('dir.colMaktab')}</th>
+                    <th className="px-3 py-2.5 text-start">{t('dir.colClass')}</th>
+                    <th className="px-3 py-2.5 text-center">{t('dir.colStatus')}</th>
+                    <th className="px-3 py-2.5 text-center">{t('dir.colFee')}</th>
+                    <th className="px-3 py-2.5 w-8" aria-label="Open" />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-cream-200">
                   {filteredStudents.map((s) => {
                     const cls = classById.get(s.classId);
                     const studentMaktab = resolveStudentMaktab(s, maktabs, activeMaktab, assignedMaktabId);
-                    const maktabMeta = getMaktabBadgeMeta(studentMaktab, activeMaktab?.name || 'Current Maktab');
+                    const maktabMeta = getMaktabBadgeMeta(studentMaktab, activeMaktab?.name || t('app.assignedMaktab'));
                     const res = resultsMap.get(s.id);
-                    const archived = isArchivedStudent(s);
+                    const statusMeta = getStudentStatusBadgeMeta(s);
 
                     return (
-                      <tr key={s.id} className="hover:bg-cream-50/70">
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-3">
-                            <div className="h-10 w-10 shrink-0 rounded-xl bg-navy-100 border border-cream-300 overflow-hidden flex items-center justify-center">
+                      <tr
+                        key={s.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => openStudentProfile(s.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            openStudentProfile(s.id);
+                          }
+                        }}
+                        className="hover:bg-[#FAF8F3] cursor-pointer transition"
+                      >
+                        <td className="px-4 py-2.5">
+                          <div className="flex items-center gap-2.5">
+                            <div className="h-9 w-9 shrink-0 rounded-lg bg-navy-100 border border-cream-300 overflow-hidden flex items-center justify-center">
                               {s.photoDataUrl ? (
                                 <img src={s.photoDataUrl} alt={s.fullName} className="h-full w-full object-contain bg-white" />
                               ) : (
-                                <span className="text-xs font-extrabold text-navy-700">
+                                <span className="text-xs font-extrabold text-navy-700 ltr-num">
                                   {getStudentInitials(s.fullName)}
                                 </span>
                               )}
                             </div>
                             <div className="min-w-0">
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                <Link to={`/students/${s.id}`} className="font-bold text-navy-900 truncate hover:text-gold-600">
-                                  {s.fullName}
-                                </Link>
-                                {archived && <Badge variant="slate">Archived</Badge>}
-                              </div>
-                              <p className="text-xs text-navy-500 truncate">S/O {s.fatherName}</p>
+                              <Link
+                                to={`/students/${s.id}`}
+                                onClick={(e) => e.stopPropagation()}
+                                className="font-bold text-[#0F1E36] truncate hover:text-[#C59B27] block"
+                              >
+                                {s.fullName}
+                              </Link>
+                              <p className="text-xs text-navy-500 truncate">
+                                {t('dir.sonOf')} {s.fatherName}
+                              </p>
                             </div>
                           </div>
                         </td>
-                        <td className="px-4 py-3 whitespace-nowrap">
-                          <p className="font-bold text-navy-800">Roll #{s.rollNumber}</p>
-                          <p className="text-[11px] font-mono text-navy-400">{s.studentCode}</p>
+                        <td className="px-3 py-2.5 whitespace-nowrap ltr-num">
+                          <span className="font-bold text-navy-800">#{s.rollNumber}</span>
+                          <span className="mx-1.5 text-navy-300">·</span>
+                          <span className="text-xs font-mono text-navy-500">{s.studentCode}</span>
                         </td>
-                        <td className="px-4 py-3 whitespace-nowrap" title={maktabMeta.label}>
+                        <td className="px-3 py-2.5 whitespace-nowrap" title={maktabMeta.label}>
                           <Badge variant={maktabMeta.variant}>
                             <span className={cn('h-1.5 w-1.5 rounded-full shrink-0', maktabMeta.dotClass)} />
                             <span>{maktabMeta.shortLabel}</span>
                           </Badge>
                         </td>
-                        <td className="px-4 py-3 whitespace-nowrap">
+                        <td className="px-3 py-2.5 whitespace-nowrap">
                           <Badge variant="navy">{cls?.name || '—'}</Badge>
                         </td>
-                        <td className="px-4 py-3 text-xs text-navy-700">{s.quranProgress || '—'}</td>
-                        <td className="px-4 py-3 text-xs text-navy-500 whitespace-nowrap">{formatDate(s.admissionDate)}</td>
-                        <td className="px-4 py-3 text-center whitespace-nowrap">
-                          {res ? <FeeStatusBadge status={res.fee.status} /> : <Badge variant="slate">—</Badge>}
+                        <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                          <Badge variant={statusMeta.variant}>
+                            {t(`status.${statusMeta.statusKey}` as 'status.active' | 'status.suspended' | 'status.archived')}
+                          </Badge>
                         </td>
-                        <td className="px-4 py-3 text-right whitespace-nowrap">
-                          {renderStudentActions(s)}
+                        <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                          <div className="inline-flex justify-center">
+                            {renderFeeDot(res?.fee.status)}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 text-end">
+                          <ChevronRight className={cn('h-4 w-4 text-navy-400 inline', isRtl && 'rotate-180')} />
                         </td>
                       </tr>
                     );
@@ -790,11 +850,11 @@ export const StudentsPage: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="label">Student Full Name *</label>
-              <input value={fullName} onChange={(e) => setFullName(e.target.value)} className="input" required />
+              <input dir="auto" value={fullName} onChange={(e) => setFullName(e.target.value)} className="input" required />
             </div>
             <div>
               <label className="label">Father's Name *</label>
-              <input value={fatherName} onChange={(e) => setFatherName(e.target.value)} className="input" required />
+              <input dir="auto" value={fatherName} onChange={(e) => setFatherName(e.target.value)} className="input" required />
             </div>
             <div>
               <label className="label">Class *</label>
@@ -809,7 +869,7 @@ export const StudentsPage: React.FC = () => {
                     setRollNumber(
                       String(
                         db.students.filter(
-                          (s) => s.classId === id && s.sessionId === currentSession?.id && !isArchivedStudent(s)
+                          (s) => s.classId === id && s.sessionId === currentSession?.id && isActiveRosterStudent(s)
                         ).length + 1
                       )
                     );
@@ -825,7 +885,7 @@ export const StudentsPage: React.FC = () => {
             </div>
             <div>
               <label className="label">Roll Number *</label>
-              <input value={rollNumber} onChange={(e) => setRollNumber(e.target.value)} className="input" required />
+              <input value={rollNumber} onChange={(e) => setRollNumber(e.target.value)} className="input ltr-num" required />
             </div>
             <div>
               <label className="label">Admission Date</label>
@@ -833,11 +893,11 @@ export const StudentsPage: React.FC = () => {
             </div>
             <div>
               <label className="label">Quran Memorised / Studied</label>
-              <input value={quranProgress} onChange={(e) => setQuranProgress(e.target.value)} className="input" placeholder="e.g. Para 1 to 5 / Qaida Lesson 12" />
+              <input dir="auto" value={quranProgress} onChange={(e) => setQuranProgress(e.target.value)} className="input" placeholder="e.g. Para 1 to 5 / Qaida Lesson 12" />
             </div>
             <div>
               <label className="label">Contact Number (Optional)</label>
-              <input value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} className="input" placeholder="+91 ..." />
+              <input value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} className="input ltr-num" placeholder="+91 ..." />
             </div>
             {!editing && (
               <div>
@@ -847,9 +907,50 @@ export const StudentsPage: React.FC = () => {
             )}
           </div>
 
+          {editing && (
+            <div className="space-y-3 rounded-xl border border-cream-200 bg-[#FAF8F3] p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="label mb-0">{t('dir.colStatus')}</label>
+                <div className="inline-flex rounded-xl border border-cream-300 bg-white p-0.5">
+                  {(['active', 'suspended', 'archived'] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setStudentStatus(st)}
+                      className={cn(
+                        'rounded-lg px-3 py-1 text-xs font-bold transition',
+                        studentStatus === st
+                          ? st === 'suspended'
+                            ? 'bg-amber-500 text-white'
+                            : st === 'archived'
+                              ? 'bg-slate-600 text-white'
+                              : 'bg-emerald-600 text-white'
+                          : 'text-navy-600 hover:bg-cream-50'
+                      )}
+                    >
+                      {t(`status.${st}` as 'status.active' | 'status.suspended' | 'status.archived')}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {studentStatus === 'suspended' && (
+                <div>
+                  <label className="label">{t('profile.reasonLabel')}</label>
+                  <input
+                    dir="auto"
+                    value={suspensionReason}
+                    onChange={(e) => setSuspensionReason(e.target.value)}
+                    placeholder={t('profile.reasonPlaceholder')}
+                    className="input"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
           <div>
             <label className="label">Notes (Optional)</label>
-            <textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} className="input" />
+            <textarea dir="auto" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} className="input" />
           </div>
 
           <div className="flex justify-end gap-2 pt-2">

@@ -28,7 +28,7 @@ import {
   validateObtainedMarks,
   validatePresentDays,
 } from '@/lib/calculations';
-import { DEFAULT_KHREW_MAKTABS, buildAttendancePeriod, createInitialDatabase } from '@/lib/seedData';
+import { DEFAULT_KHREW_MAKTABS, UMBRELLA_NAME, buildAttendancePeriod, createInitialDatabase } from '@/lib/seedData';
 import {
   applySavedExamResultsToClassResults,
   canSwitchActiveMaktab,
@@ -162,6 +162,30 @@ interface PortalContextValue {
 const PortalContext = createContext<PortalContextValue | null>(null);
 
 function loadInitialDb(): PortalDatabase {
+  if (isSupabaseConfigured) {
+    const base = createInitialDatabase();
+    return {
+      ...base,
+      settings: {
+        ...base.settings,
+        organizationName: UMBRELLA_NAME,
+      },
+      sessions: [],
+      classes: [],
+      students: [],
+      attendancePeriods: [],
+      holidays: [],
+      attendanceRecords: [],
+      examinationGroups: [],
+      subjects: [],
+      studentMarks: [],
+      feeAccounts: [],
+      feePayments: [],
+      feeWaivers: [],
+      auditLogs: [],
+      examResults: [],
+    };
+  }
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
@@ -364,9 +388,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return;
       }
       setDb(res.data);
-      const curr = res.data.sessions.find((s) => s.isCurrent)?.id ?? res.data.sessions[0]?.id;
+      const curr = res.data.sessions.find((s) => s.isCurrent)?.id ?? res.data.sessions[0]?.id ?? '';
+      setActiveSessionId(curr);
       if (curr) {
-        setActiveSessionId(curr);
         fetchServerMeritRankings(curr).then((rankRes) => {
           if (!rankRes.ok && active) {
             notify('warning', 'Ranking view warning', rankRes.error);

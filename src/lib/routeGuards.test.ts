@@ -8,6 +8,7 @@ import {
   evaluateProtectedRouteAccess,
   isSuperAdminPath,
   resolveEffectiveActiveMaktabId,
+  resolvePortalPresentation,
   resolvePostLoginRoute,
 } from './routeGuards';
 
@@ -208,5 +209,70 @@ describe('Maktab Admin Landing Redirect & Protected Route Guards', () => {
     expect(html).toContain('top-16 left-3 right-3');
     expect(html).toContain('z-40');
     expect(html).not.toContain('z-[60]');
+  });
+
+  it('never mixes a single Maktab name with All Khrew Maktabs in header or hero labels', () => {
+    // 1. super_admin viewing All Maktabs (even if stale settings organizationName holds a single Maktab)
+    const umbrellaView = resolvePortalPresentation({
+      isSuperAdmin: true,
+      storageMode: 'supabase',
+      activeMaktabName: null,
+      organizationName: 'Maktab e Bilal (RA)',
+      umbrellaName: 'Ihya-ul-Makatib Khrew',
+      profileFullName: 'Owner Admin',
+      profileEmail: 'owner@example.org',
+      profileRole: 'super_admin',
+      activeSessionName: '2026-2027 Term 1',
+      activeSessionIsCurrent: true,
+    });
+    expect(umbrellaView.brandTitle).toBe('Ihya-ul-Makatib Khrew');
+    expect(umbrellaView.headerTitle).toBe('Ihya-ul-Makatib Khrew');
+    expect(umbrellaView.heroTitle).toBe('Ihya-ul-Makatib Khrew — All Khrew Maktabs');
+    expect(umbrellaView.heroTitle).not.toContain('Maktab e Bilal (RA)');
+    expect(umbrellaView.scopeLabel).toBe('All Maktabs (Combined)');
+    expect(umbrellaView.sessionPillText).toBe('Session: 2026-2027 Term 1 · Active');
+    expect(umbrellaView.roleLabel).toBe('Super Admin');
+    expect(umbrellaView.accountInitials).toBe('SA');
+    expect(umbrellaView.scopeSubtitle).toBe('All Khrew Maktabs');
+    expect(umbrellaView.canSwitchMaktabs).toBe(true);
+    expect(umbrellaView.canAccessSuperAdmin).toBe(true);
+
+    // 2. super_admin scoped to Maktab e Bilal (RA)
+    const scopedSuper = resolvePortalPresentation({
+      isSuperAdmin: true,
+      storageMode: 'supabase',
+      activeMaktabName: 'Maktab e Bilal (RA)',
+      organizationName: 'Maktab e Bilal (RA)',
+      umbrellaName: 'Ihya-ul-Makatib Khrew',
+      profileFullName: 'Owner Admin',
+      activeSessionName: 'test 2 bilal ra',
+      activeSessionIsCurrent: true,
+    });
+    expect(scopedSuper.heroTitle).toBe('Maktab e Bilal (RA)');
+    expect(scopedSuper.heroTitle).not.toContain('All Khrew Maktabs');
+    expect(scopedSuper.scopeSubtitle).toBe('Maktab e Bilal (RA)');
+    expect(scopedSuper.roleLabel).toBe('Super Admin');
+
+    // 3. maktab_admin strictly locked to assigned Maktab
+    const maktabAdmin = resolvePortalPresentation({
+      isSuperAdmin: false,
+      storageMode: 'supabase',
+      activeMaktabName: 'Maktab e Bilal (RA)',
+      organizationName: 'Ahlus Sunnat Wal Jamat Lone Masjid',
+      umbrellaName: 'Ihya-ul-Makatib Khrew',
+      profileFullName: 'Bilal Admin',
+      activeSessionName: 'test 2 bilal ra',
+      activeSessionIsCurrent: true,
+    });
+    expect(maktabAdmin.brandTitle).toBe('Maktab e Bilal (RA)');
+    expect(maktabAdmin.headerTitle).toBe('Maktab e Bilal (RA)');
+    expect(maktabAdmin.heroTitle).toBe('Maktab e Bilal (RA)');
+    expect(maktabAdmin.heroTitle).not.toContain('All Khrew Maktabs');
+    expect(maktabAdmin.roleLabel).toBe('Maktab Admin');
+    expect(maktabAdmin.accountInitials).toBe('MA');
+    expect(maktabAdmin.scopeSubtitle).toBe('Maktab e Bilal (RA)');
+    expect(maktabAdmin.canSwitchMaktabs).toBe(false);
+    expect(maktabAdmin.canAccessSuperAdmin).toBe(false);
+    expect(maktabAdmin.sessionPillText).toBe('Session: test 2 bilal ra · Active');
   });
 });

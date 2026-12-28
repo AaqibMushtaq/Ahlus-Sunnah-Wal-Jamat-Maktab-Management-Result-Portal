@@ -61,6 +61,7 @@ export interface ApplicationSettings {
 
 export interface AcademicSession {
   id: string;
+  maktabId?: string | null;
   name: string;
   startDate: string;
   endDate: string;

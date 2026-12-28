@@ -132,6 +132,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
 
       if (isUserTransition) {
         setCheckingProfile(true);
+        setProfile(null);
+        setDecision(null);
+        setAuthError(null);
       }
       setSession(nextSession);
       await checkProfile(nextSession, {

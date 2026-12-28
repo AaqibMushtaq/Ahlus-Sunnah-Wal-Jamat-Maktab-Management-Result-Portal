@@ -19,7 +19,7 @@ import type {
   Subject,
   UserRole,
 } from '@/types/database';
-import { createInitialDatabase } from '@/lib/seedData';
+import { UMBRELLA_NAME, createInitialDatabase } from '@/lib/seedData';
 
 export const STUDENT_PHOTOS_BUCKET = 'student-photos';
 const ALLOWED_PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -338,10 +338,16 @@ export async function loadPortalDatabaseFromSupabase(
   }
 
   const sRow = settingsRes.data?.[0];
+  const matchedMaktab = resolvedMaktabId
+    ? maktabs.find((m) => m.id === resolvedMaktabId) ?? null
+    : null;
+  const scopedOrganizationName = resolvedMaktabId
+    ? (sRow?.organization_name || matchedMaktab?.name || UMBRELLA_NAME)
+    : UMBRELLA_NAME;
   const settings: ApplicationSettings = sRow
     ? {
         id: sRow.id,
-        organizationName: sRow.organization_name,
+        organizationName: scopedOrganizationName,
         appName: sRow.app_name,
         logoUrl: sRow.logo_url,
         address: sRow.address || '',
@@ -358,7 +364,10 @@ export async function loadPortalDatabaseFromSupabase(
         lastBackupAt: sRow.last_backup_at,
         updatedAt: sRow.updated_at,
       }
-    : fallback.settings;
+    : {
+        ...fallback.settings,
+        organizationName: scopedOrganizationName,
+      };
 
   const photoPathMap = new Map<string, string>();
   (photosRes.data ?? []).forEach((p: { student_id: string; storage_path: string }) => {
@@ -367,6 +376,7 @@ export async function loadPortalDatabaseFromSupabase(
 
   const sessions: AcademicSession[] = (sessionsRes.data ?? []).map((r) => ({
     id: r.id,
+    maktabId: r.maktab_id ?? null,
     name: r.name,
     startDate: r.start_date,
     endDate: r.end_date,

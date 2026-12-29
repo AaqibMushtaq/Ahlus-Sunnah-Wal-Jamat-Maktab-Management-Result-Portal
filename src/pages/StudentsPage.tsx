@@ -73,7 +73,7 @@ export const StudentsPage: React.FC = () => {
   const [fullName, setFullName] = useState('');
   const [fatherName, setFatherName] = useState('');
   const [rollNumber, setRollNumber] = useState('');
-  const [classId, setClassId] = useState(db.classes[0]?.id || '');
+  const [classId, setClassId] = useState('');
   const [admissionDate, setAdmissionDate] = useState(new Date().toISOString().slice(0, 10));
   const [quranProgress, setQuranProgress] = useState('');
   const [contactPhone, setContactPhone] = useState('');

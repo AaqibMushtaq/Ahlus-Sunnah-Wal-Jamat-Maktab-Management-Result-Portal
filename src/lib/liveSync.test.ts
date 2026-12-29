@@ -338,4 +338,50 @@ describe('liveSync Coordinator (Mocked Supabase)', () => {
       },
     ]);
   });
+
+  it('deletes class via liveSync.deleteClass cleanly even if audit log RLS differs, and blocks if 0 rows deleted', async () => {
+    const maktabUuid = '550e8400-e29b-41d4-a716-446655440000';
+    const cls = { id: 'cls-empty', name: 'Empty Test Class', code: 'CLS-99' };
+
+    // 1. Deleted 1 row cleanly, even if audit_logs insert returns RLS error -> ok: true + auditWarning
+    const okClient = {
+      from: vi.fn((table: string) => {
+        if (table === 'audit_logs') {
+          return {
+            insert: vi.fn(async () => ({ error: { message: 'audit_logs policy blocked' } })),
+          };
+        }
+        return {
+          delete: vi.fn(() => ({
+            eq: vi.fn(() => ({
+              eq: vi.fn(() => ({
+                select: vi.fn(async () => ({ data: [{ id: cls.id }], error: null })),
+              })),
+            })),
+          })),
+        };
+      }),
+    } as unknown as SupabaseClient;
+
+    const okRes = await liveSync.deleteClass(cls, okClient, maktabUuid);
+    expect(okRes.ok).toBe(true);
+    expect(okRes.auditWarning).toContain('audit_logs');
+
+    // 2. 0-row delete fails loudly
+    const failClient = {
+      from: vi.fn(() => ({
+        delete: vi.fn(() => ({
+          eq: vi.fn(() => ({
+            eq: vi.fn(() => ({
+              select: vi.fn(async () => ({ data: [], error: null })),
+            })),
+          })),
+        })),
+      })),
+    } as unknown as SupabaseClient;
+
+    const failRes = await liveSync.deleteClass(cls, failClient, maktabUuid);
+    expect(failRes.ok).toBe(false);
+    expect(failRes.error).toContain('0 rows affected');
+  });
 });

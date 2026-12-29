@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   buildLocalToCloudPreview,
   dataUrlToFile,
+  deleteClassSupabase,
   fetchServerMeritRankings,
   getStudentPhotoSignedUrl,
   insertAuditLogSupabase,
@@ -339,5 +340,65 @@ describe('Supabase Write Mutations (Mocked)', () => {
     expect(r2.ok).toBe(true);
     expect(payloads[0].maktab_id).toBe(validUuid);
     expect(payloads[1].maktab_id).toBeUndefined();
+  });
+
+  it('deleteClassSupabase chains .select(id) and fails loudly when 0 rows deleted or FK blocks', async () => {
+    const maktabUuid = '550e8400-e29b-41d4-a716-446655440000';
+
+    // 1. Silent 0-row deletion (missing DELETE RLS policy) -> MUST return ok: false!
+    const zeroRowClient = {
+      from: vi.fn(() => ({
+        delete: vi.fn(() => ({
+          eq: vi.fn(() => ({
+            eq: vi.fn(() => ({
+              select: vi.fn(async () => ({ data: [], error: null })),
+            })),
+          })),
+        })),
+      })),
+    } as unknown as SupabaseClient;
+
+    const zeroRes = await deleteClassSupabase('cls-1', zeroRowClient, maktabUuid);
+    expect(zeroRes.ok).toBe(false);
+    expect(zeroRes.error).toContain('0 rows affected');
+
+    // 2. Real row deletion returns [{ id }] -> ok: true
+    const okSelect = vi.fn(async () => ({ data: [{ id: 'cls-1' }], error: null }));
+    const okClient = {
+      from: vi.fn(() => ({
+        delete: vi.fn(() => ({
+          eq: vi.fn(() => ({
+            eq: vi.fn(() => ({ select: okSelect })),
+          })),
+        })),
+      })),
+    } as unknown as SupabaseClient;
+
+    const okRes = await deleteClassSupabase('cls-1', okClient, maktabUuid);
+    expect(okRes.ok).toBe(true);
+    expect(okSelect).toHaveBeenCalledWith('id');
+
+    // 3. FK restriction (23503) surfaces clear reassign/archive guidance
+    const fkClient = {
+      from: vi.fn(() => ({
+        delete: vi.fn(() => ({
+          eq: vi.fn(() => ({
+            eq: vi.fn(() => ({
+              select: vi.fn(async () => ({
+                data: null,
+                error: {
+                  code: '23503',
+                  message: 'update or delete on table "classes" violates foreign key constraint "exam_results_class_id_fkey" on table "exam_results"',
+                },
+              })),
+            })),
+          })),
+        })),
+      })),
+    } as unknown as SupabaseClient;
+
+    const fkRes = await deleteClassSupabase('cls-1', fkClient, maktabUuid);
+    expect(fkRes.ok).toBe(false);
+    expect(fkRes.error).toContain('archive the class');
   });
 });

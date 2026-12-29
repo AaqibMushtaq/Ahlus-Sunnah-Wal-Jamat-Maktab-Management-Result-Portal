@@ -870,6 +870,12 @@ export function formatPostgresConflictError(error: {
     return `Duplicate record conflict: ${msg}`;
   }
   if (error.code === '23503' || combined.includes('foreign key')) {
+    if (
+      combined.includes('still referenced from table') ||
+      combined.includes('update or delete on table "classes"')
+    ) {
+      return 'Cannot delete class because linked students, exams, or history records still reference it. Reassign students or archive the class instead.';
+    }
     if (combined.includes('session_id')) {
       return 'Selected academic session does not exist in Supabase yet. Save/create the session first.';
     }
@@ -944,6 +950,32 @@ export async function upsertClassSupabase(
     is_archived: cls.isArchived,
   });
   return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export async function deleteClassSupabase(
+  classId: string,
+  clientOverride?: SupabaseClient,
+  maktabId?: string | null
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  let query = client.from('classes').delete().eq('id', classId);
+  const cleanMaktab = maktabId?.trim() || null;
+  if (cleanMaktab && isValidUuid(cleanMaktab)) {
+    query = query.eq('maktab_id', cleanMaktab);
+  }
+  const { data, error } = await query.select('id');
+  if (error) {
+    return { ok: false, error: formatPostgresConflictError(error) };
+  }
+  if (!data || data.length === 0) {
+    return {
+      ok: false,
+      error:
+        'Class could not be deleted (0 rows affected). Run supabase/migrations/013_classes_delete_policy_and_safe_cleanup.sql or verify Maktab permissions.',
+    };
+  }
+  return { ok: true };
 }
 
 export async function upsertStudentSupabase(

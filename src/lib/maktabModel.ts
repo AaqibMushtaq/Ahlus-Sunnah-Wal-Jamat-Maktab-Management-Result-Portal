@@ -1156,6 +1156,80 @@ export function getStudentDeleteGuard(params: {
   };
 }
 
+export interface ClassDeleteGuardResult {
+  canHardDelete: boolean;
+  hasLinkedRecords: boolean;
+  activeStudentCount: number;
+  archivedStudentCount: number;
+  totalStudentCount: number;
+  examResultCount: number;
+  subjectCount: number;
+  examGroupCount: number;
+  classHistoryCount: number;
+  totalLinked: number;
+  reason: string | null;
+}
+
+export function getClassDeleteGuard(params: {
+  classId: string;
+  students: readonly Pick<Student, 'id' | 'classId' | 'status' | 'archived' | 'isArchived' | 'archivedAt' | 'deletedAt'>[];
+  examResults: readonly { classId?: string | null }[];
+  subjects?: readonly { classId?: string | null }[];
+  examinationGroups?: readonly { classId?: string | null }[];
+  classHistory?: readonly { fromClassId: string; toClassId: string }[];
+}): ClassDeleteGuardResult {
+  const matchedStudents = params.students.filter((s) => s.classId === params.classId);
+  const activeStudentCount = matchedStudents.filter((s) => isActiveRosterStudent(s)).length;
+  const archivedStudentCount = matchedStudents.length - activeStudentCount;
+  const totalStudentCount = matchedStudents.length;
+  const examResultCount = params.examResults.filter((e) => e.classId === params.classId).length;
+  const subjectCount = (params.subjects ?? []).filter((sub) => sub.classId === params.classId).length;
+  const examGroupCount = (params.examinationGroups ?? []).filter((g) => g.classId === params.classId).length;
+  const classHistoryCount = (params.classHistory ?? []).filter(
+    (h) => h.fromClassId === params.classId || h.toClassId === params.classId
+  ).length;
+  const totalLinked =
+    totalStudentCount + examResultCount + subjectCount + examGroupCount + classHistoryCount;
+
+  if (totalLinked === 0) {
+    return {
+      canHardDelete: true,
+      hasLinkedRecords: false,
+      activeStudentCount,
+      archivedStudentCount,
+      totalStudentCount,
+      examResultCount,
+      subjectCount,
+      examGroupCount,
+      classHistoryCount,
+      totalLinked,
+      reason: null,
+    };
+  }
+
+  const parts: string[] = [];
+  if (activeStudentCount > 0) parts.push(`${activeStudentCount} active student${activeStudentCount === 1 ? '' : 's'}`);
+  if (archivedStudentCount > 0) parts.push(`${archivedStudentCount} archived/inactive student${archivedStudentCount === 1 ? '' : 's'}`);
+  if (examResultCount > 0) parts.push(`${examResultCount} exam result${examResultCount === 1 ? '' : 's'}`);
+  if (subjectCount > 0) parts.push(`${subjectCount} subject${subjectCount === 1 ? '' : 's'}`);
+  if (examGroupCount > 0) parts.push(`${examGroupCount} exam group${examGroupCount === 1 ? '' : 's'}`);
+  if (classHistoryCount > 0) parts.push(`${classHistoryCount} class transfer record${classHistoryCount === 1 ? '' : 's'}`);
+
+  return {
+    canHardDelete: false,
+    hasLinkedRecords: true,
+    activeStudentCount,
+    archivedStudentCount,
+    totalStudentCount,
+    examResultCount,
+    subjectCount,
+    examGroupCount,
+    classHistoryCount,
+    totalLinked,
+    reason: `Class has linked records (${parts.join(' • ')}). Archive this class or reassign students first.`,
+  };
+}
+
 /**
  * Pre-suggests the next logical class when opening the Transfer modal using natural class order.
  */

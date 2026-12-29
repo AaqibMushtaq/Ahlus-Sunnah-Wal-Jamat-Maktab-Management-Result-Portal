@@ -37,6 +37,7 @@ import {
   applySavedExamResultsToClassResults,
   buildTransferClassHistoryEntry,
   canSwitchActiveMaktab,
+  getClassDeleteGuard,
   getStudentDeleteGuard,
   sortClassesNaturally,
 } from '@/lib/maktabModel';
@@ -101,7 +102,7 @@ interface PortalContextValue {
   addClass: (input: { name: string; code: string; description: string; defaultFee: number }) => { ok: boolean; error?: string };
   updateClass: (id: string, patch: Partial<MaktabClass>) => { ok: boolean; error?: string };
   toggleArchiveClass: (id: string) => void;
-  deleteClass: (id: string, reassignToClassId?: string) => { ok: boolean; error?: string };
+  deleteClass: (id: string, reassignToClassId?: string) => Promise<{ ok: boolean; error?: string }>;
 
   // Students
   addStudent: (input: {
@@ -743,15 +744,40 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const deleteClass = useCallback(
-    (id: string, reassignToClassId?: string) => {
+    async (id: string, reassignToClassId?: string): Promise<{ ok: boolean; error?: string }> => {
       const existing = db.classes.find((c) => c.id === id);
       if (!existing) return { ok: false, error: 'Class not found.' };
 
-      const assignedStudents = db.students.filter((s) => s.classId === id && !isArchivedStudent(s));
-      if (assignedStudents.length > 0 && !reassignToClassId) {
+      const targetMaktabId = activeMaktabId || assignedMaktabId || null;
+      if (isSupabaseConfigured && (!targetMaktabId || !isValidUuid(targetMaktabId))) {
         return {
           ok: false,
-          error: `This class still has ${assignedStudents.length} student(s). Reassign them to another class or archive this class instead.`,
+          error: 'Please select a specific Maktab before deleting a class.',
+        };
+      }
+
+      const guard = getClassDeleteGuard({
+        classId: id,
+        students: db.students,
+        examResults: db.examResults ?? [],
+        subjects: db.subjects,
+        examinationGroups: db.examinationGroups,
+        classHistory: db.classHistory ?? [],
+      });
+
+      if (guard.classHistoryCount > 0) {
+        return {
+          ok: false,
+          error: `This class is referenced in ${guard.classHistoryCount} student class transfer record(s). Archive this class instead to preserve historical transcripts.`,
+        };
+      }
+
+      if (guard.hasLinkedRecords && !reassignToClassId) {
+        return {
+          ok: false,
+          error:
+            guard.reason ||
+            'Linked students, exams, or subjects exist. Reassign them to another class or archive this class instead.',
         };
       }
 
@@ -766,6 +792,55 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       const now = new Date().toISOString();
+      const reassignedStudents: Student[] = reassignToClassId
+        ? db.students
+            .filter((s) => s.classId === id)
+            .map((s) => ({ ...s, classId: reassignToClassId, updatedAt: now }))
+        : [];
+      const reassignedSubjects: Subject[] = reassignToClassId
+        ? db.subjects
+            .filter((sub) => sub.classId === id)
+            .map((sub) => ({ ...sub, classId: reassignToClassId, updatedAt: now }))
+        : [];
+      const reassignedExamResults: SavedExamResultRecord[] = reassignToClassId
+        ? (db.examResults ?? [])
+            .filter((er) => er.classId === id)
+            .map((er) => ({ ...er, classId: reassignToClassId, updatedAt: now }))
+        : [];
+
+      if (reassignToClassId) {
+        for (const moved of reassignedStudents) {
+          const dupRoll = db.students.find(
+            (s) =>
+              s.classId === reassignToClassId &&
+              s.sessionId === moved.sessionId &&
+              s.rollNumber.toLowerCase() === moved.rollNumber.toLowerCase()
+          );
+          if (dupRoll) {
+            return {
+              ok: false,
+              error: `Cannot reassign "${moved.fullName}" (Roll #${moved.rollNumber}): destination class already has Roll #${moved.rollNumber}. Transfer students individually or archive this class instead.`,
+            };
+          }
+        }
+      }
+
+      if (isSupabaseConfigured) {
+        const syncRes = await liveSync.deleteClass(existing, undefined, targetMaktabId, {
+          reassignToClassId: reassignToClassId ?? null,
+          reassignedStudents,
+          reassignedSubjects,
+          reassignedExamResults,
+        });
+        if (!syncRes.ok) {
+          notify('error', 'Delete class failed', syncRes.error || 'Could not delete class.');
+          return { ok: false, error: syncRes.error || 'Could not delete class.' };
+        }
+        if (syncRes.auditWarning) {
+          notify('warning', 'Class deleted (audit notice)', syncRes.auditWarning);
+        }
+      }
+
       setDb((prev) => ({
         ...prev,
         classes: prev.classes.filter((c) => c.id !== id),
@@ -774,34 +849,38 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               s.classId === id ? { ...s, classId: reassignToClassId, updatedAt: now } : s
             )
           : prev.students,
+        subjects: reassignToClassId
+          ? prev.subjects.map((sub) =>
+              sub.classId === id ? { ...sub, classId: reassignToClassId, updatedAt: now } : sub
+            )
+          : prev.subjects,
+        examinationGroups: reassignToClassId
+          ? prev.examinationGroups.map((g) =>
+              g.classId === id ? { ...g, classId: reassignToClassId } : g
+            )
+          : prev.examinationGroups,
         examResults: reassignToClassId
           ? (prev.examResults ?? []).map((er) =>
               er.classId === id ? { ...er, classId: reassignToClassId, updatedAt: now } : er
             )
           : prev.examResults,
-        auditLogs: appendAudit(
-          prev.auditLogs,
-          reassignToClassId ? 'REASSIGN_AND_DELETE_CLASS' : 'DELETE_CLASS',
-          'class',
-          id,
-          {
-            deletedClassName: existing.name,
-            reassignedCount: assignedStudents.length,
-            reassignToClassId: reassignToClassId ?? null,
-          }
-        ),
+        auditLogs: appendAudit(prev.auditLogs, 'CLASS_DELETED', 'class', id, {
+          deletedClassName: existing.name,
+          reassignedCount: reassignedStudents.length,
+          reassignToClassId: reassignToClassId ?? null,
+        }),
       }));
 
       notify(
         'success',
         'Class deleted',
-        reassignToClassId
-          ? `${assignedStudents.length} student(s) reassigned and "${existing.name}" removed.`
-          : `"${existing.name}" removed successfully.`
+        reassignToClassId && reassignedStudents.length > 0
+          ? `${reassignedStudents.length} student(s) reassigned and "${existing.name}" deleted permanently.`
+          : `"${existing.name}" deleted permanently.`
       );
       return { ok: true };
     },
-    [db, notify]
+    [db, activeMaktabId, assignedMaktabId, notify]
   );
 
   const addStudent = useCallback(

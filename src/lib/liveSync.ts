@@ -19,6 +19,7 @@ import type {
 import {
   batchUpsertSavedExamResultsSupabase,
   dataUrlToFile,
+  deleteClassSupabase,
   deleteExamResultSupabase,
   deleteStudentSupabase,
   fetchServerMeritRankings,
@@ -136,6 +137,53 @@ export const liveSync = {
       client,
       maktabId,
     }),
+
+  deleteClass: async (
+    cls: Pick<MaktabClass, 'id' | 'name' | 'code'>,
+    client?: SupabaseClient,
+    maktabId?: string | null,
+    options?: {
+      reassignToClassId?: string | null;
+      reassignedStudents?: Student[];
+      reassignedSubjects?: Subject[];
+      reassignedExamResults?: SavedExamResultRecord[];
+    }
+  ): Promise<SyncResult> => {
+    for (const st of options?.reassignedStudents ?? []) {
+      const stRes = await upsertStudentSupabase(st, client, maktabId);
+      if (!stRes.ok) {
+        return { ok: false, error: `Could not reassign student "${st.fullName}": ${stRes.error}` };
+      }
+    }
+    for (const sub of options?.reassignedSubjects ?? []) {
+      const subRes = await upsertSubjectSupabase(sub, client, maktabId);
+      if (!subRes.ok) {
+        return { ok: false, error: `Could not reassign subject "${sub.name}": ${subRes.error}` };
+      }
+    }
+    for (const ex of options?.reassignedExamResults ?? []) {
+      const exRes = await upsertSavedExamResultRecordSupabase(ex, maktabId || '', client);
+      if (!exRes.ok) {
+        return { ok: false, error: `Could not reassign exam result: ${exRes.error}` };
+      }
+    }
+
+    return runWriteWithAudit(() => deleteClassSupabase(cls.id, client, maktabId), {
+      audit: {
+        action: 'CLASS_DELETED',
+        entityType: 'class',
+        entityId: cls.id,
+        details: {
+          deletedClassName: cls.name,
+          code: cls.code,
+          reassignToClassId: options?.reassignToClassId ?? null,
+          reassignedStudentsCount: (options?.reassignedStudents ?? []).length,
+        },
+      },
+      client,
+      maktabId,
+    });
+  },
 
   upsertStudent: async (
     student: Student,

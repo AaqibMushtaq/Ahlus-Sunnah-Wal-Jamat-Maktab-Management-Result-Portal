@@ -4,7 +4,7 @@ import { Archive, Award, BookOpen, Edit3, Plus, RotateCcw, Trash2, Users } from 
 import { usePortal } from '@/context/PortalContext';
 import { Modal } from '@/components/ui/Modal';
 import { Badge } from '@/components/ui/Badge';
-import { isClassArchived, sortClassesNaturally, type ClassSortMode } from '@/lib/maktabModel';
+import { getClassDeleteGuard, isClassArchived, sortClassesNaturally, type ClassSortMode } from '@/lib/maktabModel';
 import { formatCurrency, formatNumber } from '@/lib/utils';
 import type { MaktabClass } from '@/types/database';
 
@@ -20,6 +20,7 @@ export const ClassesPage: React.FC = () => {
   const [deletingClass, setDeletingClass] = useState<MaktabClass | null>(null);
   const [reassignTargetId, setReassignTargetId] = useState('');
   const [deleteError, setDeleteError] = useState('');
+  const [deletingBusy, setDeletingBusy] = useState(false);
 
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
@@ -64,14 +65,23 @@ export const ClassesPage: React.FC = () => {
     setReassignTargetId(candidates[0]?.id || '');
   };
 
-  const handleConfirmDelete = () => {
-    if (!deletingClass) return;
-    const count = getClassResults(deletingClass.id).length;
-    if (count > 0 && !reassignTargetId) {
-      setDeleteError('Select a target class to reassign students, or archive this class instead.');
+  const handleConfirmDelete = async () => {
+    if (!deletingClass || !deletingClassGuard) return;
+    if (deletingClassGuard.classHistoryCount > 0) {
+      setDeleteError('This class has student transfer history records and cannot be permanently deleted. Archive it instead.');
       return;
     }
-    const res = deleteClass(deletingClass.id, count > 0 ? reassignTargetId : undefined);
+    if (deletingClassGuard.hasLinkedRecords && !reassignTargetId) {
+      setDeleteError('Select a target class to reassign linked records, or archive this class instead.');
+      return;
+    }
+    setDeleteError('');
+    setDeletingBusy(true);
+    const res = await deleteClass(
+      deletingClass.id,
+      deletingClassGuard.hasLinkedRecords ? reassignTargetId : undefined
+    );
+    setDeletingBusy(false);
     if (!res.ok) {
       setDeleteError(res.error || 'Could not delete class.');
       return;
@@ -125,7 +135,24 @@ export const ClassesPage: React.FC = () => {
     return sortClassesNaturally(filtered, sortMode, studentCountsByClassId);
   }, [db.classes, showArchived, sortMode, studentCountsByClassId]);
 
-  const deletingStudentCount = deletingClass ? studentCountsByClassId[deletingClass.id] ?? 0 : 0;
+  const deletingClassGuard = useMemo(() => {
+    if (!deletingClass) return null;
+    return getClassDeleteGuard({
+      classId: deletingClass.id,
+      students: db.students,
+      examResults: db.examResults ?? [],
+      subjects: db.subjects,
+      examinationGroups: db.examinationGroups,
+      classHistory: db.classHistory ?? [],
+    });
+  }, [
+    deletingClass,
+    db.students,
+    db.examResults,
+    db.subjects,
+    db.examinationGroups,
+    db.classHistory,
+  ]);
   const reassignOptions = useMemo(() => {
     if (!deletingClass) return [];
     return sortClassesNaturally(
@@ -292,12 +319,14 @@ export const ClassesPage: React.FC = () => {
       {/* Safe Delete / Reassign Class Modal */}
       <Modal
         open={Boolean(deletingClass)}
-        onClose={() => setDeletingClass(null)}
+        onClose={() => {
+          if (!deletingBusy) setDeletingClass(null);
+        }}
         title={deletingClass ? `Delete "${deletingClass.name}"` : 'Delete Class'}
         subtitle={
-          deletingStudentCount > 0
-            ? `This class currently has ${deletingStudentCount} enrolled student(s).`
-            : 'This class has no enrolled students and can be safely removed.'
+          deletingClassGuard?.hasLinkedRecords
+            ? `${deletingClassGuard.totalStudentCount} student(s) (${deletingClassGuard.activeStudentCount} active, ${deletingClassGuard.archivedStudentCount} archived/inactive) · ${deletingClassGuard.examResultCount} exam result(s)`
+            : 'Zero linked students, exams, subjects, or transfer records found.'
         }
       >
         <div className="space-y-4">
@@ -307,66 +336,101 @@ export const ClassesPage: React.FC = () => {
             </div>
           )}
 
-          {deletingStudentCount > 0 ? (
+          {deletingClassGuard?.hasLinkedRecords ? (
             <>
-              <p className="text-sm text-navy-700">
-                Choose a target class to reassign all <strong>{deletingStudentCount}</strong> student(s) (and their saved exam records), or archive this class instead to keep history intact.
-              </p>
-              <div>
-                <label className="label">Reassign Students To</label>
-                <select
-                  value={reassignTargetId}
-                  onChange={(e) => setReassignTargetId(e.target.value)}
-                  className="input"
-                >
-                  {reassignOptions.length === 0 ? (
-                    <option value="">No other active classes available</option>
-                  ) : (
-                    reassignOptions.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.code})
-                      </option>
-                    ))
-                  )}
-                </select>
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-950 space-y-1.5">
+                <p className="font-bold">Linked records detected in this class:</p>
+                <p>
+                  <strong>{deletingClassGuard.activeStudentCount}</strong> active student(s) ·{' '}
+                  <strong>{deletingClassGuard.archivedStudentCount}</strong> archived/inactive student(s) ·{' '}
+                  <strong>{deletingClassGuard.examResultCount}</strong> exam result(s) ·{' '}
+                  <strong>{deletingClassGuard.subjectCount}</strong> subject(s) ·{' '}
+                  <strong>{deletingClassGuard.classHistoryCount}</strong> transfer history record(s).
+                </p>
+                {deletingClassGuard.classHistoryCount > 0 ? (
+                  <p className="font-semibold text-amber-900">
+                    Because transfer history references this class, archive it instead to preserve historical transcripts.
+                  </p>
+                ) : (
+                  <p>
+                    Choose a target class to reassign all students and exams, or archive this class to hide it from active dropdowns while keeping history intact.
+                  </p>
+                )}
               </div>
+
+              {deletingClassGuard.classHistoryCount === 0 && (
+                <div>
+                  <label className="label">Reassign Students &amp; Exams To</label>
+                  <select
+                    value={reassignTargetId}
+                    onChange={(e) => setReassignTargetId(e.target.value)}
+                    className="input"
+                    disabled={deletingBusy}
+                  >
+                    {reassignOptions.length === 0 ? (
+                      <option value="">No other active classes available</option>
+                    ) : (
+                      reassignOptions.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} ({c.code})
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+              )}
+
               <div className="flex flex-wrap justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setDeletingClass(null)} className="btn-secondary">
+                <button
+                  type="button"
+                  disabled={deletingBusy}
+                  onClick={() => setDeletingClass(null)}
+                  className="btn-secondary"
+                >
                   Cancel
                 </button>
                 {deletingClass && !isClassArchived(deletingClass) && (
                   <button
                     type="button"
+                    disabled={deletingBusy}
                     onClick={() => {
                       toggleArchiveClass(deletingClass.id);
                       setDeletingClass(null);
                     }}
-                    className="btn-secondary"
+                    className="btn-gold"
                   >
-                    <Archive className="h-4 w-4" /> Archive Instead
+                    <Archive className="h-4 w-4" /> Archive Class
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={handleConfirmDelete}
-                  disabled={!reassignTargetId}
-                  className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
-                >
-                  <Trash2 className="h-4 w-4" /> Reassign &amp; Delete
-                </button>
+                {deletingClassGuard.classHistoryCount === 0 && (
+                  <button
+                    type="button"
+                    onClick={handleConfirmDelete}
+                    disabled={!reassignTargetId || deletingBusy}
+                    className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                  >
+                    <Trash2 className="h-4 w-4" /> {deletingBusy ? 'Deleting...' : 'Reassign & Delete'}
+                  </button>
+                )}
               </div>
             </>
           ) : (
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setDeletingClass(null)} className="btn-secondary">
+              <button
+                type="button"
+                disabled={deletingBusy}
+                onClick={() => setDeletingClass(null)}
+                className="btn-secondary"
+              >
                 Cancel
               </button>
               <button
                 type="button"
+                disabled={deletingBusy}
                 onClick={handleConfirmDelete}
-                className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-700"
+                className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
               >
-                <Trash2 className="h-4 w-4" /> Confirm Delete
+                <Trash2 className="h-4 w-4" /> {deletingBusy ? 'Deleting...' : 'Confirm Delete'}
               </button>
             </div>
           )}

@@ -7,9 +7,12 @@ import { ToastContainer } from '@/components/ui/StatCard';
 import {
   evaluateProtectedRouteAccess,
   isSuperAdminPath,
+  pickDefaultSessionIdForMaktab,
   resolveEffectiveActiveMaktabId,
   resolvePortalPresentation,
   resolvePostLoginRoute,
+  resolveScopedSessionsForMaktab,
+  shouldShowHeaderSessionSelector,
 } from './routeGuards';
 
 describe('Maktab Admin Landing Redirect & Protected Route Guards', () => {
@@ -236,6 +239,7 @@ describe('Maktab Admin Landing Redirect & Protected Route Guards', () => {
     expect(umbrellaView.scopeSubtitle).toBe('All Khrew Maktabs');
     expect(umbrellaView.canSwitchMaktabs).toBe(true);
     expect(umbrellaView.canAccessSuperAdmin).toBe(true);
+    expect(umbrellaView.showSessionSelector).toBe(false);
 
     // 2. super_admin scoped to Maktab e Bilal (RA)
     const scopedSuper = resolvePortalPresentation({
@@ -252,6 +256,7 @@ describe('Maktab Admin Landing Redirect & Protected Route Guards', () => {
     expect(scopedSuper.heroTitle).not.toContain('All Khrew Maktabs');
     expect(scopedSuper.scopeSubtitle).toBe('Maktab e Bilal (RA)');
     expect(scopedSuper.roleLabel).toBe('Super Admin');
+    expect(scopedSuper.showSessionSelector).toBe(true);
 
     // 3. maktab_admin strictly locked to assigned Maktab
     const maktabAdmin = resolvePortalPresentation({
@@ -273,6 +278,105 @@ describe('Maktab Admin Landing Redirect & Protected Route Guards', () => {
     expect(maktabAdmin.scopeSubtitle).toBe('Maktab e Bilal (RA)');
     expect(maktabAdmin.canSwitchMaktabs).toBe(false);
     expect(maktabAdmin.canAccessSuperAdmin).toBe(false);
+    expect(maktabAdmin.showSessionSelector).toBe(true);
     expect(maktabAdmin.sessionPillText).toBe('Session: test 2 bilal ra · Active');
+  });
+
+  it('hides header session selector in Umbrella / Super Admin mode and shows it when scoped to a Maktab', () => {
+    expect(
+      shouldShowHeaderSessionSelector({
+        isSuperAdmin: true,
+        activeMaktabId: null,
+        pathname: '/',
+      })
+    ).toBe(false);
+
+    expect(
+      shouldShowHeaderSessionSelector({
+        isSuperAdmin: true,
+        activeMaktabId: 'maktab-bilal',
+        pathname: '/super-admin',
+      })
+    ).toBe(false);
+
+    expect(
+      shouldShowHeaderSessionSelector({
+        isSuperAdmin: true,
+        activeMaktabId: 'maktab-bilal',
+        pathname: '/',
+      })
+    ).toBe(true);
+
+    expect(
+      shouldShowHeaderSessionSelector({
+        isSuperAdmin: false,
+        activeMaktabId: 'maktab-bilal',
+        pathname: '/',
+      })
+    ).toBe(true);
+  });
+
+  it('strictly filters sessions per activeMaktabId with zero cross-Maktab leakage and defaults empty cleanly', () => {
+    const sampleSessions = [
+      { id: 's-lone', maktabId: 'maktab-lone-masjid', name: '2026-2027 Term 1', isCurrent: true },
+      { id: 's-bilal-old', maktabId: 'maktab-bilal', name: 'bilal old', isCurrent: false },
+      { id: 's-bilal-cur', maktabId: 'maktab-bilal', name: 'test 2 bilal ra', isCurrent: true },
+      { id: 's-legacy', name: 'Legacy Demo Session', isCurrent: false },
+    ];
+
+    // Umbrella mode -> always empty
+    expect(
+      resolveScopedSessionsForMaktab({
+        sessions: sampleSessions,
+        activeMaktabId: null,
+        isSuperAdmin: true,
+        isSupabaseConfigured: true,
+        pathname: '/',
+      })
+    ).toEqual([]);
+
+    // Super Admin viewing /super-admin even with previous maktab selected -> empty
+    expect(
+      resolveScopedSessionsForMaktab({
+        sessions: sampleSessions,
+        activeMaktabId: 'maktab-bilal',
+        isSuperAdmin: true,
+        isSupabaseConfigured: true,
+        pathname: '/super-admin',
+      })
+    ).toEqual([]);
+
+    // Scoped to Lone Masjid in Supabase Live Mode -> only Lone Masjid sessions (never Bilal or legacy)
+    const loneScoped = resolveScopedSessionsForMaktab({
+      sessions: sampleSessions,
+      activeMaktabId: 'maktab-lone-masjid',
+      isSuperAdmin: true,
+      isSupabaseConfigured: true,
+      pathname: '/',
+    });
+    expect(loneScoped.map((s) => s.id)).toEqual(['s-lone']);
+    expect(pickDefaultSessionIdForMaktab(loneScoped)).toBe('s-lone');
+
+    // Scoped to Sabir Shah Masjid -> empty (does NOT leak Lone Masjid or Bilal sessions!)
+    const sabirScoped = resolveScopedSessionsForMaktab({
+      sessions: sampleSessions,
+      activeMaktabId: 'maktab-sabir-shah',
+      isSuperAdmin: true,
+      isSupabaseConfigured: true,
+      pathname: '/students',
+    });
+    expect(sabirScoped).toEqual([]);
+    expect(pickDefaultSessionIdForMaktab(sabirScoped)).toBe('');
+
+    // Scoped to Bilal -> strictly Bilal sessions, selecting Bilal active session
+    const bilalScoped = resolveScopedSessionsForMaktab({
+      sessions: sampleSessions,
+      activeMaktabId: 'maktab-bilal',
+      isSuperAdmin: false,
+      isSupabaseConfigured: true,
+      pathname: '/',
+    });
+    expect(bilalScoped.map((s) => s.id)).toEqual(['s-bilal-old', 's-bilal-cur']);
+    expect(pickDefaultSessionIdForMaktab(bilalScoped)).toBe('s-bilal-cur');
   });
 });

@@ -65,7 +65,7 @@ export const MeritListPage: React.FC = () => {
               selectedClass &&
               downloadClassResultsPdf(
                 selectedClass.name,
-                currentSession.name,
+                currentSession?.name || '',
                 eligibleList,
                 db.settings,
                 'Official Class Merit List'

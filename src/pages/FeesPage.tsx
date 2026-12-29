@@ -642,7 +642,7 @@ export const FeesPage: React.FC = () => {
                                   p,
                                   historyTarget.student,
                                   historyTarget.className,
-                                  currentSession,
+                                  db.sessions.find((s) => s.id === p.sessionId) ?? currentSession,
                                   db.settings,
                                   historyTarget.fee.outstandingFee
                                 )

@@ -23,6 +23,7 @@ export const SettingsPage: React.FC = () => {
   const {
     db,
     currentSession,
+    scopedSessions,
     isSuperAdmin,
     activeMaktabId,
     activeMaktab,
@@ -365,25 +366,31 @@ export const SettingsPage: React.FC = () => {
               <p className="text-xs text-navy-500">Previous session records are never overwritten when creating a new session.</p>
             </div>
             <div className="divide-y divide-cream-200">
-              {db.sessions.map((s) => (
-                <div key={s.id} className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <p className="font-bold text-navy-900 flex items-center gap-2">
-                      {s.name}
-                      {s.isCurrent && <Badge variant="green">Active</Badge>}
-                      {s.status === 'archived' && <Badge variant="slate">Archived</Badge>}
-                    </p>
-                    <p className="text-xs text-navy-500">
-                      {formatDate(s.startDate)} → {formatDate(s.endDate)} • Exam Max: {s.examMaxMarks} • Att Max: {s.attendanceMaxMarks}
-                    </p>
-                  </div>
-                  {!s.isCurrent && (
-                    <button onClick={() => setCurrentSession(s.id)} className="btn-secondary py-1.5 text-xs">
-                      Set Active
-                    </button>
-                  )}
+              {(activeMaktabId ? scopedSessions : db.sessions).length === 0 ? (
+                <div className="px-5 py-6 text-center text-xs text-navy-500">
+                  No academic sessions configured for this Maktab yet. Create one below.
                 </div>
-              ))}
+              ) : (
+                (activeMaktabId ? scopedSessions : db.sessions).map((s) => (
+                  <div key={s.id} className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="font-bold text-navy-900 flex items-center gap-2">
+                        {s.name}
+                        {s.isCurrent && <Badge variant="green">Active</Badge>}
+                        {s.status === 'archived' && <Badge variant="slate">Archived</Badge>}
+                      </p>
+                      <p className="text-xs text-navy-500">
+                        {formatDate(s.startDate)} → {formatDate(s.endDate)} • Exam Max: {s.examMaxMarks} • Att Max: {s.attendanceMaxMarks}
+                      </p>
+                    </div>
+                    {!s.isCurrent && (
+                      <button onClick={() => setCurrentSession(s.id)} className="btn-secondary py-1.5 text-xs">
+                        Set Active
+                      </button>
+                    )}
+                  </div>
+                ))
+              )}
             </div>
           </div>
 

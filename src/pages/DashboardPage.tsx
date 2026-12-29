@@ -131,7 +131,7 @@ export const DashboardPage: React.FC = () => {
         <div className="relative flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div className="min-w-0">
             <Badge variant="gold" className="mb-3">
-              {presentation.sessionPillText}
+              {presentation.showSessionSelector ? presentation.sessionPillText : presentation.scopeSubtitle}
             </Badge>
             <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight break-words">
               {presentation.heroTitle}

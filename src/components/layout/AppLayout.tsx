@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Award,
   BookOpen,
@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  Plus,
   Receipt,
   Search,
   Settings,
@@ -22,7 +23,11 @@ import {
 import { usePortal } from '@/context/PortalContext';
 import { useLanguage } from '@/context/LanguageContext';
 import type { TranslationKey } from '@/i18n/translations';
-import { resolvePortalPresentation } from '@/lib/routeGuards';
+import {
+  resolvePortalPresentation,
+  shouldShowHeaderSessionSelector,
+} from '@/lib/routeGuards';
+import { getMaktabBadgeMeta } from '@/lib/studentDirectory';
 import { DEFAULT_KHREW_MAKTABS, UMBRELLA_NAME } from '@/lib/seedData';
 import { cn } from '@/lib/utils';
 import { ToastContainer } from '@/components/ui/StatCard';
@@ -47,6 +52,7 @@ export const AppLayout: React.FC = () => {
   const {
     db,
     currentSession,
+    scopedSessions,
     activeSessionId,
     setActiveSessionId,
     isSuperAdmin,
@@ -63,6 +69,7 @@ export const AppLayout: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const navigate = useNavigate();
+  const location = useLocation();
 
   const presentation = resolvePortalPresentation({
     isSuperAdmin,
@@ -77,7 +84,12 @@ export const AppLayout: React.FC = () => {
     activeSessionIsCurrent: currentSession?.isCurrent,
   });
 
-  const maktabNameById = new Map(maktabOptions.map((m) => [m.id, m.name]));
+  const showHeaderSession = shouldShowHeaderSessionSelector({
+    isSuperAdmin,
+    activeMaktabId,
+    pathname: location.pathname,
+  });
+  const activeMaktabMeta = activeMaktab ? getMaktabBadgeMeta(activeMaktab) : null;
 
   const handleGlobalSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -173,11 +185,42 @@ export const AppLayout: React.FC = () => {
                 className="w-full rounded-xl border border-navy-600 bg-navy-800 px-3 py-1.5 text-xs font-bold text-[#C59B27] focus:outline-none"
                 aria-label="Mobile Scope Selector"
               >
-                <option value="all">{t('app.allMaktabsCombined')}</option>
+                <option value="all">{t('app.allMaktabs')}</option>
                 {maktabOptions.map((m) => (
                   <option key={m.id} value={m.id}>{m.name}</option>
                 ))}
               </select>
+            </div>
+          )}
+
+          {showHeaderSession && (
+            <div className="sm:hidden">
+              {scopedSessions.length === 0 ? (
+                <Link
+                  to="/settings?tab=sessions"
+                  onClick={() => setSidebarOpen(false)}
+                  className="flex items-center justify-between rounded-xl border border-navy-600 bg-navy-800 px-3 py-1.5 text-xs font-bold text-[#C59B27]"
+                >
+                  <span>{t('app.noSession')}</span>
+                  <span>+ {t('app.createSession')}</span>
+                </Link>
+              ) : (
+                <select
+                  value={activeSessionId || currentSession?.id || ''}
+                  onChange={(e) => {
+                    setActiveSessionId(e.target.value);
+                    setSidebarOpen(false);
+                  }}
+                  className="w-full rounded-xl border border-navy-600 bg-navy-800 px-3 py-1.5 text-xs font-bold text-cream-100 focus:outline-none ltr-num"
+                  aria-label="Mobile Session Selector"
+                >
+                  {scopedSessions.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}{s.isCurrent ? ' · Active' : ''}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
           )}
 
@@ -215,30 +258,52 @@ export const AppLayout: React.FC = () => {
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-x-hidden print:h-auto print:overflow-visible">
-        {/* Slim Top Header */}
-        <header className="sticky top-0 z-30 shrink-0 flex items-center justify-between gap-2 sm:gap-3 border-b border-navy-800 bg-[#0F1E36] text-white sm:border-cream-300 sm:bg-white/95 sm:text-[#0F1E36] backdrop-blur px-3 sm:px-5 py-2 sm:py-2.5 no-print">
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
+        {/* Slim 56px Top Header */}
+        <header className="sticky top-0 z-30 h-14 shrink-0 flex items-center justify-between gap-2 sm:gap-3 border-b border-navy-800 bg-[#0F1E36] text-white sm:border-slate-200/80 sm:bg-white sm:text-[#0F1E36] px-3 sm:px-5 no-print">
+          {/* Left: Menu trigger + clean Context Breadcrumb Pill */}
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             <button
-              className="lg:hidden shrink-0 rounded-xl border border-navy-700 bg-navy-800 p-1.5 text-[#C59B27] hover:bg-navy-700"
+              className="lg:hidden shrink-0 rounded-xl border border-navy-700 bg-navy-800 p-1.5 text-[#C59B27] hover:bg-navy-700 sm:border-slate-200 sm:bg-cream-50 sm:text-[#0F1E36] sm:hover:bg-cream-100"
               onClick={() => setSidebarOpen(true)}
               aria-label={t('app.openMenu')}
             >
               <Menu className="h-5 w-5" />
             </button>
-            <div className="sm:hidden min-w-0 flex-1">
+
+            <div className="sm:hidden min-w-0">
               <p className="truncate text-sm font-extrabold text-white">
-                {locale === 'ur' && !activeMaktab ? t('app.allKhrewMaktabs') : presentation.headerTitle}
+                {!showHeaderSession && isSuperAdmin
+                  ? t('app.allKhrewMaktabs')
+                  : activeMaktab?.name || presentation.headerTitle}
               </p>
             </div>
-            <div className="hidden sm:flex items-center gap-2 min-w-0">
-              <h1 className="truncate text-sm font-extrabold text-[#0F1E36]">
-                {locale === 'ur' && !activeMaktab ? t('app.allKhrewMaktabs') : presentation.headerTitle}
-              </h1>
-            </div>
+
+            {!showHeaderSession && isSuperAdmin ? (
+              <div className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-[#C59B27]/40 bg-[#FAF8F3] px-3 py-1 text-xs font-extrabold text-[#0F1E36] shrink-0">
+                <Building2 className="h-3.5 w-3.5 text-[#C59B27] shrink-0" />
+                <span className="whitespace-nowrap">{t('app.allKhrewMaktabs')}</span>
+              </div>
+            ) : (
+              <div className="hidden sm:inline-flex items-center gap-2 rounded-full border border-slate-200/90 bg-[#FAF8F3] px-3 py-1 min-w-0 max-w-[260px]">
+                <span className={cn('h-2 w-2 rounded-full shrink-0', activeMaktabMeta?.dotClass || 'bg-emerald-500')} />
+                <h1 className="truncate text-xs font-extrabold text-[#0F1E36]">
+                  {activeMaktab?.name || presentation.headerTitle}
+                </h1>
+              </div>
+            )}
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
-            {/* Search */}
+          {/* Right Controls (evenly spaced, shrink-0 controls so labels never clip) */}
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            {/* 1. Compact Search */}
+            <Link
+              to="/students"
+              className="xl:hidden shrink-0 rounded-xl border border-navy-700 bg-navy-800 p-1.5 text-cream-200 hover:text-white sm:border-slate-200 sm:bg-cream-50 sm:text-navy-600 sm:hover:bg-cream-100"
+              aria-label={t('common.searchPlaceholder')}
+              title={t('common.searchPlaceholder')}
+            >
+              <Search className="h-4 w-4" />
+            </Link>
             <form onSubmit={handleGlobalSearch} className="hidden xl:flex items-center relative">
               <Search className="absolute start-3 h-3.5 w-3.5 text-navy-400" />
               <input
@@ -247,13 +312,13 @@ export const AppLayout: React.FC = () => {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={t('common.searchPlaceholder')}
-                className="w-40 rounded-xl border border-cream-300 bg-cream-50 ps-8 pe-3 py-1.5 text-xs text-navy-900 placeholder:text-navy-400 focus:border-[#C59B27] focus:bg-white focus:outline-none focus:ring-2 focus:ring-gold-200"
+                className="w-44 max-w-[220px] rounded-xl border border-slate-200 bg-[#FAF8F3] ps-8 pe-3 py-1.5 text-xs text-[#0F1E36] placeholder:text-navy-400 focus:border-[#C59B27] focus:bg-white focus:outline-none focus:ring-2 focus:ring-gold-200"
               />
             </form>
 
-            {/* 1. Scope Selector / Active Maktab Pill */}
+            {/* 2. Maktab Scope Switcher */}
             {presentation.canSwitchMaktabs ? (
-              <div className="hidden sm:flex items-center gap-1.5 rounded-xl border border-gold-300 bg-gold-50/80 px-2.5 py-1 min-w-0 max-w-[175px]">
+              <div className="hidden sm:flex items-center gap-1.5 rounded-xl border border-gold-300 bg-gold-50/70 px-2.5 py-1.5 shrink-0">
                 <Building2 className="h-3.5 w-3.5 text-gold-700 shrink-0" />
                 <select
                   value={activeMaktabId || 'all'}
@@ -261,55 +326,62 @@ export const AppLayout: React.FC = () => {
                     const next = e.target.value === 'all' ? null : e.target.value;
                     setActiveMaktabId(next);
                   }}
-                  className="bg-transparent text-xs font-bold text-[#0F1E36] focus:outline-none cursor-pointer truncate w-full"
+                  className="bg-transparent text-xs font-bold text-[#0F1E36] focus:outline-none cursor-pointer max-w-[235px]"
                   aria-label="Select Maktab"
                 >
-                  <option value="all">{t('app.allMaktabsCombined')}</option>
+                  <option value="all">{t('app.allMaktabs')}</option>
                   {maktabOptions.map((m) => (
                     <option key={m.id} value={m.id}>{m.name}</option>
                   ))}
                 </select>
               </div>
             ) : (
-              <div className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-2.5 py-1 text-xs font-bold text-emerald-900 max-w-[175px]">
+              <div className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-2.5 py-1.5 text-xs font-bold text-emerald-900 shrink-0">
                 <Building2 className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
-                <span className="truncate">{presentation.scopeLabel}</span>
+                <span className="whitespace-nowrap">{presentation.scopeLabel}</span>
               </div>
             )}
 
-            {/* 2. Session Pill */}
-            <div className="hidden sm:flex items-center gap-1.5 rounded-xl border border-cream-300 bg-cream-50 px-2.5 py-1 min-w-0 max-w-[205px]">
-              <CalendarDays className="h-3.5 w-3.5 text-[#C59B27] shrink-0" />
-              <select
-                value={activeSessionId || currentSession?.id || ''}
-                onChange={(e) => setActiveSessionId(e.target.value)}
-                className="bg-transparent text-xs font-bold text-[#0F1E36] focus:outline-none cursor-pointer truncate w-full ltr-num"
-                aria-label="Select Academic Session"
-              >
-                {db.sessions.length === 0 ? (
-                  <option value="">No session configured</option>
-                ) : (
-                  db.sessions.map((s) => {
-                    const maktabTag =
-                      presentation.canSwitchMaktabs && !activeMaktab && s.maktabId
-                        ? maktabNameById.get(s.maktabId)
-                        : null;
-                    const suffix = s.isCurrent ? ' · Active' : s.status === 'archived' ? ' · Archived' : '';
-                    return (
-                      <option key={s.id} value={s.id}>
-                        {s.name}{maktabTag ? ` (${maktabTag})` : ''}{suffix}
-                      </option>
-                    );
-                  })
-                )}
-              </select>
-            </div>
+            {/* 3. Contextual Session Selector — ONLY when a single Maktab is active */}
+            {showHeaderSession && (
+              scopedSessions.length === 0 ? (
+                <div className="hidden sm:flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs shrink-0">
+                  <CalendarDays className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                  <span className="font-bold text-amber-900 whitespace-nowrap">{t('app.noSession')}</span>
+                  <Link
+                    to="/settings?tab=sessions"
+                    className="inline-flex items-center gap-0.5 rounded-md bg-amber-600 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-amber-700"
+                  >
+                    <Plus className="h-2.5 w-2.5" /> {t('app.createSession')}
+                  </Link>
+                </div>
+              ) : (
+                <div className="hidden sm:flex items-center gap-1.5 rounded-xl border border-slate-200 bg-[#FAF8F3] px-2.5 py-1.5 shrink-0">
+                  <CalendarDays className="h-3.5 w-3.5 text-[#C59B27] shrink-0" />
+                  <select
+                    value={activeSessionId || currentSession?.id || ''}
+                    onChange={(e) => setActiveSessionId(e.target.value)}
+                    className="bg-transparent text-xs font-bold text-[#0F1E36] focus:outline-none cursor-pointer max-w-[200px] ltr-num"
+                    aria-label="Select Academic Session"
+                  >
+                    {scopedSessions.map((s) => {
+                      const suffix = s.isCurrent ? ' · Active' : s.status === 'archived' ? ' · Archived' : '';
+                      return (
+                        <option key={s.id} value={s.id}>
+                          {s.name}{suffix}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+              )
+            )}
 
-            {/* 3. Language Switcher (EN | اردو) */}
+            {/* 4. Language Switcher (EN | اردو) */}
             <div
               role="group"
               aria-label="Language switcher"
-              className="inline-flex items-center rounded-xl border border-navy-700 bg-navy-800 sm:border-cream-300 sm:bg-cream-100 p-0.5 shrink-0 ltr-num"
+              className="inline-flex items-center rounded-xl border border-navy-700 bg-navy-800 sm:border-slate-200 sm:bg-cream-100 p-0.5 shrink-0 ltr-num"
             >
               <button
                 type="button"
@@ -339,23 +411,31 @@ export const AppLayout: React.FC = () => {
               </button>
             </div>
 
-            {/* 4. Role Avatar + Sign Out */}
-            <div className="hidden sm:flex items-center gap-2 ps-2 border-s border-cream-300 shrink-0">
-              <div
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#0F1E36] text-[11px] font-bold text-[#C59B27] ltr-num"
-                title={isSuperAdmin ? t('role.superAdmin') : t('role.maktabAdmin')}
-              >
-                {presentation.accountInitials}
+            {/* 5. Account Chip + Sign Out */}
+            <div className="hidden sm:flex items-center gap-2 ps-2 border-s border-slate-200 shrink-0">
+              <div className="flex items-center gap-1.5">
+                <div
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#0F1E36] text-[11px] font-bold text-[#C59B27] ltr-num"
+                >
+                  {presentation.accountInitials}
+                </div>
+                <span className="hidden md:inline text-xs font-bold text-[#0F1E36] whitespace-nowrap">
+                  {storageMode === 'supabase'
+                    ? isSuperAdmin
+                      ? t('role.superAdmin')
+                      : t('role.maktabAdmin')
+                    : t('role.demoAdmin')}
+                </span>
               </div>
               {storageMode === 'supabase' && (
                 <button
                   type="button"
                   onClick={signOut}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition whitespace-nowrap shrink-0"
                   title={t('app.signOut')}
                 >
                   <LogOut className="h-3.5 w-3.5 text-slate-500" />
-                  <span className="hidden md:inline">{t('app.signOut')}</span>
+                  <span className="hidden lg:inline">{t('app.signOut')}</span>
                 </button>
               )}
             </div>
@@ -367,9 +447,7 @@ export const AppLayout: React.FC = () => {
           <div className="shrink-0 bg-[#0F1E36] text-white px-4 sm:px-6 lg:px-8 py-1.5 border-b border-[#C59B27]/40 flex flex-wrap items-center justify-between gap-2 text-xs no-print">
             <div className="flex items-center gap-2">
               <Building2 className="h-3.5 w-3.5 text-[#C59B27]" />
-              <span>
-                <strong className="text-[#C59B27]">{activeMaktab.name}</strong>
-              </span>
+              <strong className="text-[#C59B27]">{activeMaktab.name}</strong>
             </div>
             <button
               type="button"

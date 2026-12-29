@@ -211,7 +211,7 @@ export const ResultsPage: React.FC = () => {
             onClick={() =>
               downloadClassResultsPdf(
                 selectedClass?.name || 'All Classes',
-                currentSession.name,
+                currentSession?.name || '',
                 filteredResults,
                 db.settings
               )

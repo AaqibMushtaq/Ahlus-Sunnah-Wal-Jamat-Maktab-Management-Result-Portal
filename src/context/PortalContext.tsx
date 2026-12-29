@@ -43,7 +43,9 @@ import { computeIncomingAutoCollections, getCurrentKolkataMonthKey } from '@/lib
 import { isSupabaseConfigured, isValidUuid } from '@/lib/supabase';
 import {
   ACTIVE_MAKTAB_SESSION_KEY,
+  pickDefaultSessionIdForMaktab,
   resolveEffectiveActiveMaktabId,
+  resolveScopedSessionsForMaktab,
 } from '@/lib/routeGuards';
 import { useAuthSession } from '@/components/auth/AuthGate';
 import {
@@ -65,7 +67,8 @@ export interface ToastMessage {
 
 interface PortalContextValue {
   db: PortalDatabase;
-  currentSession: AcademicSession;
+  currentSession: AcademicSession | undefined;
+  scopedSessions: AcademicSession[];
   activeSessionId: string;
   setActiveSessionId: (id: string) => void;
   isSupabaseConnected: boolean;
@@ -337,6 +340,17 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return false;
       }
       setActiveMaktabIdState(resolvedId);
+      if (!resolvedId) {
+        setActiveSessionId('');
+      } else {
+        const nextScoped = resolveScopedSessionsForMaktab({
+          sessions: db.sessions,
+          activeMaktabId: resolvedId,
+          isSuperAdmin,
+          isSupabaseConfigured,
+        });
+        setActiveSessionId(pickDefaultSessionIdForMaktab(nextScoped));
+      }
       try {
         if (resolvedId) sessionStorage.setItem(ACTIVE_MAKTAB_SESSION_KEY, resolvedId);
         else sessionStorage.removeItem(ACTIVE_MAKTAB_SESSION_KEY);
@@ -345,7 +359,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       return true;
     },
-    [isSuperAdmin, assignedMaktabId, db.maktabs, notify]
+    [isSuperAdmin, assignedMaktabId, db.maktabs, db.sessions, notify]
   );
 
   const openMaktab = useCallback(
@@ -394,7 +408,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return;
       }
       setDb(res.data);
-      const curr = res.data.sessions.find((s) => s.isCurrent)?.id ?? res.data.sessions[0]?.id ?? '';
+      const scoped = resolveScopedSessionsForMaktab({
+        sessions: res.data.sessions,
+        activeMaktabId,
+        isSuperAdmin,
+        isSupabaseConfigured: true,
+      });
+      const curr = pickDefaultSessionIdForMaktab(scoped);
       setActiveSessionId(curr);
       if (curr) {
         fetchServerMeritRankings(curr).then((rankRes) => {
@@ -407,15 +427,33 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => {
       active = false;
     };
-  }, [notify, activeMaktabId]);
+  }, [notify, activeMaktabId, isSuperAdmin]);
+
+  const scopedSessions = useMemo(
+    () =>
+      resolveScopedSessionsForMaktab({
+        sessions: db.sessions,
+        activeMaktabId,
+        isSuperAdmin,
+        isSupabaseConfigured,
+      }),
+    [db.sessions, activeMaktabId, isSuperAdmin]
+  );
 
   const currentSession = useMemo(() => {
+    if (activeMaktabId) {
+      return (
+        scopedSessions.find((s) => s.id === activeSessionId) ??
+        scopedSessions.find((s) => s.isCurrent) ??
+        scopedSessions[0]
+      );
+    }
     return (
       db.sessions.find((s) => s.id === activeSessionId) ??
       db.sessions.find((s) => s.isCurrent) ??
       db.sessions[0]
     );
-  }, [db.sessions, activeSessionId]);
+  }, [db.sessions, scopedSessions, activeSessionId, activeMaktabId]);
 
   const getClassResults = useCallback(
     (classId: string, sessionId?: string): ComputedStudentResult[] => {
@@ -498,6 +536,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const targetMaktabId = activeMaktabId || assignedMaktabId || null;
       const newSession: AcademicSession = {
         ...input,
+        maktabId: input.maktabId ?? targetMaktabId,
         id: generateId(),
         createdAt: now,
         updatedAt: now,
@@ -505,7 +544,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const prevSnapshot = db;
       setDb((prev) => {
         const sessions = input.isCurrent
-          ? prev.sessions.map((s) => ({ ...s, isCurrent: false }))
+          ? prev.sessions.map((s) =>
+              s.maktabId === targetMaktabId || (!s.maktabId && !isSupabaseConfigured)
+                ? { ...s, isCurrent: false }
+                : s
+            )
           : prev.sessions;
         // Do NOT auto-create 4 default attendance periods — respect explicit user dates/periods only.
         return {
@@ -565,7 +608,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const prevSnapshot = db;
       setDb((prev) => ({
         ...prev,
-        sessions: prev.sessions.map((s) => ({ ...s, isCurrent: s.id === id })),
+        sessions: prev.sessions.map((s) =>
+          !targetMaktabId || s.maktabId === targetMaktabId || (!s.maktabId && !isSupabaseConfigured)
+            ? { ...s, isCurrent: s.id === id }
+            : s
+        ),
       }));
       setActiveSessionId(id);
       if (isSupabaseConfigured && target && targetMaktabId && isValidUuid(targetMaktabId)) {
@@ -2044,6 +2091,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     () => ({
       db,
       currentSession,
+      scopedSessions,
       activeSessionId,
       setActiveSessionId,
       isSupabaseConnected: isSupabaseConfigured,
@@ -2106,6 +2154,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [
       db,
       currentSession,
+      scopedSessions,
       activeSessionId,
       authProfile,
       signOut,

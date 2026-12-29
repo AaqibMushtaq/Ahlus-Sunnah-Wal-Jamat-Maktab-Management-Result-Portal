@@ -93,11 +93,78 @@ export interface PortalPresentation {
   scopeLabel: string;
   scopeSubtitle: string;
   sessionPillText: string;
+  showSessionSelector: boolean;
   roleLabel: string;
   accountDisplayName: string;
   accountInitials: string;
   canSwitchMaktabs: boolean;
   canAccessSuperAdmin: boolean;
+}
+
+/**
+ * Determines whether the top-header Session Selector may be visible.
+ * Hidden completely in Umbrella / All Maktabs mode or on Super Admin panel.
+ */
+export function shouldShowHeaderSessionSelector(params: {
+  isSuperAdmin: boolean;
+  activeMaktabId: string | null | undefined;
+  pathname?: string | null;
+}): boolean {
+  const { isSuperAdmin, activeMaktabId, pathname } = params;
+  if (isSuperAdmin && isSuperAdminPath(pathname)) {
+    return false;
+  }
+  const cleanId = activeMaktabId?.trim() || null;
+  if (!cleanId || cleanId === 'all') {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Returns only academic sessions belonging strictly to activeMaktabId.
+ * Returns [] in Umbrella / All Maktabs mode so zero single-Maktab session leaks.
+ */
+export function resolveScopedSessionsForMaktab<
+  T extends { id: string; maktabId?: string | null; isCurrent?: boolean }
+>(params: {
+  sessions: readonly T[];
+  activeMaktabId: string | null | undefined;
+  isSuperAdmin: boolean;
+  isSupabaseConfigured?: boolean;
+  pathname?: string | null;
+  defaultDemoMaktabId?: string;
+}): T[] {
+  const {
+    sessions,
+    activeMaktabId,
+    isSuperAdmin,
+    isSupabaseConfigured = false,
+    pathname,
+    defaultDemoMaktabId = 'maktab-lone-masjid',
+  } = params;
+
+  if (!shouldShowHeaderSessionSelector({ isSuperAdmin, activeMaktabId, pathname })) {
+    return [];
+  }
+
+  const targetId = activeMaktabId?.trim();
+  if (!targetId || targetId === 'all') return [];
+
+  return sessions.filter((s) => {
+    if (s.maktabId) return s.maktabId === targetId;
+    // In Local Demo Mode without explicit session maktabId, bind legacy starter session only to the first demo Maktab.
+    return !isSupabaseConfigured && targetId === defaultDemoMaktabId;
+  });
+}
+
+/**
+ * Selects the current or first session ID within an already-scoped Maktab session list.
+ */
+export function pickDefaultSessionIdForMaktab<
+  T extends { id: string; isCurrent?: boolean }
+>(scopedSessions: readonly T[]): string {
+  return scopedSessions.find((s) => s.isCurrent)?.id ?? scopedSessions[0]?.id ?? '';
 }
 
 export function resolvePortalPresentation(input: PortalPresentationInput): PortalPresentation {
@@ -139,6 +206,7 @@ export function resolvePortalPresentation(input: PortalPresentationInput): Porta
       scopeLabel,
       scopeSubtitle,
       sessionPillText,
+      showSessionSelector: isScoped,
       roleLabel,
       accountDisplayName,
       accountInitials,
@@ -165,6 +233,7 @@ export function resolvePortalPresentation(input: PortalPresentationInput): Porta
     scopeLabel,
     scopeSubtitle,
     sessionPillText,
+    showSessionSelector: true,
     roleLabel,
     accountDisplayName,
     accountInitials,

@@ -333,7 +333,7 @@ export function downloadFeeReceiptPdf(
   payment: FeePayment,
   student: Student,
   className: string,
-  session: AcademicSession,
+  session: AcademicSession | undefined,
   settings: ApplicationSettings,
   balanceAfterPayment: number
 ): void {
@@ -364,7 +364,7 @@ export function downloadFeeReceiptPdf(
 
   row('Receipt No:', payment.receiptNumber);
   row('Date:', formatDate(payment.paymentDate));
-  row('Session:', session.name);
+  row('Session:', session?.name || '—');
   row('Student:', `${student.fullName} (${student.studentCode})`);
   row("Father's Name:", student.fatherName);
   row('Class:', className);

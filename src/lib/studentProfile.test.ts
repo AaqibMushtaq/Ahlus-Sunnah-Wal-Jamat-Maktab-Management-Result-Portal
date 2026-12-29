@@ -9,7 +9,11 @@ import {
   calculateDynamicExamTotals,
   findActiveRollConflict,
   getHistoryEntryExams,
+  getLatestStudentTransferEntry,
   getStudentDeleteGuard,
+  inferTransferTypeForTargetClass,
+  isStudentTaggedTransferred,
+  resolveRestoreRollNumber,
   resolveScopedResultRowBadge,
   resolveTransferRollSuggestion,
   suggestNextClassForTransfer,
@@ -569,5 +573,131 @@ describe('Class Transfer Workflow, Historical Marks Preservation & Linked Delete
     expect([forwardHist, backHist]).toHaveLength(2);
     expect(backHist.fromClassId).toBe('c5');
     expect(backHist.toClassId).toBe('c-test');
+  });
+
+  it('infers Promotion vs Demotion, tags only Demotion as Transferred, and resolves Restore roll conflicts safely', () => {
+    const db = createInitialDatabase();
+    const classes: MaktabClass[] = [
+      { ...db.classes[0], id: 'cls-1', name: 'Class 1 - Qaida', isArchived: false },
+      { ...db.classes[0], id: 'cls-2', name: 'Class 2 - Nazra', isArchived: false },
+      { ...db.classes[0], id: 'cls-3', name: 'Class 3 - Deeniyaat', isArchived: false },
+    ];
+    const session = db.sessions[0];
+
+    // 1. Smart auto-default inference
+    expect(inferTransferTypeForTargetClass('cls-1', 'cls-2', classes)).toBe('promoted');
+    expect(inferTransferTypeForTargetClass('cls-2', 'cls-1', classes)).toBe('demoted');
+    expect(inferTransferTypeForTargetClass('cls-2', 'unknown-cls', classes)).toBe('promoted');
+
+    // 2. Demotion-only 'Transferred' tag rule & automatic clear on subsequent promotion
+    const baseStudent: Student = {
+      ...db.students[0],
+      id: 'st-tag-1',
+      studentCode: 'ASWJ-2026-9901',
+      rollNumber: '1',
+      classId: 'cls-2',
+      sessionId: session.id,
+      status: 'active',
+      archived: false,
+    };
+
+    expect(isStudentTaggedTransferred(baseStudent.id, [])).toBe(false);
+
+    const promo1 = buildTransferClassHistoryEntry({
+      id: 'h-p1',
+      student: baseStudent,
+      fromClassName: 'Class 1 - Qaida',
+      toClassId: 'cls-2',
+      toClassName: 'Class 2 - Nazra',
+      sessionName: session.name,
+      newRollNumber: '1',
+      transferDate: '2026-10-01',
+      transferType: 'promoted',
+      reason: 'Annual Promotion',
+      examResults: [],
+      createdAt: '2026-10-01T10:00:00Z',
+    });
+    expect(isStudentTaggedTransferred(baseStudent.id, [promo1])).toBe(false);
+
+    // Manual override to Demotion even if moving laterally/upward also persists 'demoted'
+    const demote1 = buildTransferClassHistoryEntry({
+      id: 'h-d1',
+      student: baseStudent,
+      fromClassName: 'Class 2 - Nazra',
+      toClassId: 'cls-1',
+      toClassName: 'Class 1 - Qaida',
+      sessionName: session.name,
+      newRollNumber: '3',
+      transferDate: '2026-11-01',
+      transferType: 'demoted',
+      reason: 'Revision Demotion',
+      examResults: [],
+      createdAt: '2026-11-01T10:00:00Z',
+    });
+    expect(isStudentTaggedTransferred(baseStudent.id, [promo1, demote1])).toBe(true);
+    expect(getLatestStudentTransferEntry(baseStudent.id, [promo1, demote1])?.id).toBe('h-d1');
+
+    // Subsequent promotion automatically clears the 'Transferred' tag
+    const promo2 = buildTransferClassHistoryEntry({
+      id: 'h-p2',
+      student: { ...baseStudent, classId: 'cls-1', rollNumber: '3' },
+      fromClassName: 'Class 1 - Qaida',
+      toClassId: 'cls-2',
+      toClassName: 'Class 2 - Nazra',
+      sessionName: session.name,
+      newRollNumber: '1',
+      transferDate: '2026-12-01',
+      transferType: 'promoted',
+      reason: 'Promoted Back Up',
+      examResults: [],
+      createdAt: '2026-12-01T10:00:00Z',
+    });
+    expect(isStudentTaggedTransferred(baseStudent.id, [promo1, demote1, promo2])).toBe(false);
+
+    // 3. Active-only roll conflict resolution on restore (preserving studentCode & active holder)
+    const archivedStudent: Student = {
+      ...baseStudent,
+      id: 'st-arch-restore',
+      studentCode: 'ASWJ-2026-7777',
+      rollNumber: '1',
+      classId: 'cls-1',
+      status: 'archived',
+      archived: true,
+    };
+    const otherArchivedHolder: Student = {
+      ...baseStudent,
+      id: 'st-arch-other',
+      fullName: 'Old Archived Holder',
+      rollNumber: '1',
+      classId: 'cls-1',
+      status: 'archived',
+      archived: true,
+    };
+
+    const cleanRestore = resolveRestoreRollNumber({
+      student: archivedStudent,
+      students: [archivedStudent, otherArchivedHolder],
+    });
+    expect(cleanRestore.canKeepOriginalRoll).toBe(true);
+    expect(cleanRestore.resolvedRollNumber).toBe('1');
+    expect(cleanRestore.conflictHolderName).toBeNull();
+
+    const activeHolder: Student = {
+      ...baseStudent,
+      id: 'st-active-holder',
+      fullName: 'Amaan Tariq',
+      rollNumber: '1',
+      classId: 'cls-1',
+      status: 'active',
+      archived: false,
+    };
+    const conflictedRestore = resolveRestoreRollNumber({
+      student: archivedStudent,
+      students: [archivedStudent, activeHolder],
+    });
+    expect(conflictedRestore.canKeepOriginalRoll).toBe(false);
+    expect(conflictedRestore.resolvedRollNumber).toBe('2');
+    expect(conflictedRestore.conflictHolderName).toBe('Amaan Tariq');
+    expect(archivedStudent.studentCode).toBe('ASWJ-2026-7777');
   });
 });

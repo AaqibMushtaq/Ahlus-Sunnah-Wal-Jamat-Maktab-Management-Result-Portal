@@ -3,7 +3,7 @@ import { AlertTriangle, Archive, CheckCircle2, Trash2 } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { useLanguage } from '@/context/LanguageContext';
 import { usePortal } from '@/context/PortalContext';
-import { getStudentDeleteGuard } from '@/lib/maktabModel';
+import { getStudentDeleteGuard, isActiveRosterStudent, resolveRestoreRollNumber } from '@/lib/maktabModel';
 import { getStudentStatusBadgeMeta } from '@/lib/studentDirectory';
 import { cn } from '@/lib/utils';
 import type { Student } from '@/types/database';
@@ -69,14 +69,26 @@ export const DeleteStudentModal: React.FC<DeleteStudentModalProps> = ({
   if (!student) return null;
 
   const isCurrentlyArchived = getStudentStatusBadgeMeta(student).statusKey === 'archived';
+  const isRestoringToActive = !isActiveRosterStudent(student) && manageStatus === 'active';
+  const restoreResolution = useMemo(
+    () =>
+      isRestoringToActive
+        ? resolveRestoreRollNumber({ student, students: db.students })
+        : null,
+    [isRestoringToActive, student, db.students]
+  );
   const permanentUnlocked =
     deleteGuard.canHardDelete || confirmText.trim().toUpperCase() === 'DELETE';
 
   const handleSaveStatus = () => {
-    const res = updateStudent(student.id, {
+    const patch: Partial<Student> = {
       status: manageStatus,
       suspensionReason: manageStatus === 'suspended' ? manageReason.trim() || null : null,
-    });
+    };
+    if (isRestoringToActive && restoreResolution && !restoreResolution.canKeepOriginalRoll) {
+      patch.rollNumber = restoreResolution.resolvedRollNumber;
+    }
+    const res = updateStudent(student.id, patch);
     if (!res.ok) {
       setError(res.error || 'Could not update student status.');
       return;
@@ -155,9 +167,20 @@ export const DeleteStudentModal: React.FC<DeleteStudentModalProps> = ({
                 className="input"
               />
             </div>
+            {isRestoringToActive && restoreResolution && !restoreResolution.canKeepOriginalRoll && restoreResolution.conflictHolderName && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-950">
+                {t('restore.conflictNotice')
+                  .replace('{roll}', student.rollNumber)
+                  .replace('{name}', restoreResolution.conflictHolderName)
+                  .replace('{nextFree}', restoreResolution.resolvedRollNumber)
+                  .replace('{code}', student.studentCode)}
+              </div>
+            )}
             <div className="flex justify-end">
               <button type="button" onClick={handleSaveStatus} className="btn-gold text-xs py-1.5">
-                {t('profile.updateStatus')}
+                {isRestoringToActive && restoreResolution && !restoreResolution.canKeepOriginalRoll
+                  ? t('restore.restoreAsRollBtn').replace('{roll}', restoreResolution.resolvedRollNumber)
+                  : t('profile.updateStatus')}
               </button>
             </div>
           </div>

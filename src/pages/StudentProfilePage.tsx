@@ -48,9 +48,12 @@ import {
   getHistoryEntryExams,
   getMonthDateBounds,
   getNextMonthKey,
+  isActiveRosterStudent,
   isArchivedStudent,
   isClassArchived,
+  isStudentTaggedTransferred,
   isSuspendedStudent,
+  resolveRestoreRollNumber,
   sortClassesNaturally,
   type ExamAttendanceMonth,
   type ExamStatus,
@@ -507,6 +510,20 @@ export const StudentProfilePage: React.FC = () => {
   );
   const studentStatusMeta = getStudentStatusBadgeMeta(student);
   const feeDot = getFeeDotMeta(result?.fee.status);
+  const isTaggedTransferred = isStudentTaggedTransferred(student.id, db.classHistory);
+  const isEditRestoringActive = !isActiveRosterStudent(student) && editStatus === 'active';
+  const editRestoreResolution = useMemo(
+    () =>
+      isEditRestoringActive
+        ? resolveRestoreRollNumber({
+            student,
+            students: db.students,
+            targetClassId: editClassId || student.classId,
+            targetRollNumber: editRollNumber,
+          })
+        : null,
+    [isEditRestoringActive, student, db.students, editClassId, editRollNumber]
+  );
 
   const openQuickExamModal = (slotType: ExamType) => {
     setQuickExamSlot(slotType);
@@ -635,6 +652,9 @@ export const StudentProfilePage: React.FC = () => {
             <Badge variant={studentStatusMeta.variant}>
               {t(`status.${studentStatusMeta.statusKey}` as 'status.active' | 'status.suspended' | 'status.archived')}
             </Badge>
+            {isTaggedTransferred && (
+              <Badge variant="amber">{t('transfer.transferredBadge')}</Badge>
+            )}
             <Badge variant={maktabBadge.variant}>
               <span className={cn('h-1.5 w-1.5 rounded-full shrink-0', maktabBadge.dotClass)} />
               <span className="truncate max-w-[160px]">{maktabBadge.shortLabel}</span>
@@ -1587,6 +1607,15 @@ export const StudentProfilePage: React.FC = () => {
                           <Badge variant="navy">{entry.fromClassName}</Badge>
                           <span className="text-navy-400 font-bold">→</span>
                           <Badge variant="gold">{entry.toClassName}</Badge>
+                          {entry.transferType === 'demoted' ? (
+                            <Badge variant="amber">
+                              {t('transfer.demotedFromLabel').replace('{className}', entry.fromClassName)}
+                            </Badge>
+                          ) : (
+                            <Badge variant="green">
+                              {t('transfer.promotedFromLabel').replace('{className}', entry.fromClassName)}
+                            </Badge>
+                          )}
                           <Badge variant="slate" className="ltr-num">
                             {entry.sessionName}
                             {entry.toSessionName && entry.toSessionName !== entry.sessionName
@@ -2209,6 +2238,30 @@ export const StudentProfilePage: React.FC = () => {
                 />
               </div>
             )}
+            {isEditRestoringActive &&
+              editRestoreResolution &&
+              !editRestoreResolution.canKeepOriginalRoll &&
+              editRestoreResolution.conflictHolderName && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 space-y-2">
+                  <p className="font-medium">
+                    {t('restore.conflictNotice')
+                      .replace('{roll}', editRollNumber.trim() || student.rollNumber)
+                      .replace('{name}', editRestoreResolution.conflictHolderName)
+                      .replace('{nextFree}', editRestoreResolution.resolvedRollNumber)
+                      .replace('{code}', student.studentCode)}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditRollNumber(editRestoreResolution.resolvedRollNumber);
+                      setEditError('');
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F1E36] px-3 py-1.5 text-xs font-bold text-[#E5C158] hover:bg-navy-800"
+                  >
+                    {t('restore.restoreAsRollBtn').replace('{roll}', editRestoreResolution.resolvedRollNumber)}
+                  </button>
+                </div>
+              )}
           </div>
 
           <div>

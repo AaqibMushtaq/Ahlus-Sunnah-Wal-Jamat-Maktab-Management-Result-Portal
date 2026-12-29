@@ -21,6 +21,7 @@ import type {
   StudentClassHistory,
   StudentMark,
   Subject,
+  TransferType,
 } from '@/types/database';
 import {
   calculateClassResults,
@@ -39,6 +40,8 @@ import {
   canSwitchActiveMaktab,
   getClassDeleteGuard,
   getStudentDeleteGuard,
+  inferTransferTypeForTargetClass,
+  resolveRestoreRollNumber,
   sortClassesNaturally,
 } from '@/lib/maktabModel';
 import { buildBackupBundle, validateBackupJson } from '@/lib/backup';
@@ -127,6 +130,7 @@ interface PortalContextValue {
       targetSessionId?: string;
       transferDate?: string;
       reason?: string;
+      transferType?: TransferType;
     }
   ) => { ok: boolean; error?: string };
   archiveStudent: (studentId: string) => void;
@@ -765,13 +769,6 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         classHistory: db.classHistory ?? [],
       });
 
-      if (guard.classHistoryCount > 0) {
-        return {
-          ok: false,
-          error: `This class is referenced in ${guard.classHistoryCount} student class transfer record(s). Archive this class instead to preserve historical transcripts.`,
-        };
-      }
-
       if (guard.hasLinkedRecords && !reassignToClassId) {
         return {
           ok: false,
@@ -810,16 +807,18 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       if (reassignToClassId) {
         for (const moved of reassignedStudents) {
+          if (!isActiveRosterStudent(moved)) continue;
           const dupRoll = db.students.find(
             (s) =>
               s.classId === reassignToClassId &&
               s.sessionId === moved.sessionId &&
-              s.rollNumber.toLowerCase() === moved.rollNumber.toLowerCase()
+              isActiveRosterStudent(s) &&
+              s.rollNumber.trim().toLowerCase() === moved.rollNumber.trim().toLowerCase()
           );
           if (dupRoll) {
             return {
               ok: false,
-              error: `Cannot reassign "${moved.fullName}" (Roll #${moved.rollNumber}): destination class already has Roll #${moved.rollNumber}. Transfer students individually or archive this class instead.`,
+              error: `Cannot reassign "${moved.fullName}" (Roll #${moved.rollNumber}): destination class already has active student "${dupRoll.fullName}" with Roll #${moved.rollNumber}. Transfer students individually or archive this class instead.`,
             };
           }
         }
@@ -864,6 +863,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               er.classId === id ? { ...er, classId: reassignToClassId, updatedAt: now } : er
             )
           : prev.examResults,
+        classHistory: reassignToClassId
+          ? (prev.classHistory ?? []).map((h) => ({
+              ...h,
+              fromClassId: h.fromClassId === id ? reassignToClassId : h.fromClassId,
+              toClassId: h.toClassId === id ? reassignToClassId : h.toClassId,
+            }))
+          : prev.classHistory,
         auditLogs: appendAudit(prev.auditLogs, 'CLASS_DELETED', 'class', id, {
           deletedClassName: existing.name,
           reassignedCount: reassignedStudents.length,
@@ -986,24 +992,38 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     (id: string, patch: Partial<Student>) => {
       const target = db.students.find((s) => s.id === id);
       if (!target) return { ok: false, error: 'Student not found.' };
-      const nextRoll = (patch.rollNumber ?? target.rollNumber).trim();
+      let nextRoll = (patch.rollNumber ?? target.rollNumber).trim();
       const nextClassId = patch.classId ?? target.classId;
       const nextStatus = patch.status ?? target.status;
+      let autoAssignedNote: string | null = null;
+
       if (nextStatus === 'active' && (patch.rollNumber || patch.classId || patch.status === 'active')) {
-        const dup = db.students.find(
-          (s) =>
-            s.id !== id &&
-            s.sessionId === target.sessionId &&
-            s.classId === nextClassId &&
-            (!target.maktabId || !s.maktabId || s.maktabId === target.maktabId) &&
-            s.rollNumber.trim().toLowerCase() === nextRoll.toLowerCase() &&
-            isActiveRosterStudent(s)
-        );
-        if (dup) {
-          return {
-            ok: false,
-            error: `Roll number "${nextRoll}" is already assigned to active student "${dup.fullName}" in this class.`,
-          };
+        if (!isActiveRosterStudent(target) && patch.rollNumber === undefined) {
+          const resolution = resolveRestoreRollNumber({
+            student: target,
+            students: db.students,
+            targetClassId: nextClassId,
+          });
+          nextRoll = resolution.resolvedRollNumber;
+          if (!resolution.canKeepOriginalRoll && resolution.conflictHolderName) {
+            autoAssignedNote = `Roll #${target.rollNumber} is held by ${resolution.conflictHolderName}; restored as Roll #${nextRoll} (ID ${target.studentCode} preserved).`;
+          }
+        } else {
+          const dup = db.students.find(
+            (s) =>
+              s.id !== id &&
+              s.sessionId === target.sessionId &&
+              s.classId === nextClassId &&
+              (!target.maktabId || !s.maktabId || s.maktabId === target.maktabId) &&
+              s.rollNumber.trim().toLowerCase() === nextRoll.toLowerCase() &&
+              isActiveRosterStudent(s)
+          );
+          if (dup) {
+            return {
+              ok: false,
+              error: `Roll number "${nextRoll}" is already assigned to active student "${dup.fullName}" in this class.`,
+            };
+          }
         }
       }
       const prevSnapshot = db;
@@ -1017,6 +1037,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const updated: Student = {
         ...target,
         ...patch,
+        rollNumber: nextRoll,
+        archived: patch.status === 'archived' ? true : patch.status === 'active' ? false : target.archived,
+        isArchived: patch.status === 'archived' ? true : patch.status === 'active' ? false : target.isArchived,
         archivedAt: nextArchivedAt,
         updatedAt: now,
       };
@@ -1115,6 +1138,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } else if (nextAutoPayments.length > 0) {
         const total = nextAutoPayments.reduce((s, p) => s + p.amount, 0);
         notify('success', 'Auto-Collect Active & Posted', `${updated.fullName} — posted ₹${total} for ${nextAutoPayments.length} month(s).`);
+      } else if (autoAssignedNote) {
+        notify('success', 'Student restored', autoAssignedNote);
       } else {
         notify('success', 'Student updated');
       }
@@ -1132,6 +1157,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         targetSessionId?: string;
         transferDate?: string;
         reason?: string;
+        transferType?: TransferType;
       }
     ) => {
       const student = db.students.find((s) => s.id === studentId);
@@ -1173,7 +1199,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const fromSessionName = fromSession?.name || '—';
       const toSessionName = toSession?.name || fromSessionName;
       const transferDate = options?.transferDate || now.slice(0, 10);
-      const reason = options?.reason?.trim() || 'Class Transfer';
+      const transferType: TransferType =
+        options?.transferType ?? inferTransferTypeForTargetClass(student.classId, targetClassId, db.classes);
+      const reason =
+        options?.reason?.trim() ||
+        (transferType === 'demoted' ? 'Class Demotion' : 'Annual Promotion');
 
       const historyEntry: StudentClassHistory = buildTransferClassHistoryEntry({
         maktabId: targetMaktabId,
@@ -1186,6 +1216,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         toSessionName,
         newRollNumber: cleanRoll,
         transferDate,
+        transferType,
         reason,
         examResults: db.examResults ?? [],
         createdAt: now,
@@ -1239,6 +1270,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           previousRollNumber: student.rollNumber,
           newRollNumber: cleanRoll,
           transferDate,
+          transferType,
           reason,
         }),
       }));
@@ -1274,8 +1306,14 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!target) return;
       const nextStatus = isArchivedStudent(target) ? 'active' : 'archived';
       const now = new Date().toISOString();
+      const restoreRes =
+        nextStatus === 'active'
+          ? resolveRestoreRollNumber({ student: target, students: db.students })
+          : null;
+      const resolvedRoll = restoreRes ? restoreRes.resolvedRollNumber : target.rollNumber;
       const updated: Student = {
         ...target,
+        rollNumber: resolvedRoll,
         status: nextStatus,
         archived: nextStatus === 'archived',
         isArchived: nextStatus === 'archived',
@@ -1290,7 +1328,15 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           prev.auditLogs,
           nextStatus === 'archived' ? 'STUDENT_ARCHIVED' : 'STUDENT_RESTORED',
           'student',
-          studentId
+          studentId,
+          restoreRes && !restoreRes.canKeepOriginalRoll
+            ? {
+                previousRoll: target.rollNumber,
+                assignedRoll: resolvedRoll,
+                conflictHolderName: restoreRes.conflictHolderName,
+                studentCode: target.studentCode,
+              }
+            : undefined
         ),
       }));
       if (isSupabaseConfigured) {
@@ -1306,6 +1352,12 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               targetMaktabId
             ),
           nextStatus === 'archived' ? 'Archive student' : 'Restore student'
+        );
+      } else if (restoreRes && !restoreRes.canKeepOriginalRoll) {
+        notify(
+          'success',
+          `Restored as Roll #${resolvedRoll}`,
+          `Roll #${target.rollNumber} is active for ${restoreRes.conflictHolderName}. Assigned Roll #${resolvedRoll} (ID ${target.studentCode} preserved).`
         );
       } else {
         notify('info', nextStatus === 'archived' ? 'Student archived' : 'Student restored');

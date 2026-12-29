@@ -1,17 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, ArrowRightLeft, Info } from 'lucide-react';
+import { AlertCircle, ArrowRightLeft, CheckCircle2, Info } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { Badge } from '@/components/ui/Badge';
 import { useLanguage } from '@/context/LanguageContext';
 import {
   findActiveRollConflict,
+  inferTransferTypeForTargetClass,
   isClassArchived,
   resolveTransferRollSuggestion,
   sortClassesNaturally,
   suggestNextClassForTransfer,
 } from '@/lib/maktabModel';
 import { cn } from '@/lib/utils';
-import type { AcademicSession, MaktabClass, Student } from '@/types/database';
+import type { AcademicSession, MaktabClass, Student, TransferType } from '@/types/database';
 
 interface TransferClassModalProps {
   open: boolean;
@@ -28,6 +29,7 @@ interface TransferClassModalProps {
       targetSessionId: string;
       transferDate: string;
       reason: string;
+      transferType: TransferType;
     }
   ) => { ok: boolean; error?: string };
 }
@@ -63,6 +65,7 @@ export const TransferClassModal: React.FC<TransferClassModalProps> = ({
 
   const [targetClassId, setTargetClassId] = useState('');
   const [targetSessionId, setTargetSessionId] = useState('');
+  const [transferType, setTransferType] = useState<TransferType>('promoted');
   const [rollNumber, setRollNumber] = useState('');
   const [transferDate, setTransferDate] = useState(new Date().toISOString().slice(0, 10));
   const [reason, setReason] = useState('Annual Promotion');
@@ -76,6 +79,9 @@ export const TransferClassModal: React.FC<TransferClassModalProps> = ({
       scopedSessions.find((s) => s.isCurrent)?.id ||
       scopedSessions[0]?.id ||
       student.sessionId;
+    const inferredType = suggestedClass
+      ? inferTransferTypeForTargetClass(student.classId, suggestedClass, activeClasses)
+      : 'promoted';
     const resolution = suggestedClass
       ? resolveTransferRollSuggestion({
           student,
@@ -94,11 +100,10 @@ export const TransferClassModal: React.FC<TransferClassModalProps> = ({
 
     setTargetClassId(suggestedClass);
     setTargetSessionId(defaultSession);
+    setTransferType(inferredType);
     setRollNumber(resolution.suggestedRoll);
     setTransferDate(new Date().toISOString().slice(0, 10));
-    setReason(
-      resolution.targetDirection === 'back' ? 'Class Reassignment' : 'Annual Promotion'
-    );
+    setReason(inferredType === 'demoted' ? 'Class Demotion' : 'Annual Promotion');
     setError('');
   }, [open, student, activeClasses, scopedSessions, students]);
 
@@ -129,10 +134,11 @@ export const TransferClassModal: React.FC<TransferClassModalProps> = ({
 
   const currentClass = classes.find((c) => c.id === student.classId);
   const currentSession = sessions.find((s) => s.id === student.sessionId);
-  const currentIdx = activeClasses.findIndex((c) => c.id === student.classId);
 
   const handleTargetClassChange = (nextClassId: string) => {
     setTargetClassId(nextClassId);
+    const inferred = inferTransferTypeForTargetClass(student.classId, nextClassId, activeClasses);
+    setTransferType(inferred);
     const resolution = resolveTransferRollSuggestion({
       student,
       targetClassId: nextClassId,
@@ -141,10 +147,17 @@ export const TransferClassModal: React.FC<TransferClassModalProps> = ({
       activeClasses,
     });
     setRollNumber(resolution.suggestedRoll);
-    if (reason === 'Annual Promotion' || reason === 'Class Reassignment') {
-      setReason(resolution.targetDirection === 'back' ? 'Class Reassignment' : 'Annual Promotion');
+    if (reason === 'Annual Promotion' || reason === 'Class Demotion' || reason === 'Class Reassignment') {
+      setReason(inferred === 'demoted' ? 'Class Demotion' : 'Annual Promotion');
     }
     setError('');
+  };
+
+  const handleTransferTypeOverride = (nextType: TransferType) => {
+    setTransferType(nextType);
+    if (reason === 'Annual Promotion' || reason === 'Class Demotion' || reason === 'Class Reassignment') {
+      setReason(nextType === 'demoted' ? 'Class Demotion' : 'Annual Promotion');
+    }
   };
 
   const handleTargetSessionChange = (nextSessId: string) => {
@@ -183,7 +196,8 @@ export const TransferClassModal: React.FC<TransferClassModalProps> = ({
     const res = onConfirmTransfer(student.id, targetClassId, rollNumber.trim(), {
       targetSessionId: targetSessionId || student.sessionId,
       transferDate,
-      reason: reason.trim() || 'Class Transfer',
+      transferType,
+      reason: reason.trim() || (transferType === 'demoted' ? 'Class Demotion' : 'Annual Promotion'),
     });
     if (!res.ok) {
       setError(res.error || 'Could not transfer student.');
@@ -200,14 +214,14 @@ export const TransferClassModal: React.FC<TransferClassModalProps> = ({
       subtitle={`${student.fullName} · ${student.studentCode}`}
       size="md"
     >
-      <form dir={isRtl ? 'rtl' : 'ltr'} onSubmit={handleSubmit} className="space-y-4">
+      <form dir={isRtl ? 'rtl' : 'ltr'} onSubmit={handleSubmit} className="space-y-3.5">
         {error && (
           <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700">
             {error}
           </div>
         )}
 
-        {/* Current Class & Session Summary Badges */}
+        {/* Current Class & Session Summary */}
         <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-cream-200 bg-[#FAF8F3] p-3 text-xs">
           <div>
             <p className="text-[10px] font-bold uppercase tracking-wider text-navy-400">
@@ -231,64 +245,93 @@ export const TransferClassModal: React.FC<TransferClassModalProps> = ({
             Create at least one other active class in Classes before transferring this student.
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <div className="flex items-center justify-between gap-2 mb-1">
-                <label className="label mb-0">{t('transfer.targetClass')} *</label>
-                {rollResolution && rollResolution.targetDirection !== 'switch' && (
-                  <Badge
-                    variant={rollResolution.targetDirection === 'forward' ? 'green' : 'gold'}
-                    className="text-[10px] px-1.5 py-0"
-                  >
-                    {rollResolution.targetDirection === 'forward'
-                      ? t('transfer.directionForward')
-                      : t('transfer.directionBack')}
-                  </Badge>
-                )}
-              </div>
-              <select
-                value={targetClassId}
-                onChange={(e) => handleTargetClassChange(e.target.value)}
-                className="input"
-                required
-              >
-                {destinationClasses.map((c) => {
-                  const candidateIdx = activeClasses.findIndex((item) => item.id === c.id);
-                  const dirHint =
-                    currentIdx >= 0 && candidateIdx >= 0
-                      ? candidateIdx > currentIdx
-                        ? ` · ${t('transfer.directionForward')}`
-                        : ` · ${t('transfer.directionBack')}`
-                      : '';
-                  return (
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="label">{t('transfer.targetClass')} *</label>
+                <select
+                  value={targetClassId}
+                  onChange={(e) => handleTargetClassChange(e.target.value)}
+                  className="input"
+                  required
+                >
+                  {destinationClasses.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
-                      {dirHint}
                     </option>
-                  );
-                })}
-              </select>
-            </div>
+                  ))}
+                </select>
+              </div>
 
-            <div>
-              <label className="label">{t('transfer.targetSession')}</label>
-              <select
-                value={targetSessionId}
-                onChange={(e) => handleTargetSessionChange(e.target.value)}
-                className="input"
-              >
-                {scopedSessions.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                    {s.isCurrent ? ' (Active)' : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="label">{t('transfer.newRoll')} *</label>
+                <label className="label">{t('transfer.targetSession')}</label>
+                <select
+                  value={targetSessionId}
+                  onChange={(e) => handleTargetSessionChange(e.target.value)}
+                  className="input"
+                >
+                  {scopedSessions.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                      {s.isCurrent ? ' (Active)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Compact Inline Promotion / Demotion Radio Buttons */}
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-4">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-navy-500">
+                  {t('transfer.transferType')}:
+                </span>
+                <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F1E36] cursor-pointer">
+                  <input
+                    type="radio"
+                    name="transferType"
+                    value="promoted"
+                    checked={transferType === 'promoted'}
+                    onChange={() => handleTransferTypeOverride('promoted')}
+                    className="h-3.5 w-3.5 accent-[#0F1E36]"
+                  />
+                  <span>{t('transfer.promotion')}</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="transferType"
+                    value="demoted"
+                    checked={transferType === 'demoted'}
+                    onChange={() => handleTransferTypeOverride('demoted')}
+                    className="h-3.5 w-3.5 accent-[#C59B27]"
+                  />
+                  <span>{t('transfer.demotion')}</span>
+                </label>
+              </div>
+
+              {transferType === 'promoted' ? (
+                <p className="rounded-lg border border-emerald-200 bg-emerald-50/90 px-2.5 py-1 text-[11px] font-medium text-emerald-800">
+                  {t('transfer.promotionNote')}
+                </p>
+              ) : (
+                <p className="rounded-lg border border-amber-200 bg-amber-50/90 px-2.5 py-1 text-[11px] font-medium text-amber-900">
+                  {t('transfer.demotionNote')}
+                </p>
+              )}
+            </div>
+
+            {/* Roll Number + Transfer Date */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="label mb-0">{t('transfer.newRoll')} *</label>
+                  {rollNumber.trim() && !inlineRollConflict && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                      <CheckCircle2 className="h-3 w-3" /> {t('transfer.available')}
+                    </span>
+                  )}
+                </div>
                 <input
                   type="text"
                   value={rollNumber}
@@ -348,7 +391,7 @@ export const TransferClassModal: React.FC<TransferClassModalProps> = ({
               )}
             </div>
 
-            <div className="sm:col-span-2">
+            <div>
               <label className="label">{t('transfer.reason')}</label>
               <input
                 type="text"
@@ -362,12 +405,12 @@ export const TransferClassModal: React.FC<TransferClassModalProps> = ({
           </div>
         )}
 
-        <div className="flex items-start gap-2 rounded-xl border border-gold-200 bg-gold-50/70 px-3.5 py-2.5 text-xs text-navy-700">
+        <div className="flex items-start gap-2 rounded-xl border border-gold-200 bg-gold-50/70 px-3.5 py-2 text-xs text-navy-700">
           <Info className="h-4 w-4 text-gold-700 shrink-0 mt-0.5" />
           <span>{t('transfer.preserveNote')}</span>
         </div>
 
-        <div className={cn('flex items-center justify-end gap-2 pt-1')}>
+        <div className="flex items-center justify-end gap-2 pt-1">
           <button type="button" onClick={onClose} className="btn-secondary text-xs">
             {t('common.cancel')}
           </button>
@@ -376,7 +419,8 @@ export const TransferClassModal: React.FC<TransferClassModalProps> = ({
             disabled={destinationClasses.length === 0 || Boolean(inlineRollConflict)}
             className="btn-gold text-xs disabled:opacity-50"
           >
-            <ArrowRightLeft className="h-3.5 w-3.5" /> {t('transfer.confirm')}
+            <ArrowRightLeft className="h-3.5 w-3.5" />
+            {transferType === 'demoted' ? t('transfer.confirmDemotion') : t('transfer.confirmPromotion')}
           </button>
         </div>
       </form>

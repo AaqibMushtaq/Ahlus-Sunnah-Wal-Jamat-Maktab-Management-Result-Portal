@@ -20,6 +20,7 @@ import type {
   StudentClassHistory,
   StudentMark,
   Subject,
+  TransferType,
   UserRole,
 } from '@/types/database';
 import { splitQuranMarksIntoBuckets } from '@/lib/examEntry';
@@ -699,6 +700,7 @@ export async function loadPortalDatabaseFromSupabase(
         previousRollNumber: String(r.previous_roll_number || ''),
         newRollNumber: (r.new_roll_number as string | null | undefined) ?? null,
         transferDate: String(r.transfer_date || ''),
+        transferType: (r.transfer_type === 'demoted' ? 'demoted' : 'promoted') as TransferType,
         reason: (r.reason as string | null | undefined) ?? null,
         marksSummary: rawSummary
           ? {
@@ -866,7 +868,7 @@ export function formatPostgresConflictError(error: {
       combined.includes('uq_student_roll_class_session') ||
       combined.includes('idx_students_active_roll_unique')
     ) {
-      return 'That roll number is already assigned to another student in this class and session. If an archived student holds that roll number, run supabase/migrations/014_students_active_only_roll_unique_index.sql in Supabase SQL Editor.';
+      return 'That roll number is already assigned to another active student in this class and session. Apply the active-only roll index migration in Supabase SQL Editor if an archived student holds that roll number.';
     }
     if (combined.includes('academic_sessions') || combined.includes('name')) {
       return 'A record with this name already exists in the selected Maktab.';
@@ -976,8 +978,37 @@ export async function deleteClassSupabase(
     return {
       ok: false,
       error:
-        'Class could not be deleted (0 rows affected). Run supabase/migrations/013_classes_delete_policy_and_safe_cleanup.sql or verify Maktab permissions.',
+        'Class could not be deleted (0 rows affected). Delete permission is not enabled in the database yet. Apply the class-delete migration in Supabase SQL Editor or use Archive Class.',
     };
+  }
+  return { ok: true };
+}
+
+export async function reassignClassDependenciesSupabase(
+  fromClassId: string,
+  toClassId: string,
+  clientOverride?: SupabaseClient,
+  maktabId?: string | null
+): Promise<{ ok: boolean; missingRpc?: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const cleanMaktab = maktabId?.trim() || null;
+  if (!cleanMaktab || !isValidUuid(cleanMaktab)) {
+    return { ok: false, error: 'A valid Maktab must be selected before reassigning class records.' };
+  }
+  if (typeof client.rpc !== 'function') {
+    return { ok: false, missingRpc: true, error: 'RPC client unavailable.' };
+  }
+  const { error } = await client.rpc('reassign_class_dependencies', {
+    p_maktab_id: cleanMaktab,
+    p_from_class_id: fromClassId,
+    p_to_class_id: toClassId,
+  });
+  if (error) {
+    if (error.code === '42883' || error.code === 'PGRST202' || /reassign_class_dependencies/i.test(error.message)) {
+      return { ok: false, missingRpc: true, error: error.message };
+    }
+    return { ok: false, error: formatPostgresConflictError(error) };
   }
   return { ok: true };
 }
@@ -1095,7 +1126,7 @@ export async function insertStudentClassHistorySupabase(
   if (!cleanMaktab || !isValidUuid(cleanMaktab)) {
     return { ok: false, error: 'A valid Maktab UUID is required before saving class transfer history.' };
   }
-  const { error } = await client.from('student_class_history').upsert({
+  const payload: Record<string, unknown> = {
     id: entry.id,
     maktab_id: cleanMaktab,
     student_id: entry.studentId,
@@ -1110,9 +1141,17 @@ export async function insertStudentClassHistorySupabase(
     previous_roll_number: entry.previousRollNumber,
     new_roll_number: entry.newRollNumber ?? null,
     transfer_date: entry.transferDate,
+    transfer_type: entry.transferType ?? 'promoted',
     reason: entry.reason ?? null,
     marks_summary: entry.marksSummary ?? {},
-  });
+  };
+  let { error } = await client.from('student_class_history').upsert(payload);
+  // Tolerant fallback if migration 015 transfer_type column is not yet deployed
+  if (error && /transfer_type/i.test(error.message)) {
+    delete payload.transfer_type;
+    const retry = await client.from('student_class_history').upsert(payload);
+    error = retry.error;
+  }
   if (error) {
     if (error.code === '42P01' || error.code === 'PGRST205' || /student_class_history/i.test(error.message)) {
       return {

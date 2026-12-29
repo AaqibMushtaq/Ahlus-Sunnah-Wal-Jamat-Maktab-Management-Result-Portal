@@ -21,7 +21,12 @@ import { Badge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/StatCard';
 import { TransferClassModal } from '@/components/students/TransferClassModal';
 import { DeleteStudentModal } from '@/components/students/DeleteStudentModal';
-import { isActiveRosterStudent, isClassArchived, sortClassesNaturally } from '@/lib/maktabModel';
+import {
+  isActiveRosterStudent,
+  isClassArchived,
+  isStudentTaggedTransferred,
+  sortClassesNaturally,
+} from '@/lib/maktabModel';
 import {
   countActiveScopedStudents,
   filterDirectoryStudents,
@@ -551,6 +556,7 @@ export const StudentsPage: React.FC = () => {
             const maktabMeta = getMaktabBadgeMeta(studentMaktab, activeMaktab?.name || t('app.assignedMaktab'));
             const res = resultsMap.get(s.id);
             const statusMeta = getStudentStatusBadgeMeta(s);
+            const transferredTag = isStudentTaggedTransferred(s.id, db.classHistory);
 
             return (
               <div
@@ -610,6 +616,11 @@ export const StudentsPage: React.FC = () => {
                     <Badge variant="navy" className="max-w-full px-1.5 py-0.5 text-[10px]">
                       <span className="truncate">{cls?.name || '—'}</span>
                     </Badge>
+                    {transferredTag && (
+                      <Badge variant="amber" className="px-1.5 py-0.5 text-[10px]">
+                        {t('transfer.transferredBadge')}
+                      </Badge>
+                    )}
                     {statusMeta.statusKey !== 'active' && (
                       <Badge variant={statusMeta.variant} className="px-1.5 py-0.5 text-[10px]">
                         {t(`status.${statusMeta.statusKey}` as 'status.suspended' | 'status.archived')}
@@ -662,6 +673,7 @@ export const StudentsPage: React.FC = () => {
               const maktabMeta = getMaktabBadgeMeta(studentMaktab, activeMaktab?.name || t('app.assignedMaktab'));
               const res = resultsMap.get(s.id);
               const statusMeta = getStudentStatusBadgeMeta(s);
+              const transferredTag = isStudentTaggedTransferred(s.id, db.classHistory);
 
               return (
                 <div
@@ -711,6 +723,11 @@ export const StudentsPage: React.FC = () => {
                     <Badge variant="navy" className="max-w-[120px] px-2 py-0.5 text-[10px]">
                       <span className="truncate">{cls?.name || '—'}</span>
                     </Badge>
+                    {transferredTag && (
+                      <Badge variant="amber" className="px-1.5 py-0.5 text-[10px]">
+                        {t('transfer.transferredBadge')}
+                      </Badge>
+                    )}
                     <span className="text-[11px] font-semibold text-navy-500 ltr-num">
                       #{s.rollNumber}
                     </span>
@@ -773,6 +790,7 @@ export const StudentsPage: React.FC = () => {
                     const maktabMeta = getMaktabBadgeMeta(studentMaktab, activeMaktab?.name || t('app.assignedMaktab'));
                     const res = resultsMap.get(s.id);
                     const statusMeta = getStudentStatusBadgeMeta(s);
+                    const transferredTag = isStudentTaggedTransferred(s.id, db.classHistory);
 
                     return (
                       <tr
@@ -825,7 +843,14 @@ export const StudentsPage: React.FC = () => {
                           </Badge>
                         </td>
                         <td className="px-3 py-2.5 whitespace-nowrap">
-                          <Badge variant="navy">{cls?.name || '—'}</Badge>
+                          <div className="inline-flex flex-wrap items-center gap-1">
+                            <Badge variant="navy">{cls?.name || '—'}</Badge>
+                            {transferredTag && (
+                              <Badge variant="amber" className="text-[10px] px-1.5 py-0.5">
+                                {t('transfer.transferredBadge')}
+                              </Badge>
+                            )}
+                          </div>
                         </td>
                         <td className="px-3 py-2.5 text-center whitespace-nowrap">
                           <Badge variant={statusMeta.variant}>

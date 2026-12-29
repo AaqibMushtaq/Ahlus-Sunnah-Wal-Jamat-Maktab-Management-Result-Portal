@@ -103,16 +103,32 @@ describe('Bilingual i18n & RTL Urdu support', () => {
       'transfer.title',
       'transfer.targetClass',
       'transfer.reason',
+      'transfer.transferType',
+      'transfer.promotion',
+      'transfer.demotion',
+      'transfer.transferredBadge',
+      'transfer.available',
+      'transfer.promotionNote',
+      'transfer.demotionNote',
+      'transfer.confirmPromotion',
+      'transfer.confirmDemotion',
+      'transfer.demotedFromLabel',
+      'transfer.promotedFromLabel',
       'delete.title',
       'delete.confirmPermanentBtn',
       'profile.tabClassHistory',
       'history.previousClasses',
       'history.previousMarks',
       'history.viewMarksheet',
+      'restore.conflictNotice',
+      'restore.restoreAsRollBtn',
+      'class.deleteNotEnabledError',
     ];
     for (const k of requiredKeys) {
       expect(getTranslation('en', k).trim().length).toBeGreaterThan(0);
       expect(getTranslation('ur', k).trim().length).toBeGreaterThan(0);
     }
+    expect(getTranslation('en', 'class.deleteNotEnabledError')).not.toMatch(/\.sql/i);
+    expect(getTranslation('ur', 'class.deleteNotEnabledError')).not.toMatch(/\.sql/i);
   });
 });

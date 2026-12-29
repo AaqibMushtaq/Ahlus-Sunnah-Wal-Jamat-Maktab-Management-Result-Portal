@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Archive, Award, BookOpen, Edit3, Plus, RotateCcw, Trash2, Users } from 'lucide-react';
 import { usePortal } from '@/context/PortalContext';
+import { useLanguage } from '@/context/LanguageContext';
 import { Modal } from '@/components/ui/Modal';
 import { Badge } from '@/components/ui/Badge';
 import { getClassDeleteGuard, isClassArchived, sortClassesNaturally, type ClassSortMode } from '@/lib/maktabModel';
@@ -10,6 +11,7 @@ import type { MaktabClass } from '@/types/database';
 
 export const ClassesPage: React.FC = () => {
   const { db, addClass, updateClass, toggleArchiveClass, deleteClass, getClassResults } = usePortal();
+  const { t } = useLanguage();
   const [searchParams, setSearchParams] = useSearchParams();
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<MaktabClass | null>(null);
@@ -67,10 +69,6 @@ export const ClassesPage: React.FC = () => {
 
   const handleConfirmDelete = async () => {
     if (!deletingClass || !deletingClassGuard) return;
-    if (deletingClassGuard.classHistoryCount > 0) {
-      setDeleteError('This class has student transfer history records and cannot be permanently deleted. Archive it instead.');
-      return;
-    }
     if (deletingClassGuard.hasLinkedRecords && !reassignTargetId) {
       setDeleteError('Select a target class to reassign linked records, or archive this class instead.');
       return;
@@ -83,7 +81,12 @@ export const ClassesPage: React.FC = () => {
     );
     setDeletingBusy(false);
     if (!res.ok) {
-      setDeleteError(res.error || 'Could not delete class.');
+      const rawErr = res.error || 'Could not delete class.';
+      const friendlyErr =
+        rawErr.includes('.sql') || rawErr.includes('0 rows affected')
+          ? t('class.deleteNotEnabledError')
+          : rawErr;
+      setDeleteError(friendlyErr);
       return;
     }
     setDeletingClass(null);
@@ -347,38 +350,30 @@ export const ClassesPage: React.FC = () => {
                   <strong>{deletingClassGuard.subjectCount}</strong> subject(s) ·{' '}
                   <strong>{deletingClassGuard.classHistoryCount}</strong> transfer history record(s).
                 </p>
-                {deletingClassGuard.classHistoryCount > 0 ? (
-                  <p className="font-semibold text-amber-900">
-                    Because transfer history references this class, archive it instead to preserve historical transcripts.
-                  </p>
-                ) : (
-                  <p>
-                    Choose a target class to reassign all students and exams, or archive this class to hide it from active dropdowns while keeping history intact.
-                  </p>
-                )}
+                <p>
+                  Choose a target class to reassign all linked records (students, exams, subjects, and transfer history), or archive this class to hide it from active dropdowns while keeping history intact.
+                </p>
               </div>
 
-              {deletingClassGuard.classHistoryCount === 0 && (
-                <div>
-                  <label className="label">Reassign Students &amp; Exams To</label>
-                  <select
-                    value={reassignTargetId}
-                    onChange={(e) => setReassignTargetId(e.target.value)}
-                    className="input"
-                    disabled={deletingBusy}
-                  >
-                    {reassignOptions.length === 0 ? (
-                      <option value="">No other active classes available</option>
-                    ) : (
-                      reassignOptions.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name} ({c.code})
-                        </option>
-                      ))
-                    )}
-                  </select>
-                </div>
-              )}
+              <div>
+                <label className="label">Reassign Students &amp; Linked Records To</label>
+                <select
+                  value={reassignTargetId}
+                  onChange={(e) => setReassignTargetId(e.target.value)}
+                  className="input"
+                  disabled={deletingBusy}
+                >
+                  {reassignOptions.length === 0 ? (
+                    <option value="">No other active classes available</option>
+                  ) : (
+                    reassignOptions.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({c.code})
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
 
               <div className="flex flex-wrap justify-end gap-2 pt-2">
                 <button
@@ -402,16 +397,14 @@ export const ClassesPage: React.FC = () => {
                     <Archive className="h-4 w-4" /> Archive Class
                   </button>
                 )}
-                {deletingClassGuard.classHistoryCount === 0 && (
-                  <button
-                    type="button"
-                    onClick={handleConfirmDelete}
-                    disabled={!reassignTargetId || deletingBusy}
-                    className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
-                  >
-                    <Trash2 className="h-4 w-4" /> {deletingBusy ? 'Deleting...' : 'Reassign & Delete'}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={handleConfirmDelete}
+                  disabled={!reassignTargetId || deletingBusy}
+                  className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                >
+                  <Trash2 className="h-4 w-4" /> {deletingBusy ? 'Deleting...' : 'Reassign & Delete'}
+                </button>
               </div>
             </>
           ) : (

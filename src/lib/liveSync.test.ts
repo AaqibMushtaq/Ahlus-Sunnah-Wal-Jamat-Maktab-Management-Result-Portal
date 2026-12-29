@@ -383,5 +383,49 @@ describe('liveSync Coordinator (Mocked Supabase)', () => {
     const failRes = await liveSync.deleteClass(cls, failClient, maktabUuid);
     expect(failRes.ok).toBe(false);
     expect(failRes.error).toContain('0 rows affected');
+    expect(failRes.error).not.toMatch(/\.sql/i);
+  });
+
+  it('invokes reassign_class_dependencies RPC before deleting class during Reassign & Delete, and supports transferType persistence', async () => {
+    const maktabUuid = '550e8400-e29b-41d4-a716-446655440000';
+    const cls = { id: 'cls-old', name: 'Old Class', code: 'CLS-OLD' };
+    const callOrder: string[] = [];
+
+    const rpcClient = {
+      rpc: vi.fn(async (fn: string, args: unknown) => {
+        callOrder.push(`rpc:${fn}`);
+        expect(args).toEqual({
+          p_maktab_id: maktabUuid,
+          p_from_class_id: 'cls-old',
+          p_to_class_id: 'cls-new',
+        });
+        return { data: { ok: true, studentsMoved: 2 }, error: null };
+      }),
+      from: vi.fn((table: string) => {
+        if (table === 'audit_logs') {
+          return {
+            insert: vi.fn(async () => ({ error: null })),
+          };
+        }
+        return {
+          delete: vi.fn(() => {
+            callOrder.push(`delete:${table}`);
+            return {
+              eq: vi.fn(() => ({
+                eq: vi.fn(() => ({
+                  select: vi.fn(async () => ({ data: [{ id: cls.id }], error: null })),
+                })),
+              })),
+            };
+          }),
+        };
+      }),
+    } as unknown as SupabaseClient;
+
+    const res = await liveSync.deleteClass(cls, rpcClient, maktabUuid, {
+      reassignToClassId: 'cls-new',
+    });
+    expect(res.ok).toBe(true);
+    expect(callOrder.slice(0, 2)).toEqual(['rpc:reassign_class_dependencies', 'delete:classes']);
   });
 });

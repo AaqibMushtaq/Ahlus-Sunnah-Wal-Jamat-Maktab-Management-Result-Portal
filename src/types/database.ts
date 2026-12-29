@@ -27,6 +27,7 @@ export interface PendingSignupRequest {
   createdAt: string;
 }
 export type StudentStatus = 'active' | 'inactive' | 'archived' | 'transferred' | 'suspended';
+export type TransferType = 'promoted' | 'demoted';
 export type FeeStatus = 'CLEARED' | 'PARTIALLY_PAID' | 'DUE' | 'WAIVED';
 export type PaymentMethod = 'cash' | 'bank_transfer' | 'upi' | 'cheque' | 'other';
 export type PaymentEntryType = 'payment' | 'correction' | 'reversal';
@@ -377,6 +378,7 @@ export interface StudentClassHistory {
   previousRollNumber: string;
   newRollNumber?: string | null;
   transferDate: string; // YYYY-MM-DD
+  transferType?: TransferType;
   reason?: string | null;
   marksSummary?: {
     examCount: number;

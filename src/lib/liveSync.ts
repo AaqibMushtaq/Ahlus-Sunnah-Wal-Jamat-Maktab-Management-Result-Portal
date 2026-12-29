@@ -29,6 +29,7 @@ import {
   insertStudentClassHistorySupabase,
   permanentlyDeleteStudentCascadeSupabase,
   publishExamResultSupabase,
+  reassignClassDependenciesSupabase,
   removeStudentPhotoStorageSupabase,
   revokeFeeWaiverSupabase,
   saveSettingsSupabase,
@@ -149,22 +150,36 @@ export const liveSync = {
       reassignedExamResults?: SavedExamResultRecord[];
     }
   ): Promise<SyncResult> => {
-    for (const st of options?.reassignedStudents ?? []) {
-      const stRes = await upsertStudentSupabase(st, client, maktabId);
-      if (!stRes.ok) {
-        return { ok: false, error: `Could not reassign student "${st.fullName}": ${stRes.error}` };
-      }
-    }
-    for (const sub of options?.reassignedSubjects ?? []) {
-      const subRes = await upsertSubjectSupabase(sub, client, maktabId);
-      if (!subRes.ok) {
-        return { ok: false, error: `Could not reassign subject "${sub.name}": ${subRes.error}` };
-      }
-    }
-    for (const ex of options?.reassignedExamResults ?? []) {
-      const exRes = await upsertSavedExamResultRecordSupabase(ex, maktabId || '', client);
-      if (!exRes.ok) {
-        return { ok: false, error: `Could not reassign exam result: ${exRes.error}` };
+    if (options?.reassignToClassId) {
+      const rpcRes = await reassignClassDependenciesSupabase(
+        cls.id,
+        options.reassignToClassId,
+        client,
+        maktabId
+      );
+      if (!rpcRes.ok) {
+        if (!rpcRes.missingRpc) {
+          return { ok: false, error: rpcRes.error || 'Could not reassign linked class records.' };
+        }
+        // Fallback for unit-test mocks or DBs before migration 015 RPC
+        for (const st of options.reassignedStudents ?? []) {
+          const stRes = await upsertStudentSupabase(st, client, maktabId);
+          if (!stRes.ok) {
+            return { ok: false, error: `Could not reassign student "${st.fullName}": ${stRes.error}` };
+          }
+        }
+        for (const sub of options.reassignedSubjects ?? []) {
+          const subRes = await upsertSubjectSupabase(sub, client, maktabId);
+          if (!subRes.ok) {
+            return { ok: false, error: `Could not reassign subject "${sub.name}": ${subRes.error}` };
+          }
+        }
+        for (const ex of options.reassignedExamResults ?? []) {
+          const exRes = await upsertSavedExamResultRecordSupabase(ex, maktabId || '', client);
+          if (!exRes.ok) {
+            return { ok: false, error: `Could not reassign exam result: ${exRes.error}` };
+          }
+        }
       }
     }
 
@@ -272,6 +287,7 @@ export const liveSync = {
         previousRollNumber: historyEntry.previousRollNumber,
         newRollNumber: updatedStudent.rollNumber,
         transferDate: historyEntry.transferDate,
+        transferType: historyEntry.transferType ?? 'promoted',
         reason: historyEntry.reason,
       },
       client,

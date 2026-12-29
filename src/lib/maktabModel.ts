@@ -21,6 +21,7 @@ import type {
   Student,
   StudentClassHistory,
   SubjectMarkBreakdown,
+  TransferType,
 } from '@/types/database';
 import { generateId } from '@/lib/utils';
 
@@ -1367,8 +1368,123 @@ export function resolveTransferRollSuggestion(params: {
 }
 
 /**
+ * Infers Promotion vs Demotion based on natural class ordering:
+ * - targetIndex < sourceIndex -> 'demoted'
+ * - targetIndex > sourceIndex, equal, or unknown -> 'promoted'
+ */
+export function inferTransferTypeForTargetClass(
+  currentClassId: string,
+  targetClassId: string,
+  activeClasses: readonly MaktabClass[]
+): TransferType {
+  if (!currentClassId || !targetClassId || currentClassId === targetClassId) return 'promoted';
+  const ordered = sortClassesNaturally(activeClasses.filter((c) => !isClassArchived(c)));
+  const sourceIdx = ordered.findIndex((c) => c.id === currentClassId);
+  const targetIdx = ordered.findIndex((c) => c.id === targetClassId);
+  if (sourceIdx >= 0 && targetIdx >= 0 && targetIdx < sourceIdx) {
+    return 'demoted';
+  }
+  return 'promoted';
+}
+
+/**
+ * Returns the student's most recent class transfer entry cleanly without mutating input.
+ */
+export function getLatestStudentTransferEntry(
+  studentId: string,
+  classHistory?: readonly StudentClassHistory[]
+): StudentClassHistory | null {
+  if (!classHistory || classHistory.length === 0) return null;
+  const matches = classHistory.filter((h) => h.studentId === studentId);
+  if (matches.length === 0) return null;
+  matches.sort((a, b) => {
+    const byDate = (b.transferDate || '').localeCompare(a.transferDate || '');
+    if (byDate !== 0) return byDate;
+    return (b.createdAt || '').localeCompare(a.createdAt || '');
+  });
+  return matches[0] ?? null;
+}
+
+/**
+ * Demotion-only "Transferred" tag rule:
+ * Returns true ONLY if the latest transfer was explicitly a demotion ('demoted').
+ * Any subsequent promotion clears the tag automatically.
+ */
+export function isStudentTaggedTransferred(
+  studentId: string,
+  classHistory?: readonly StudentClassHistory[]
+): boolean {
+  const latest = getLatestStudentTransferEntry(studentId, classHistory);
+  return Boolean(latest && latest.transferType === 'demoted');
+}
+
+export interface RestoreRollResolution {
+  canKeepOriginalRoll: boolean;
+  resolvedRollNumber: string;
+  conflictHolderName: string | null;
+}
+
+/**
+ * Checks whether an archived/inactive student can keep their original roll number on restore.
+ * If another active student in the same (maktabId, sessionId, classId) now holds it,
+ * keeps the active student's roll untouched and resolves the next free positive roll number.
+ */
+export function resolveRestoreRollNumber(params: {
+  student: Pick<Student, 'id' | 'rollNumber' | 'classId' | 'sessionId' | 'maktabId'>;
+  students: readonly Student[];
+  targetClassId?: string;
+  targetRollNumber?: string;
+}): RestoreRollResolution {
+  const classId = params.targetClassId || params.student.classId;
+  const desiredRoll = (params.targetRollNumber ?? params.student.rollNumber).trim();
+  const conflict = desiredRoll
+    ? findActiveRollConflict({
+        rollNumber: desiredRoll,
+        targetClassId: classId,
+        targetSessionId: params.student.sessionId,
+        excludeStudentId: params.student.id,
+        students: params.students,
+        maktabId: params.student.maktabId,
+      })
+    : undefined;
+
+  if (!conflict && desiredRoll) {
+    return {
+      canKeepOriginalRoll: true,
+      resolvedRollNumber: desiredRoll,
+      conflictHolderName: null,
+    };
+  }
+
+  const activeInClass = params.students.filter(
+    (s) =>
+      s.id !== params.student.id &&
+      s.sessionId === params.student.sessionId &&
+      s.classId === classId &&
+      (!params.student.maktabId || !s.maktabId || s.maktabId === params.student.maktabId) &&
+      isActiveRosterStudent(s)
+  );
+  const takenLower = new Set(activeInClass.map((s) => s.rollNumber.trim().toLowerCase()));
+  const usedNumeric = new Set<number>();
+  for (const s of activeInClass) {
+    const trimmed = s.rollNumber.trim();
+    if (/^\d+$/.test(trimmed)) usedNumeric.add(Number.parseInt(trimmed, 10));
+  }
+  let nextNum = 1;
+  while (usedNumeric.has(nextNum) || takenLower.has(String(nextNum))) {
+    nextNum += 1;
+  }
+
+  return {
+    canKeepOriginalRoll: false,
+    resolvedRollNumber: String(nextNum),
+    conflictHolderName: conflict?.fullName ?? null,
+  };
+}
+
+/**
  * Builds an immutable class transfer history snapshot capturing the student's outgoing class,
- * session, previous roll number, and summary of marks earned before moving up.
+ * session, transfer type ('promoted' | 'demoted'), previous roll number, and summary of marks earned.
  */
 export function buildTransferClassHistoryEntry(params: {
   id?: string;
@@ -1382,6 +1498,7 @@ export function buildTransferClassHistoryEntry(params: {
   toSessionName?: string | null;
   newRollNumber: string;
   transferDate: string;
+  transferType?: TransferType;
   reason?: string;
   examResults: readonly SavedExamResultRecord[];
   createdAt?: string;
@@ -1410,6 +1527,7 @@ export function buildTransferClassHistoryEntry(params: {
     previousRollNumber: student.rollNumber,
     newRollNumber: params.newRollNumber.trim(),
     transferDate: params.transferDate || new Date().toISOString().slice(0, 10),
+    transferType: params.transferType ?? 'promoted',
     reason: params.reason?.trim() || null,
     marksSummary: {
       examCount: summary.examCount,

@@ -140,9 +140,32 @@ export const TRANSLATIONS = {
     ur: 'سابقہ کلاس اور امتحانی نمبرات کلاس ہسٹری میں محفوظ رہیں گے اور کبھی ضائع نہیں ہوں گے۔',
   },
   'transfer.confirm': { en: 'Confirm Transfer', ur: 'منتقلی کی تصدیق کریں' },
+  'transfer.transferType': { en: 'Transfer Type', ur: 'منتقلی کی قسم' },
+  'transfer.promotion': { en: 'Promotion', ur: 'ترقی' },
+  'transfer.demotion': { en: 'Demotion', ur: 'تنزلی' },
+  'transfer.transferredBadge': { en: 'Transferred', ur: 'منتقل شدہ' },
+  'transfer.available': { en: 'Available', ur: 'دستیاب' },
+  'transfer.promotionNote': {
+    en: "No 'Transferred' tag will be shown.",
+    ur: "کوئی 'منتقل شدہ' ٹیگ نہیں دکھایا جائے گا۔",
+  },
+  'transfer.demotionNote': {
+    en: "Student will be tagged 'Transferred' in Directory & Profile.",
+    ur: "طالب علم ڈائریکٹری اور پروفائل میں 'منتقل شدہ' ٹیگ کے ساتھ ظاہر ہوگا۔",
+  },
+  'transfer.confirmPromotion': { en: 'Confirm Promotion', ur: 'ترقی کی تصدیق کریں' },
+  'transfer.confirmDemotion': { en: 'Confirm Demotion', ur: 'تنزلی کی تصدیق کریں' },
+  'transfer.demotedFromLabel': {
+    en: 'Transferred (Demoted from {className})',
+    ur: 'منتقل شدہ ({className} سے تنزلی)',
+  },
+  'transfer.promotedFromLabel': {
+    en: 'Promoted from {className}',
+    ur: '{className} سے ترقی',
+  },
   'transfer.autoAssignedNote': {
-    en: '#{oldRoll} is held by {name} — auto-assigned #{newRoll}',
-    ur: '#{oldRoll} پہلے ہی {name} کے پاس ہے — خودکار طور پر #{newRoll} تفویض کیا گیا',
+    en: 'Roll #{oldRoll} is held by {name} (Active) — Auto-assigned Roll #{newRoll}',
+    ur: 'رول نمبر #{oldRoll} فعال طالب علم {name} کے پاس ہے — خودکار طور پر رول نمبر #{newRoll} دیا گیا',
   },
   'transfer.rollTakenError': {
     en: 'Roll #{roll} is already held by active student {name} in this class.',
@@ -151,6 +174,18 @@ export const TRANSLATIONS = {
   'transfer.useNextFree': { en: 'Use next free (#{roll})', ur: 'اگلا خالی نمبر استعمال کریں (#{roll})' },
   'transfer.directionForward': { en: 'Next Class', ur: 'اگلی کلاس' },
   'transfer.directionBack': { en: 'Previous Class', ur: 'پچھلی کلاس' },
+  'restore.conflictNotice': {
+    en: 'Roll #{roll} is active for {name}. Restoring assigns Roll #{nextFree} while keeping permanent ID {code} and past marks intact.',
+    ur: 'رول نمبر #{roll} فعال طالب علم {name} کے پاس ہے۔ بحالی پر نیا رول نمبر #{nextFree} ملے گا جبکہ مستقل آئی ڈی {code} اور سابقہ نمبرات محفوظ رہیں گے۔',
+  },
+  'restore.restoreAsRollBtn': {
+    en: 'Restore as Roll #{roll}',
+    ur: 'رول نمبر #{roll} کے طور پر بحال کریں',
+  },
+  'class.deleteNotEnabledError': {
+    en: 'Delete permission is not enabled in the database yet. Apply the class-delete migration in Supabase SQL Editor or use Archive Class.',
+    ur: 'ڈیٹا بیس میں کلاس حذف کرنے کی اجازت ابھی فعال نہیں ہے۔ سپابیس SQL ایڈیٹر میں مائیگریشن چلائیں یا کلاس آرکائیو کریں۔',
+  },
   'delete.title': { en: 'Delete / Archive Student', ur: 'طالب علم حذف یا آرکائیو کریں' },
   'delete.linkedWarningTitle': {
     en: 'Historical records exist for this student',

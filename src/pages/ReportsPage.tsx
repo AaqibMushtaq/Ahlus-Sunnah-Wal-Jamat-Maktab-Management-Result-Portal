@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { FileBarChart2, FileSpreadsheet, Printer } from 'lucide-react';
 import { usePortal } from '@/context/PortalContext';
 import { Badge, FeeStatusBadge } from '@/components/ui/Badge';
-import { isClassArchived, sortClassesNaturally } from '@/lib/maktabModel';
+import { isArchivedStudent, isClassArchived, sortClassesNaturally } from '@/lib/maktabModel';
 import { exportToCsv, formatCurrency, formatDate, formatNumber, getFeeStatusLabel, ordinalSuffix } from '@/lib/utils';
 
 type ReportType =
@@ -70,7 +70,8 @@ export const ReportsPage: React.FC = () => {
         ['Receipt No', 'Date', 'Student', 'Method', 'Type', 'Amount'],
         sessionPayments.map((p) => {
           const st = db.students.find((s) => s.id === p.studentId);
-          return [p.receiptNumber, p.paymentDate, st?.fullName || '', p.paymentMethod, p.entryType, p.amount];
+          const studentLabel = st ? (isArchivedStudent(st) ? `${st.fullName} (Archived)` : st.fullName) : '';
+          return [p.receiptNumber, p.paymentDate, studentLabel, p.paymentMethod, p.entryType, p.amount];
         }),
         'Payment_History_Report.csv'
       );
@@ -310,7 +311,14 @@ export const ReportsPage: React.FC = () => {
                       <tr key={p.id}>
                         <td className="px-4 py-2.5 font-mono text-xs">{p.receiptNumber}</td>
                         <td className="px-4 py-2.5">{formatDate(p.paymentDate)}</td>
-                        <td className="px-4 py-2.5 font-bold">{st?.fullName || '—'}</td>
+                        <td className="px-4 py-2.5 font-bold">
+                          {st?.fullName || '—'}
+                          {st && isArchivedStudent(st) && (
+                            <span className="ml-1.5 inline-flex rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                              Archived
+                            </span>
+                          )}
+                        </td>
                         <td className="px-4 py-2.5 uppercase text-xs">{p.paymentMethod.replace('_', ' ')}</td>
                         <td className="px-4 py-2.5"><Badge variant={p.entryType === 'payment' ? 'green' : 'red'}>{p.entryType}</Badge></td>
                         <td className={`px-4 py-2.5 text-right font-bold ${p.amount < 0 ? 'text-red-600' : 'text-emerald-700'}`}>

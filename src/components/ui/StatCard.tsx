@@ -59,7 +59,10 @@ export const ToastContainer: React.FC<{
 }> = ({ toasts, onDismiss }) => {
   if (toasts.length === 0) return null;
   return (
-    <div className="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 max-w-sm w-full no-print">
+    <div
+      className="fixed top-16 left-3 right-3 sm:top-auto sm:bottom-4 sm:left-auto sm:right-4 z-40 flex flex-col gap-2 sm:w-full sm:max-w-sm no-print"
+      style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+    >
       {toasts.map((t) => {
         const border =
           t.type === 'success'

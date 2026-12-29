@@ -12,9 +12,10 @@ import {
 import { usePortal } from '@/context/PortalContext';
 import { getApplicableSubjects } from '@/lib/calculations';
 import { Modal } from '@/components/ui/Modal';
+import { BatchExamMarksModal } from '@/components/exams/BatchExamMarksModal';
 import { Badge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/StatCard';
-import { isClassArchived, sortClassesNaturally } from '@/lib/maktabModel';
+import { isActiveRosterStudent, isClassArchived, sortClassesNaturally } from '@/lib/maktabModel';
 import { formatNumber } from '@/lib/utils';
 import type { Subject } from '@/types/database';
 
@@ -38,6 +39,7 @@ export const SubjectsExamsPage: React.FC = () => {
   const [selectedClassId, setSelectedClassId] = useState(activeClasses[0]?.id || '');
 
   const [subjectModalOpen, setSubjectModalOpen] = useState(false);
+  const [batchMarksOpen, setBatchMarksOpen] = useState(false);
   const [editingSubject, setEditingSubject] = useState<Subject | null>(null);
   const [subName, setSubName] = useState('');
   const [subMax, setSubMax] = useState('50');
@@ -71,7 +73,7 @@ export const SubjectsExamsPage: React.FC = () => {
           (s) =>
             s.sessionId === currentSession?.id &&
             s.classId === selectedClassId &&
-            s.status !== 'archived'
+            isActiveRosterStudent(s)
         )
         .sort((a, b) => a.rollNumber.localeCompare(b.rollNumber, undefined, { numeric: true })),
     [db.students, currentSession, selectedClassId]
@@ -168,6 +170,9 @@ export const SubjectsExamsPage: React.FC = () => {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => setBatchMarksOpen(true)} className="btn-primary">
+            <Plus className="h-4 w-4" /> Add Exam Marks for All Students
+          </button>
           {sessionSubjects.length === 0 && (
             <button onClick={handleLoadSuggestedSubjects} className="btn-secondary">
               Add Example Subjects (200)
@@ -454,6 +459,12 @@ export const SubjectsExamsPage: React.FC = () => {
           </div>
         </form>
       </Modal>
+
+      <BatchExamMarksModal
+        open={batchMarksOpen}
+        onClose={() => setBatchMarksOpen(false)}
+        initialClassId={selectedClassId}
+      />
     </div>
   );
 };

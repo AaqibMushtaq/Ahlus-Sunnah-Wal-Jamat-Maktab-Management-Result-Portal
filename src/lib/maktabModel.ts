@@ -3,15 +3,27 @@
  * Pure calculation & validation helpers matching `005_maktab_model_exams_syllabus_expenses.sql`.
  */
 
-import { resolveGrade, round2 } from '@/lib/calculations';
+import {
+  isActiveRosterStudent,
+  isArchivedStudent,
+  isSuspendedStudent,
+  resolveGrade,
+  round2,
+} from '@/lib/calculations';
+export { isActiveRosterStudent, isArchivedStudent, isSuspendedStudent };
 import type {
   AcademicSession,
   ApplicationSettings,
   ComputedStudentResult,
+  MaktabClass,
   PeriodAttendanceBreakdown,
   SavedExamResultRecord,
+  Student,
+  StudentClassHistory,
   SubjectMarkBreakdown,
+  TransferType,
 } from '@/types/database';
+import { generateId } from '@/lib/utils';
 
 export type ExamType = 'monthly' | 'six_month' | 'yearly';
 export type ExamStatus = 'draft' | 'published' | 'pending';
@@ -520,9 +532,11 @@ export function calculateDynamicExamTotals(params: {
 export function resolveStudentExamRow(params: {
   studentId: string;
   sessionId: string;
+  classId?: string;
   examResults: {
     id: string;
     sessionId: string;
+    classId?: string;
     studentId: string;
     examDate: string;
     examStatus: ExamStatus;
@@ -560,7 +574,12 @@ export function resolveStudentExamRow(params: {
   isRankingEligible: boolean;
 } {
   const matches = params.examResults
-    .filter((r) => r.studentId === params.studentId && r.sessionId === params.sessionId)
+    .filter(
+      (r) =>
+        r.studentId === params.studentId &&
+        r.sessionId === params.sessionId &&
+        (!params.classId || !r.classId || r.classId === params.classId)
+    )
     .sort((a, b) => b.examDate.localeCompare(a.examDate));
 
   const latest = matches[0];
@@ -647,16 +666,26 @@ export function applySavedExamResultsToClassResults(params: {
 
   let anyOverlaid = false;
   const overlaid: ComputedStudentResult[] = baseResults.map((base) => {
+    const preferredId = preferredExamIdByStudent?.[base.student.id];
+    const explicitPreferred = preferredId
+      ? examResults.find(
+          (er) => er.id === preferredId && er.studentId === base.student.id && er.sessionId === session.id
+        )
+      : undefined;
     const studentMatches = examResults
-      .filter((er) => er.studentId === base.student.id && er.sessionId === session.id)
+      .filter(
+        (er) =>
+          er.studentId === base.student.id &&
+          er.sessionId === session.id &&
+          (!er.classId || er.classId === base.student.classId)
+      )
       .sort((a, b) => {
         const byDate = b.examDate.localeCompare(a.examDate);
         if (byDate !== 0) return byDate;
         return (b.updatedAt || '').localeCompare(a.updatedAt || '');
       });
 
-    const preferredId = preferredExamIdByStudent?.[base.student.id];
-    const saved = (preferredId ? studentMatches.find((er) => er.id === preferredId) : undefined) ?? studentMatches[0];
+    const saved = explicitPreferred ?? studentMatches[0];
     if (!saved) return base;
 
     anyOverlaid = true;
@@ -735,64 +764,118 @@ export function applySavedExamResultsToClassResults(params: {
       ];
     }
 
-    // Examination marks breakdown: preserve legacy 50/30/20 Quran components if present
-    const hasLegacyQuranSplit =
-      (saved.quranAdayegi ?? 0) + (saved.quranRawanee ?? 0) + (saved.quranLehja ?? 0) > 0 ||
-      quranMax === 100;
+    // Examination marks breakdown: use saved dynamic template schema when recorded,
+    // otherwise preserve legacy 50/30/20 Quran + Deeniyaat components with per-field remarks.
+    const lookupRemark = (...keys: (string | undefined)[]): string | undefined => {
+      const sr = saved.subjectRemarks;
+      if (!sr) return undefined;
+      for (const k of keys) {
+        if (!k) continue;
+        const val = sr[k] ?? sr[k.toLowerCase()];
+        if (val && val.trim()) return val.trim();
+      }
+      return undefined;
+    };
 
-    const examBreakdown: SubjectMarkBreakdown[] = hasLegacyQuranSplit
-      ? [
-          {
-            subjectId: `saved-adayegi-${saved.id}`,
-            subjectName: 'Quran & Qaida — Adayegi',
-            groupId: 'quran',
-            maxMarks: 50,
-            obtainedMarks: round2(saved.quranAdayegi),
+    const tplSnapshot = saved.fieldSchemaSnapshot;
+    const customScores = saved.customScoresByFieldId;
+    const hasDynamicFields =
+      Boolean(tplSnapshot && tplSnapshot.quranFields.length > 0 && customScores && Object.keys(customScores).length > 0);
+
+    let examBreakdown: SubjectMarkBreakdown[];
+    if (hasDynamicFields && tplSnapshot && customScores) {
+      examBreakdown = [
+        ...tplSnapshot.quranFields.map((f) => {
+          const val = customScores[f.id];
+          return {
+            subjectId: f.id,
+            subjectName: f.label,
+            groupId: 'quran' as const,
+            maxMarks: f.maxMarks,
+            obtainedMarks: val !== undefined && val !== null ? round2(Number(val) || 0) : null,
             isAbsent: false,
-          },
-          {
-            subjectId: `saved-rawanee-${saved.id}`,
-            subjectName: 'Quran & Qaida — Rawanee',
-            groupId: 'quran',
-            maxMarks: 30,
-            obtainedMarks: round2(saved.quranRawanee),
+            remarks: lookupRemark(f.id, f.key, f.label),
+          };
+        }),
+        ...tplSnapshot.deeniyaatFields.map((f) => {
+          const val = customScores[f.id];
+          return {
+            subjectId: f.id,
+            subjectName: f.label,
+            groupId: 'deeniyaat' as const,
+            maxMarks: f.maxMarks,
+            obtainedMarks:
+              val !== undefined && val !== null ? round2(Number(val) || 0) : deeniyaatObtained,
             isAbsent: false,
-          },
-          {
-            subjectId: `saved-lehja-${saved.id}`,
-            subjectName: 'Quran & Qaida — Lehja',
-            groupId: 'quran',
-            maxMarks: 20,
-            obtainedMarks: round2(saved.quranLehja),
-            isAbsent: false,
-          },
-          {
-            subjectId: `saved-deeniyaat-${saved.id}`,
-            subjectName: 'Deeniyaat',
-            groupId: 'deeniyaat',
-            maxMarks: deeniyaatMax,
-            obtainedMarks: deeniyaatObtained,
-            isAbsent: false,
-          },
-        ]
-      : [
-          {
-            subjectId: `saved-quran-${saved.id}`,
-            subjectName: 'Quran & Qaida',
-            groupId: 'quran',
-            maxMarks: quranMax,
-            obtainedMarks: quranObtained,
-            isAbsent: false,
-          },
-          {
-            subjectId: `saved-deeniyaat-${saved.id}`,
-            subjectName: 'Deeniyaat',
-            groupId: 'deeniyaat',
-            maxMarks: deeniyaatMax,
-            obtainedMarks: deeniyaatObtained,
-            isAbsent: false,
-          },
-        ];
+            remarks: lookupRemark(f.id, f.key, 'deeniyaat', f.label),
+          };
+        }),
+      ];
+    } else {
+      const hasLegacyQuranSplit =
+        (saved.quranAdayegi ?? 0) + (saved.quranRawanee ?? 0) + (saved.quranLehja ?? 0) > 0 ||
+        quranMax === 100;
+
+      examBreakdown = hasLegacyQuranSplit
+        ? [
+            {
+              subjectId: `saved-adayegi-${saved.id}`,
+              subjectName: 'Quran & Qaida — Adayegi',
+              groupId: 'quran',
+              maxMarks: 50,
+              obtainedMarks: round2(saved.quranAdayegi),
+              isAbsent: false,
+              remarks: lookupRemark('qf-adayegi', 'adayegi'),
+            },
+            {
+              subjectId: `saved-rawanee-${saved.id}`,
+              subjectName: 'Quran & Qaida — Rawanee',
+              groupId: 'quran',
+              maxMarks: 30,
+              obtainedMarks: round2(saved.quranRawanee),
+              isAbsent: false,
+              remarks: lookupRemark('qf-rawanee', 'rawanee'),
+            },
+            {
+              subjectId: `saved-lehja-${saved.id}`,
+              subjectName: 'Quran & Qaida — Lehja',
+              groupId: 'quran',
+              maxMarks: 20,
+              obtainedMarks: round2(saved.quranLehja),
+              isAbsent: false,
+              remarks: lookupRemark('qf-lehja', 'lehja'),
+            },
+            {
+              subjectId: `saved-deeniyaat-${saved.id}`,
+              subjectName: 'Deeniyaat',
+              groupId: 'deeniyaat',
+              maxMarks: deeniyaatMax,
+              obtainedMarks: deeniyaatObtained,
+              isAbsent: false,
+              remarks: lookupRemark('df-deeniyaat', 'deeniyaat'),
+            },
+          ]
+        : [
+            {
+              subjectId: `saved-quran-${saved.id}`,
+              subjectName: 'Quran & Qaida',
+              groupId: 'quran',
+              maxMarks: quranMax,
+              obtainedMarks: quranObtained,
+              isAbsent: false,
+              remarks: lookupRemark('quran_subtotal', 'quran'),
+            },
+            {
+              subjectId: `saved-deeniyaat-${saved.id}`,
+              subjectName: 'Deeniyaat',
+              groupId: 'deeniyaat',
+              maxMarks: deeniyaatMax,
+              obtainedMarks: deeniyaatObtained,
+              isAbsent: false,
+              remarks: lookupRemark('df-deeniyaat', 'deeniyaat'),
+            },
+          ];
+    }
 
     const grandTotal = round2(saved.grandObtained ?? examObtained + attObtained);
     const grandMaxMarks = round2(saved.grandMax || examMaxMarks + attMaxMarks);
@@ -1015,10 +1098,12 @@ export function calculateCombinedExamsSummary(
 
 export interface StudentDeleteGuardResult {
   canHardDelete: boolean;
+  hasLinkedRecords: boolean;
   feePaymentCount: number;
   examResultCount: number;
   legacyMarkCount: number;
   attendanceCount: number;
+  classHistoryCount: number;
   totalLinked: number;
   reason: string | null;
 }
@@ -1029,20 +1114,24 @@ export function getStudentDeleteGuard(params: {
   examResults: readonly { studentId: string }[];
   studentMarks: readonly { studentId: string }[];
   attendanceRecords: readonly { studentId: string }[];
+  classHistory?: readonly { studentId: string }[];
 }): StudentDeleteGuardResult {
   const feePaymentCount = params.feePayments.filter((p) => p.studentId === params.studentId).length;
   const examResultCount = params.examResults.filter((e) => e.studentId === params.studentId).length;
   const legacyMarkCount = params.studentMarks.filter((m) => m.studentId === params.studentId).length;
   const attendanceCount = params.attendanceRecords.filter((a) => a.studentId === params.studentId).length;
-  const totalLinked = feePaymentCount + examResultCount + legacyMarkCount + attendanceCount;
+  const classHistoryCount = (params.classHistory ?? []).filter((h) => h.studentId === params.studentId).length;
+  const totalLinked = feePaymentCount + examResultCount + legacyMarkCount + attendanceCount + classHistoryCount;
 
   if (totalLinked === 0) {
     return {
       canHardDelete: true,
+      hasLinkedRecords: false,
       feePaymentCount,
       examResultCount,
       legacyMarkCount,
       attendanceCount,
+      classHistoryCount,
       totalLinked,
       reason: null,
     };
@@ -1053,16 +1142,422 @@ export function getStudentDeleteGuard(params: {
   if (feePaymentCount > 0) parts.push(`${feePaymentCount} fee payment${feePaymentCount === 1 ? '' : 's'}`);
   if (legacyMarkCount > 0) parts.push(`${legacyMarkCount} subject mark${legacyMarkCount === 1 ? '' : 's'}`);
   if (attendanceCount > 0) parts.push(`${attendanceCount} attendance record${attendanceCount === 1 ? '' : 's'}`);
+  if (classHistoryCount > 0) parts.push(`${classHistoryCount} class transfer${classHistoryCount === 1 ? '' : 's'}`);
 
   return {
     canHardDelete: false,
+    hasLinkedRecords: true,
     feePaymentCount,
     examResultCount,
     legacyMarkCount,
     attendanceCount,
+    classHistoryCount,
     totalLinked,
     reason: `Hard delete blocked to preserve history (${parts.join(' • ')}). Archive the student instead.`,
   };
+}
+
+export interface ClassDeleteGuardResult {
+  canHardDelete: boolean;
+  hasLinkedRecords: boolean;
+  activeStudentCount: number;
+  archivedStudentCount: number;
+  totalStudentCount: number;
+  examResultCount: number;
+  subjectCount: number;
+  examGroupCount: number;
+  classHistoryCount: number;
+  totalLinked: number;
+  reason: string | null;
+}
+
+export function getClassDeleteGuard(params: {
+  classId: string;
+  students: readonly Pick<Student, 'id' | 'classId' | 'status' | 'archived' | 'isArchived' | 'archivedAt' | 'deletedAt'>[];
+  examResults: readonly { classId?: string | null }[];
+  subjects?: readonly { classId?: string | null }[];
+  examinationGroups?: readonly { classId?: string | null }[];
+  classHistory?: readonly { fromClassId: string; toClassId: string }[];
+}): ClassDeleteGuardResult {
+  const matchedStudents = params.students.filter((s) => s.classId === params.classId);
+  const activeStudentCount = matchedStudents.filter((s) => isActiveRosterStudent(s)).length;
+  const archivedStudentCount = matchedStudents.length - activeStudentCount;
+  const totalStudentCount = matchedStudents.length;
+  const examResultCount = params.examResults.filter((e) => e.classId === params.classId).length;
+  const subjectCount = (params.subjects ?? []).filter((sub) => sub.classId === params.classId).length;
+  const examGroupCount = (params.examinationGroups ?? []).filter((g) => g.classId === params.classId).length;
+  const classHistoryCount = (params.classHistory ?? []).filter(
+    (h) => h.fromClassId === params.classId || h.toClassId === params.classId
+  ).length;
+  const totalLinked =
+    totalStudentCount + examResultCount + subjectCount + examGroupCount + classHistoryCount;
+
+  if (totalLinked === 0) {
+    return {
+      canHardDelete: true,
+      hasLinkedRecords: false,
+      activeStudentCount,
+      archivedStudentCount,
+      totalStudentCount,
+      examResultCount,
+      subjectCount,
+      examGroupCount,
+      classHistoryCount,
+      totalLinked,
+      reason: null,
+    };
+  }
+
+  const parts: string[] = [];
+  if (activeStudentCount > 0) parts.push(`${activeStudentCount} active student${activeStudentCount === 1 ? '' : 's'}`);
+  if (archivedStudentCount > 0) parts.push(`${archivedStudentCount} archived/inactive student${archivedStudentCount === 1 ? '' : 's'}`);
+  if (examResultCount > 0) parts.push(`${examResultCount} exam result${examResultCount === 1 ? '' : 's'}`);
+  if (subjectCount > 0) parts.push(`${subjectCount} subject${subjectCount === 1 ? '' : 's'}`);
+  if (examGroupCount > 0) parts.push(`${examGroupCount} exam group${examGroupCount === 1 ? '' : 's'}`);
+  if (classHistoryCount > 0) parts.push(`${classHistoryCount} class transfer record${classHistoryCount === 1 ? '' : 's'}`);
+
+  return {
+    canHardDelete: false,
+    hasLinkedRecords: true,
+    activeStudentCount,
+    archivedStudentCount,
+    totalStudentCount,
+    examResultCount,
+    subjectCount,
+    examGroupCount,
+    classHistoryCount,
+    totalLinked,
+    reason: `Class has linked records (${parts.join(' • ')}). Archive this class or reassign students first.`,
+  };
+}
+
+/**
+ * Pre-suggests the next logical class when opening the Transfer modal using natural class order.
+ * Prefers moving forward (next class), and falls back cleanly to the immediate previous class when at the top.
+ */
+export function suggestNextClassForTransfer(
+  currentClassId: string,
+  activeClasses: readonly MaktabClass[]
+): string {
+  const ordered = sortClassesNaturally(activeClasses.filter((c) => !c.isArchived));
+  if (ordered.length === 0) return '';
+  const idx = ordered.findIndex((c) => c.id === currentClassId);
+  if (idx >= 0 && idx + 1 < ordered.length) {
+    return ordered[idx + 1].id;
+  }
+  if (idx > 0) {
+    return ordered[idx - 1].id;
+  }
+  const fallback = ordered.find((c) => c.id !== currentClassId);
+  return fallback?.id ?? '';
+}
+
+/**
+ * Suggests the next available roll number in the destination class & session.
+ */
+export function suggestNextRollNumber(
+  targetClassId: string,
+  targetSessionId: string,
+  students: readonly Student[]
+): string {
+  const roster = students.filter(
+    (s) => s.classId === targetClassId && s.sessionId === targetSessionId && isActiveRosterStudent(s)
+  );
+  let maxNumeric = 0;
+  for (const st of roster) {
+    const num = Number.parseInt(String(st.rollNumber).replace(/[^\d]/g, ''), 10);
+    if (Number.isFinite(num) && num > maxNumeric) maxNumeric = num;
+  }
+  return String(Math.max(roster.length, maxNumeric) + 1);
+}
+
+export interface TransferRollResolution {
+  suggestedRoll: string;
+  keptCurrentRoll: boolean;
+  occupiedByActiveStudentName: string | null;
+  nextFreeRoll: string;
+  targetDirection: 'forward' | 'back' | 'switch';
+}
+
+/**
+ * Checks whether a roll number collides with another ACTIVE student in the target class & session.
+ * Archived, inactive, transferred, and suspended students never cause collisions.
+ */
+export function findActiveRollConflict(params: {
+  rollNumber: string;
+  targetClassId: string;
+  targetSessionId: string;
+  excludeStudentId: string;
+  students: readonly Student[];
+  maktabId?: string | null;
+}): Student | undefined {
+  const normalized = params.rollNumber.trim().toLowerCase();
+  if (!normalized) return undefined;
+  return params.students.find(
+    (s) =>
+      s.id !== params.excludeStudentId &&
+      s.sessionId === params.targetSessionId &&
+      s.classId === params.targetClassId &&
+      (!params.maktabId || !s.maktabId || s.maktabId === params.maktabId) &&
+      isActiveRosterStudent(s) &&
+      s.rollNumber.trim().toLowerCase() === normalized
+  );
+}
+
+/**
+ * Smart roll resolution for bidirectional class transfers:
+ * - Keeps the student's current roll number if no active student holds it in the target class.
+ * - Otherwise auto-suggests the lowest available numeric roll number and names the active holder.
+ */
+export function resolveTransferRollSuggestion(params: {
+  student: Pick<Student, 'id' | 'rollNumber' | 'classId' | 'maktabId'>;
+  targetClassId: string;
+  targetSessionId: string;
+  students: readonly Student[];
+  activeClasses?: readonly MaktabClass[];
+}): TransferRollResolution {
+  const { student, targetClassId, targetSessionId, students, activeClasses = [] } = params;
+  const activeInTarget = students.filter(
+    (s) =>
+      s.id !== student.id &&
+      s.sessionId === targetSessionId &&
+      s.classId === targetClassId &&
+      (!student.maktabId || !s.maktabId || s.maktabId === student.maktabId) &&
+      isActiveRosterStudent(s)
+  );
+
+  const takenLower = new Set(activeInTarget.map((s) => s.rollNumber.trim().toLowerCase()));
+  const usedNumeric = new Set<number>();
+  for (const s of activeInTarget) {
+    const trimmed = s.rollNumber.trim();
+    if (/^\d+$/.test(trimmed)) {
+      usedNumeric.add(Number.parseInt(trimmed, 10));
+    }
+  }
+  let nextNum = 1;
+  while (usedNumeric.has(nextNum) || takenLower.has(String(nextNum))) {
+    nextNum += 1;
+  }
+  const nextFreeRoll = String(nextNum);
+
+  const currentTrimmed = student.rollNumber.trim();
+  const holderOfCurrent = currentTrimmed
+    ? activeInTarget.find((s) => s.rollNumber.trim().toLowerCase() === currentTrimmed.toLowerCase())
+    : undefined;
+
+  const keptCurrentRoll = Boolean(currentTrimmed && !holderOfCurrent);
+  const suggestedRoll = keptCurrentRoll ? currentTrimmed : nextFreeRoll;
+
+  let targetDirection: 'forward' | 'back' | 'switch' = 'switch';
+  if (activeClasses.length > 0) {
+    const ordered = sortClassesNaturally(activeClasses.filter((c) => !isClassArchived(c)));
+    const curIdx = ordered.findIndex((c) => c.id === student.classId);
+    const nextIdx = ordered.findIndex((c) => c.id === targetClassId);
+    if (curIdx >= 0 && nextIdx >= 0) {
+      targetDirection = nextIdx > curIdx ? 'forward' : nextIdx < curIdx ? 'back' : 'switch';
+    }
+  }
+
+  return {
+    suggestedRoll,
+    keptCurrentRoll,
+    occupiedByActiveStudentName: holderOfCurrent?.fullName ?? null,
+    nextFreeRoll,
+    targetDirection,
+  };
+}
+
+/**
+ * Infers Promotion vs Demotion based on natural class ordering:
+ * - targetIndex < sourceIndex -> 'demoted'
+ * - targetIndex > sourceIndex, equal, or unknown -> 'promoted'
+ */
+export function inferTransferTypeForTargetClass(
+  currentClassId: string,
+  targetClassId: string,
+  activeClasses: readonly MaktabClass[]
+): TransferType {
+  if (!currentClassId || !targetClassId || currentClassId === targetClassId) return 'promoted';
+  const ordered = sortClassesNaturally(activeClasses.filter((c) => !isClassArchived(c)));
+  const sourceIdx = ordered.findIndex((c) => c.id === currentClassId);
+  const targetIdx = ordered.findIndex((c) => c.id === targetClassId);
+  if (sourceIdx >= 0 && targetIdx >= 0 && targetIdx < sourceIdx) {
+    return 'demoted';
+  }
+  return 'promoted';
+}
+
+/**
+ * Returns the student's most recent class transfer entry cleanly without mutating input.
+ */
+export function getLatestStudentTransferEntry(
+  studentId: string,
+  classHistory?: readonly StudentClassHistory[]
+): StudentClassHistory | null {
+  if (!classHistory || classHistory.length === 0) return null;
+  const matches = classHistory.filter((h) => h.studentId === studentId);
+  if (matches.length === 0) return null;
+  matches.sort((a, b) => {
+    const byDate = (b.transferDate || '').localeCompare(a.transferDate || '');
+    if (byDate !== 0) return byDate;
+    return (b.createdAt || '').localeCompare(a.createdAt || '');
+  });
+  return matches[0] ?? null;
+}
+
+/**
+ * Demotion-only "Transferred" tag rule:
+ * Returns true ONLY if the latest transfer was explicitly a demotion ('demoted').
+ * Any subsequent promotion clears the tag automatically.
+ */
+export function isStudentTaggedTransferred(
+  studentId: string,
+  classHistory?: readonly StudentClassHistory[]
+): boolean {
+  const latest = getLatestStudentTransferEntry(studentId, classHistory);
+  return Boolean(latest && latest.transferType === 'demoted');
+}
+
+export interface RestoreRollResolution {
+  canKeepOriginalRoll: boolean;
+  resolvedRollNumber: string;
+  conflictHolderName: string | null;
+}
+
+/**
+ * Checks whether an archived/inactive student can keep their original roll number on restore.
+ * If another active student in the same (maktabId, sessionId, classId) now holds it,
+ * keeps the active student's roll untouched and resolves the next free positive roll number.
+ */
+export function resolveRestoreRollNumber(params: {
+  student: Pick<Student, 'id' | 'rollNumber' | 'classId' | 'sessionId' | 'maktabId'>;
+  students: readonly Student[];
+  targetClassId?: string;
+  targetRollNumber?: string;
+}): RestoreRollResolution {
+  const classId = params.targetClassId || params.student.classId;
+  const desiredRoll = (params.targetRollNumber ?? params.student.rollNumber).trim();
+  const conflict = desiredRoll
+    ? findActiveRollConflict({
+        rollNumber: desiredRoll,
+        targetClassId: classId,
+        targetSessionId: params.student.sessionId,
+        excludeStudentId: params.student.id,
+        students: params.students,
+        maktabId: params.student.maktabId,
+      })
+    : undefined;
+
+  if (!conflict && desiredRoll) {
+    return {
+      canKeepOriginalRoll: true,
+      resolvedRollNumber: desiredRoll,
+      conflictHolderName: null,
+    };
+  }
+
+  const activeInClass = params.students.filter(
+    (s) =>
+      s.id !== params.student.id &&
+      s.sessionId === params.student.sessionId &&
+      s.classId === classId &&
+      (!params.student.maktabId || !s.maktabId || s.maktabId === params.student.maktabId) &&
+      isActiveRosterStudent(s)
+  );
+  const takenLower = new Set(activeInClass.map((s) => s.rollNumber.trim().toLowerCase()));
+  const usedNumeric = new Set<number>();
+  for (const s of activeInClass) {
+    const trimmed = s.rollNumber.trim();
+    if (/^\d+$/.test(trimmed)) usedNumeric.add(Number.parseInt(trimmed, 10));
+  }
+  let nextNum = 1;
+  while (usedNumeric.has(nextNum) || takenLower.has(String(nextNum))) {
+    nextNum += 1;
+  }
+
+  return {
+    canKeepOriginalRoll: false,
+    resolvedRollNumber: String(nextNum),
+    conflictHolderName: conflict?.fullName ?? null,
+  };
+}
+
+/**
+ * Builds an immutable class transfer history snapshot capturing the student's outgoing class,
+ * session, transfer type ('promoted' | 'demoted'), previous roll number, and summary of marks earned.
+ */
+export function buildTransferClassHistoryEntry(params: {
+  id?: string;
+  maktabId?: string | null;
+  student: Student;
+  fromClassName: string;
+  toClassId: string;
+  toClassName: string;
+  sessionName: string;
+  toSessionId?: string | null;
+  toSessionName?: string | null;
+  newRollNumber: string;
+  transferDate: string;
+  transferType?: TransferType;
+  reason?: string;
+  examResults: readonly SavedExamResultRecord[];
+  createdAt?: string;
+}): StudentClassHistory {
+  const { student, examResults } = params;
+  const outgoingExams = examResults.filter(
+    (er) =>
+      er.studentId === student.id &&
+      er.sessionId === student.sessionId &&
+      (!er.classId || er.classId === student.classId)
+  );
+  const summary = calculateCombinedExamsSummary(outgoingExams);
+
+  return {
+    id: params.id ?? generateId(),
+    maktabId: params.maktabId ?? student.maktabId ?? null,
+    studentId: student.id,
+    fromClassId: student.classId,
+    fromClassName: params.fromClassName,
+    toClassId: params.toClassId,
+    toClassName: params.toClassName,
+    sessionId: student.sessionId,
+    sessionName: params.sessionName,
+    toSessionId: params.toSessionId ?? student.sessionId,
+    toSessionName: params.toSessionName ?? params.sessionName,
+    previousRollNumber: student.rollNumber,
+    newRollNumber: params.newRollNumber.trim(),
+    transferDate: params.transferDate || new Date().toISOString().slice(0, 10),
+    transferType: params.transferType ?? 'promoted',
+    reason: params.reason?.trim() || null,
+    marksSummary: {
+      examCount: summary.examCount,
+      combinedObtained: summary.combinedObtained,
+      combinedMax: summary.combinedMax,
+      combinedPercentage: summary.combinedPercentage,
+    },
+    createdAt: params.createdAt ?? new Date().toISOString(),
+  };
+}
+
+/**
+ * Returns saved exam records belonging strictly to a past Class History entry.
+ */
+export function getHistoryEntryExams(
+  entry: Pick<StudentClassHistory, 'studentId' | 'fromClassId' | 'sessionId'>,
+  examResults: readonly SavedExamResultRecord[]
+): SavedExamResultRecord[] {
+  return examResults
+    .filter(
+      (er) =>
+        er.studentId === entry.studentId &&
+        er.sessionId === entry.sessionId &&
+        er.classId === entry.fromClassId
+    )
+    .sort((a, b) => {
+      const byDate = b.examDate.localeCompare(a.examDate);
+      if (byDate !== 0) return byDate;
+      return (b.updatedAt || '').localeCompare(a.updatedAt || '');
+    });
 }
 
 // -----------------------------------------------------------------------------
@@ -1185,4 +1680,55 @@ export function computeSuperAdminRollup(params: {
     totalDues: round2(totalDues),
     byMaktabId,
   };
+}
+
+export type ResultRowKind =
+  | 'quran_component'
+  | 'quran_subtotal'
+  | 'deeniyaat'
+  | 'attendance'
+  | 'grand_total'
+  | 'other_subject';
+
+export interface ScopedResultStatusBadge {
+  showBadge: boolean;
+  tone?: 'green' | 'red' | 'amber' | 'navy';
+  statusKey?: 'passed' | 'failed' | 'pending' | 'grade';
+}
+
+/**
+ * Enforces Result Card badge scoping:
+ * - Passed/Failed badges render ONLY on 'quran_subtotal' and 'deeniyaat'
+ * - Never shows Passed on sub-components (Adayegi, Rawanee, Lehja) or Attendance
+ * - Grand Total renders the Grade badge
+ */
+export function resolveScopedResultRowBadge(params: {
+  rowKind: ResultRowKind;
+  obtainedMarks?: number | null;
+  maxMarks?: number;
+  passingPercentage?: number;
+  grade?: string;
+}): ScopedResultStatusBadge {
+  const { rowKind, obtainedMarks, maxMarks = 100, passingPercentage = 33, grade } = params;
+
+  if (rowKind === 'grand_total') {
+    return {
+      showBadge: Boolean(grade),
+      tone: 'navy',
+      statusKey: 'grade',
+    };
+  }
+
+  if (rowKind !== 'quran_subtotal' && rowKind !== 'deeniyaat') {
+    return { showBadge: false };
+  }
+
+  if (obtainedMarks === null || obtainedMarks === undefined || maxMarks <= 0) {
+    return { showBadge: true, tone: 'amber', statusKey: 'pending' };
+  }
+
+  const pct = (obtainedMarks / maxMarks) * 100;
+  return pct >= passingPercentage
+    ? { showBadge: true, tone: 'green', statusKey: 'passed' }
+    : { showBadge: true, tone: 'red', statusKey: 'failed' };
 }

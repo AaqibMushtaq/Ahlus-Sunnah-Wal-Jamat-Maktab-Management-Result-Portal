@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { usePortal } from '@/context/PortalContext';
 import { Badge } from '@/components/ui/Badge';
-import { getSupabaseClient, isSupabaseConfigured, supabaseEnvStatus } from '@/lib/supabase';
+import { getSupabaseClient, isSupabaseConfigured } from '@/lib/supabase';
 import { changeOwnPasswordSupabase } from '@/lib/supabaseService';
 import { downloadFile, formatDate } from '@/lib/utils';
 import type { RankingBasis, TieStrategy } from '@/types/database';
@@ -23,6 +23,7 @@ export const SettingsPage: React.FC = () => {
   const {
     db,
     currentSession,
+    scopedSessions,
     isSuperAdmin,
     activeMaktabId,
     activeMaktab,
@@ -219,44 +220,6 @@ export const SettingsPage: React.FC = () => {
 
       {tab === 'general' && (
         <div className="space-y-5">
-          {/* Compact Supabase Connection Diagnostics (booleans only, never secrets) */}
-          <div className="card p-5 space-y-3 border-gold-300/70">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-extrabold text-navy-900">Supabase Connection Diagnostics</h3>
-                <p className="text-xs text-navy-500">
-                  Restart <code className="font-mono bg-cream-100 px-1 rounded">npm run dev</code> after updating <code className="font-mono bg-cream-100 px-1 rounded">.env</code>.
-                </p>
-              </div>
-              <Badge variant={supabaseEnvStatus.isConfigured ? 'green' : supabaseEnvStatus.configError ? 'red' : 'gold'}>
-                {supabaseEnvStatus.isConfigured ? 'Supabase Live Mode' : supabaseEnvStatus.configError ? 'Config Error' : 'Local Demo Mode'}
-              </Badge>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-              <div className="rounded-lg border border-cream-200 bg-cream-50 px-3 py-2 flex items-center justify-between">
-                <span className="font-mono text-navy-700">VITE_SUPABASE_URL</span>
-                <Badge variant={supabaseEnvStatus.hasUrl ? 'green' : 'slate'}>{supabaseEnvStatus.hasUrl ? 'Set' : 'Missing'}</Badge>
-              </div>
-              <div className="rounded-lg border border-cream-200 bg-cream-50 px-3 py-2 flex items-center justify-between">
-                <span className="font-mono text-navy-700">VITE_SUPABASE_ANON_KEY</span>
-                <Badge variant={supabaseEnvStatus.hasAnonKeyVar ? 'green' : supabaseEnvStatus.hasPublishableKeyVar ? 'navy' : 'slate'}>
-                  {supabaseEnvStatus.hasAnonKeyVar
-                    ? 'Set'
-                    : supabaseEnvStatus.hasPublishableKeyVar
-                      ? 'Optional'
-                      : 'Missing'}
-                </Badge>
-              </div>
-              <div className="rounded-lg border border-cream-200 bg-cream-50 px-3 py-2 flex items-center justify-between">
-                <span className="font-mono text-navy-700">VITE_SUPABASE_PUBLISHABLE_KEY</span>
-                <Badge variant={supabaseEnvStatus.hasPublishableKeyVar ? 'green' : 'slate'}>{supabaseEnvStatus.hasPublishableKeyVar ? 'Set' : 'Missing'}</Badge>
-              </div>
-            </div>
-            {supabaseEnvStatus.configError && (
-              <p className="text-xs font-semibold text-red-700">{supabaseEnvStatus.configError}</p>
-            )}
-          </div>
-
           <form onSubmit={handleSaveGeneral} className="card p-6 space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
@@ -403,25 +366,31 @@ export const SettingsPage: React.FC = () => {
               <p className="text-xs text-navy-500">Previous session records are never overwritten when creating a new session.</p>
             </div>
             <div className="divide-y divide-cream-200">
-              {db.sessions.map((s) => (
-                <div key={s.id} className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <p className="font-bold text-navy-900 flex items-center gap-2">
-                      {s.name}
-                      {s.isCurrent && <Badge variant="green">Active</Badge>}
-                      {s.status === 'archived' && <Badge variant="slate">Archived</Badge>}
-                    </p>
-                    <p className="text-xs text-navy-500">
-                      {formatDate(s.startDate)} → {formatDate(s.endDate)} • Exam Max: {s.examMaxMarks} • Att Max: {s.attendanceMaxMarks}
-                    </p>
-                  </div>
-                  {!s.isCurrent && (
-                    <button onClick={() => setCurrentSession(s.id)} className="btn-secondary py-1.5 text-xs">
-                      Set Active
-                    </button>
-                  )}
+              {(activeMaktabId ? scopedSessions : db.sessions).length === 0 ? (
+                <div className="px-5 py-6 text-center text-xs text-navy-500">
+                  No academic sessions configured for this Maktab yet. Create one below.
                 </div>
-              ))}
+              ) : (
+                (activeMaktabId ? scopedSessions : db.sessions).map((s) => (
+                  <div key={s.id} className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="font-bold text-navy-900 flex items-center gap-2">
+                        {s.name}
+                        {s.isCurrent && <Badge variant="green">Active</Badge>}
+                        {s.status === 'archived' && <Badge variant="slate">Archived</Badge>}
+                      </p>
+                      <p className="text-xs text-navy-500">
+                        {formatDate(s.startDate)} → {formatDate(s.endDate)} • Exam Max: {s.examMaxMarks} • Att Max: {s.attendanceMaxMarks}
+                      </p>
+                    </div>
+                    {!s.isCurrent && (
+                      <button onClick={() => setCurrentSession(s.id)} className="btn-secondary py-1.5 text-xs">
+                        Set Active
+                      </button>
+                    )}
+                  </div>
+                ))
+              )}
             </div>
           </div>
 

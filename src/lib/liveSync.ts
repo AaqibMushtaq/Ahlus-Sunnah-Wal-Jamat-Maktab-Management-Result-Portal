@@ -9,23 +9,37 @@ import type {
   FeeWaiver,
   MaktabClass,
   PortalDatabase,
+  SavedExamFieldTemplate,
+  SavedExamResultRecord,
   Student,
+  StudentClassHistory,
   StudentMark,
   Subject,
 } from '@/types/database';
 import {
+  batchUpsertSavedExamResultsSupabase,
   dataUrlToFile,
+  deleteClassSupabase,
+  deleteExamResultSupabase,
+  deleteStudentSupabase,
   fetchServerMeritRankings,
   insertAuditLogSupabase,
   insertFeePaymentSupabase,
   insertFeeWaiverSupabase,
+  insertStudentClassHistorySupabase,
+  permanentlyDeleteStudentCascadeSupabase,
+  publishExamResultSupabase,
+  reassignClassDependenciesSupabase,
+  removeStudentPhotoStorageSupabase,
   revokeFeeWaiverSupabase,
   saveSettingsSupabase,
   uploadStudentPhotoToSupabase,
   upsertAttendancePeriodSupabase,
   upsertAttendanceRecordSupabase,
   upsertClassSupabase,
+  upsertExamFieldTemplateSupabase,
   upsertFeeAccountSupabase,
+  upsertSavedExamResultRecordSupabase,
   upsertSessionSupabase,
   upsertStudentMarkSupabase,
   upsertStudentSupabase,
@@ -61,6 +75,7 @@ async function runWriteWithAudit(
     refreshRankingsSessionId?: string;
     refreshRankingsClassId?: string;
     client?: SupabaseClient;
+    maktabId?: string | null;
   } = {}
 ): Promise<SyncResult> {
   const res = await writeFn();
@@ -75,7 +90,8 @@ async function runWriteWithAudit(
       options.audit.entityType,
       options.audit.entityId,
       options.audit.details,
-      options.client
+      options.client,
+      options.maktabId
     );
     if (!auditRes.ok) {
       auditWarning = `Audit log failed: ${auditRes.error}`;
@@ -106,19 +122,83 @@ export const liveSync = {
     runWriteWithAudit(() => saveSettingsSupabase(settings, client, maktabId), {
       audit: { action: 'UPDATE_SETTINGS', entityType: 'settings', entityId: settings.id },
       client,
+      maktabId,
     }),
 
   upsertSession: (session: AcademicSession, action: string, client?: SupabaseClient, maktabId?: string | null) =>
     runWriteWithAudit(() => upsertSessionSupabase(session, client, maktabId), {
       audit: { action, entityType: 'academic_session', entityId: session.id, details: { name: session.name } },
       client,
+      maktabId,
     }),
 
   upsertClass: (cls: MaktabClass, action: string, client?: SupabaseClient, maktabId?: string | null) =>
     runWriteWithAudit(() => upsertClassSupabase(cls, client, maktabId), {
       audit: { action, entityType: 'class', entityId: cls.id, details: { name: cls.name, code: cls.code, maktabId } },
       client,
+      maktabId,
     }),
+
+  deleteClass: async (
+    cls: Pick<MaktabClass, 'id' | 'name' | 'code'>,
+    client?: SupabaseClient,
+    maktabId?: string | null,
+    options?: {
+      reassignToClassId?: string | null;
+      reassignedStudents?: Student[];
+      reassignedSubjects?: Subject[];
+      reassignedExamResults?: SavedExamResultRecord[];
+    }
+  ): Promise<SyncResult> => {
+    if (options?.reassignToClassId) {
+      const rpcRes = await reassignClassDependenciesSupabase(
+        cls.id,
+        options.reassignToClassId,
+        client,
+        maktabId
+      );
+      if (!rpcRes.ok) {
+        if (!rpcRes.missingRpc) {
+          return { ok: false, error: rpcRes.error || 'Could not reassign linked class records.' };
+        }
+        // Fallback for unit-test mocks or DBs before migration 015 RPC
+        for (const st of options.reassignedStudents ?? []) {
+          const stRes = await upsertStudentSupabase(st, client, maktabId);
+          if (!stRes.ok) {
+            return { ok: false, error: `Could not reassign student "${st.fullName}": ${stRes.error}` };
+          }
+        }
+        for (const sub of options.reassignedSubjects ?? []) {
+          const subRes = await upsertSubjectSupabase(sub, client, maktabId);
+          if (!subRes.ok) {
+            return { ok: false, error: `Could not reassign subject "${sub.name}": ${subRes.error}` };
+          }
+        }
+        for (const ex of options.reassignedExamResults ?? []) {
+          const exRes = await upsertSavedExamResultRecordSupabase(ex, maktabId || '', client);
+          if (!exRes.ok) {
+            return { ok: false, error: `Could not reassign exam result: ${exRes.error}` };
+          }
+        }
+      }
+    }
+
+    return runWriteWithAudit(() => deleteClassSupabase(cls.id, client, maktabId), {
+      audit: {
+        action: 'CLASS_DELETED',
+        entityType: 'class',
+        entityId: cls.id,
+        details: {
+          deletedClassName: cls.name,
+          code: cls.code,
+          reassignToClassId: options?.reassignToClassId ?? null,
+          reassignedStudentsCount: (options?.reassignedStudents ?? []).length,
+        },
+      },
+      client,
+      maktabId,
+    });
+  },
 
   upsertStudent: async (
     student: Student,
@@ -151,58 +231,164 @@ export const liveSync = {
       action,
       'student',
       student.id,
-      { name: student.fullName, code: student.studentCode },
-      client
+      { name: student.fullName, code: student.studentCode, status: student.status },
+      client,
+      maktabId
     );
+    let warning = auditRes.ok ? undefined : `Audit log failed: ${auditRes.error}`;
+    if (
+      (action === 'STUDENT_ARCHIVED' || action === 'STUDENT_RESTORED' || action === 'TRANSFER_STUDENT') &&
+      student.sessionId
+    ) {
+      const rankRes = await fetchServerMeritRankings(student.sessionId, undefined, client);
+      if (!rankRes.ok) {
+        warning = warning
+          ? `${warning}; Rankings refresh failed: ${rankRes.error}`
+          : `Rankings refresh failed: ${rankRes.error}`;
+      }
+    }
     return {
       ok: true,
       data: { photoStoragePath },
-      auditWarning: auditRes.ok ? undefined : `Audit log failed: ${auditRes.error}`,
+      auditWarning: warning,
     };
   },
 
-  upsertAttendancePeriod: (period: AttendancePeriod, action: string, client?: SupabaseClient) =>
-    runWriteWithAudit(() => upsertAttendancePeriodSupabase(period, client), {
+  transferStudent: async (
+    updatedStudent: Student,
+    historyEntry: StudentClassHistory,
+    client?: SupabaseClient,
+    maktabId?: string | null
+  ): Promise<SyncResult> => {
+    const targetMaktabId = maktabId ?? updatedStudent.maktabId ?? null;
+    const histRes = await insertStudentClassHistorySupabase(historyEntry, client, targetMaktabId);
+    if (!histRes.ok) {
+      return { ok: false, error: histRes.error || 'Could not record class transfer history.' };
+    }
+
+    const stRes = await upsertStudentSupabase(updatedStudent, client, targetMaktabId);
+    if (!stRes.ok) {
+      return { ok: false, error: stRes.error || 'Could not update student class.' };
+    }
+
+    const auditRes = await insertAuditLogSupabase(
+      'STUDENT_CLASS_TRANSFERRED',
+      'student',
+      updatedStudent.id,
+      {
+        studentName: updatedStudent.fullName,
+        studentCode: updatedStudent.studentCode,
+        fromClassId: historyEntry.fromClassId,
+        fromClassName: historyEntry.fromClassName,
+        toClassId: historyEntry.toClassId,
+        toClassName: historyEntry.toClassName,
+        sessionId: historyEntry.sessionId,
+        toSessionId: historyEntry.toSessionId,
+        previousRollNumber: historyEntry.previousRollNumber,
+        newRollNumber: updatedStudent.rollNumber,
+        transferDate: historyEntry.transferDate,
+        transferType: historyEntry.transferType ?? 'promoted',
+        reason: historyEntry.reason,
+      },
+      client,
+      targetMaktabId
+    );
+    let warning = auditRes.ok ? undefined : `Audit log failed: ${auditRes.error}`;
+
+    const sessionIds = Array.from(
+      new Set([historyEntry.sessionId, updatedStudent.sessionId].filter(Boolean))
+    );
+    for (const sid of sessionIds) {
+      const rankRes = await fetchServerMeritRankings(sid, undefined, client);
+      if (!rankRes.ok && !warning) {
+        warning = `Rankings refresh failed: ${rankRes.error}`;
+      }
+    }
+
+    return { ok: true, auditWarning: warning };
+  },
+
+  deleteStudent: async (
+    student: Pick<Student, 'id' | 'sessionId' | 'fullName' | 'studentCode' | 'photoStoragePath'>,
+    client?: SupabaseClient,
+    maktabId?: string | null,
+    options?: { force?: boolean }
+  ): Promise<SyncResult> => {
+    if (options?.force) {
+      await removeStudentPhotoStorageSupabase(student.photoStoragePath, client);
+      const rpcRes = await permanentlyDeleteStudentCascadeSupabase(student.id, true, client);
+      if (!rpcRes.ok) return { ok: false, error: rpcRes.error };
+
+      let auditWarning: string | undefined;
+      if (student.sessionId) {
+        const rankRes = await fetchServerMeritRankings(student.sessionId, undefined, client);
+        if (!rankRes.ok) {
+          auditWarning = `Rankings refresh failed: ${rankRes.error}`;
+        }
+      }
+      return { ok: true, auditWarning };
+    }
+
+    return runWriteWithAudit(() => deleteStudentSupabase(student.id, client, maktabId), {
+      audit: {
+        action: 'STUDENT_DELETED',
+        entityType: 'student',
+        entityId: student.id,
+        details: { studentName: student.fullName, studentCode: student.studentCode },
+      },
+      refreshRankingsSessionId: student.sessionId,
+      client,
+      maktabId,
+    });
+  },
+
+  upsertAttendancePeriod: (period: AttendancePeriod, action: string, client?: SupabaseClient, maktabId?: string | null) =>
+    runWriteWithAudit(() => upsertAttendancePeriodSupabase(period, client, maktabId), {
       audit: { action, entityType: 'attendance_period', entityId: period.id, details: { label: period.label } },
       client,
+      maktabId,
     }),
 
-  upsertAttendanceRecord: (record: AttendanceRecord, client?: SupabaseClient) =>
-    runWriteWithAudit(() => upsertAttendanceRecordSupabase(record, client), {
+  upsertAttendanceRecord: (record: AttendanceRecord, client?: SupabaseClient, maktabId?: string | null) =>
+    runWriteWithAudit(() => upsertAttendanceRecordSupabase(record, client, maktabId), {
       refreshRankingsSessionId: record.sessionId,
       client,
+      maktabId,
     }),
 
-  upsertSubject: (subject: Subject, action: string, client?: SupabaseClient) =>
-    runWriteWithAudit(() => upsertSubjectSupabase(subject, client), {
+  upsertSubject: (subject: Subject, action: string, client?: SupabaseClient, maktabId?: string | null) =>
+    runWriteWithAudit(() => upsertSubjectSupabase(subject, client, maktabId), {
       audit: { action, entityType: 'subject', entityId: subject.id, details: { name: subject.name, maxMarks: subject.maxMarks } },
       client,
+      maktabId,
     }),
 
-  upsertStudentMark: (mark: StudentMark, client?: SupabaseClient) =>
-    runWriteWithAudit(() => upsertStudentMarkSupabase(mark, client), {
+  upsertStudentMark: (mark: StudentMark, client?: SupabaseClient, maktabId?: string | null) =>
+    runWriteWithAudit(() => upsertStudentMarkSupabase(mark, client, maktabId), {
       refreshRankingsSessionId: mark.sessionId,
       client,
+      maktabId,
     }),
 
-  upsertFeeAccount: (account: FeeAccount, client?: SupabaseClient) =>
-    runWriteWithAudit(() => upsertFeeAccountSupabase(account, client), {
+  upsertFeeAccount: (account: FeeAccount, client?: SupabaseClient, maktabId?: string | null) =>
+    runWriteWithAudit(() => upsertFeeAccountSupabase(account, client, maktabId), {
       audit: { action: 'UPDATE_APPLICABLE_FEE', entityType: 'fee_account', entityId: account.studentId, details: { totalApplicableFee: account.totalApplicableFee } },
       refreshRankingsSessionId: account.sessionId,
       client,
+      maktabId,
     }),
 
   /**
    * Append-only fee payment or reversal insert. Immediately re-fetches `v_class_merit_rankings`.
    */
-  insertFeePayment: (payment: FeePayment, ensureAccount?: FeeAccount, client?: SupabaseClient) =>
+  insertFeePayment: (payment: FeePayment, ensureAccount?: FeeAccount, client?: SupabaseClient, maktabId?: string | null) =>
     runWriteWithAudit(
       async () => {
         if (ensureAccount) {
-          const accRes = await upsertFeeAccountSupabase(ensureAccount, client);
+          const accRes = await upsertFeeAccountSupabase(ensureAccount, client, maktabId);
           if (!accRes.ok) return accRes;
         }
-        return insertFeePaymentSupabase(payment, client);
+        return insertFeePaymentSupabase(payment, client, maktabId);
       },
       {
         audit: {
@@ -213,30 +399,134 @@ export const liveSync = {
         },
         refreshRankingsSessionId: payment.sessionId,
         client,
+        maktabId,
       }
     ),
 
-  insertFeeWaiver: (waiver: FeeWaiver, ensureAccount?: FeeAccount, client?: SupabaseClient) =>
+  insertFeeWaiver: (waiver: FeeWaiver, ensureAccount?: FeeAccount, client?: SupabaseClient, maktabId?: string | null) =>
     runWriteWithAudit(
       async () => {
         if (ensureAccount) {
-          const accRes = await upsertFeeAccountSupabase(ensureAccount, client);
+          const accRes = await upsertFeeAccountSupabase(ensureAccount, client, maktabId);
           if (!accRes.ok) return accRes;
         }
-        return insertFeeWaiverSupabase(waiver, client);
+        return insertFeeWaiverSupabase(waiver, client, maktabId);
       },
       {
         audit: { action: 'APPROVE_FEE_WAIVER', entityType: 'fee_waiver', entityId: waiver.id, details: { studentId: waiver.studentId, amount: waiver.amount } },
         refreshRankingsSessionId: waiver.sessionId,
         client,
+        maktabId,
       }
     ),
 
-  revokeFeeWaiver: (waiverId: string, sessionId: string, client?: SupabaseClient) =>
+  revokeFeeWaiver: (waiverId: string, sessionId: string, client?: SupabaseClient, maktabId?: string | null) =>
     runWriteWithAudit(() => revokeFeeWaiverSupabase(waiverId, client), {
       audit: { action: 'REVOKE_FEE_WAIVER', entityType: 'fee_waiver', entityId: waiverId },
       refreshRankingsSessionId: sessionId,
       client,
+      maktabId,
+    }),
+
+  upsertSavedExamResult: (
+    record: SavedExamResultRecord,
+    client?: SupabaseClient,
+    maktabId?: string | null
+  ) =>
+    runWriteWithAudit(
+      () => upsertSavedExamResultRecordSupabase(record, maktabId || '', client),
+      {
+        audit: {
+          action: 'UPSERT_EXAM_RESULT',
+          entityType: 'exam_result',
+          entityId: record.id,
+          details: {
+            studentId: record.studentId,
+            examType: record.examType,
+            examStatus: record.examStatus,
+            grandObtained: record.grandObtained,
+          },
+        },
+        refreshRankingsSessionId: record.sessionId,
+        refreshRankingsClassId: record.classId,
+        client,
+        maktabId,
+      }
+    ),
+
+  batchUpsertSavedExamResults: async (
+    items: ReadonlyArray<{ record: SavedExamResultRecord; maktabId: string }>,
+    auditMaktabId?: string | null,
+    client?: SupabaseClient
+  ): Promise<SyncResult<{ savedCount: number }>> => {
+    const res = await batchUpsertSavedExamResultsSupabase(items, client);
+    if (!res.ok) {
+      return { ok: false, error: res.error || 'Batch exam save failed.' };
+    }
+
+    const firstMaktabId = auditMaktabId || items[0]?.maktabId || null;
+    const firstClassId = items[0]?.record.classId || null;
+    const firstExamType = items[0]?.record.examType || null;
+    let auditWarning: string | undefined;
+
+    const auditRes = await insertAuditLogSupabase(
+      'BATCH_UPSERT_EXAM_RESULTS',
+      'exam_result',
+      firstClassId,
+      { savedCount: res.savedCount, examType: firstExamType, classId: firstClassId },
+      client,
+      firstMaktabId
+    );
+    if (!auditRes.ok) {
+      auditWarning = `Audit log failed: ${auditRes.error}`;
+    }
+
+    const uniqueSessions = Array.from(new Set(items.map((i) => i.record.sessionId).filter(Boolean)));
+    for (const sid of uniqueSessions) {
+      const rankRes = await fetchServerMeritRankings(sid, undefined, client);
+      if (!rankRes.ok && !auditWarning) {
+        auditWarning = `Rankings refresh failed: ${rankRes.error}`;
+      }
+    }
+
+    return { ok: true, data: { savedCount: res.savedCount }, auditWarning };
+  },
+
+  publishExamResult: (
+    examResultId: string,
+    sessionId: string,
+    client?: SupabaseClient,
+    maktabId?: string | null
+  ) =>
+    runWriteWithAudit(() => publishExamResultSupabase(examResultId, client), {
+      audit: { action: 'PUBLISH_EXAM_RESULT', entityType: 'exam_result', entityId: examResultId },
+      refreshRankingsSessionId: sessionId,
+      client,
+      maktabId,
+    }),
+
+  deleteExamResult: (
+    examResultId: string,
+    sessionId: string,
+    client?: SupabaseClient,
+    maktabId?: string | null
+  ) =>
+    runWriteWithAudit(() => deleteExamResultSupabase(examResultId, client), {
+      audit: { action: 'DELETE_EXAM_RESULT', entityType: 'exam_result', entityId: examResultId },
+      refreshRankingsSessionId: sessionId,
+      client,
+      maktabId,
+    }),
+
+  upsertExamFieldTemplate: (
+    template: SavedExamFieldTemplate,
+    client?: SupabaseClient,
+    maktabId?: string | null
+  ) =>
+    runWriteWithAudit(() => upsertExamFieldTemplateSupabase(template, maktabId || '', client), {
+      audit: { action: 'UPDATE_EXAM_FIELDS', entityType: 'exam_field_template', entityId: 'default' },
+      client,
+      maktabId,
     }),
 
   /**
@@ -257,7 +547,7 @@ export const liveSync = {
     if (!sRes.ok) tableFailures.push({ table: 'application_settings', error: sRes.error || 'Failed' });
 
     for (const sess of db.sessions) {
-      const r = await upsertSessionSupabase(sess, client);
+      const r = await upsertSessionSupabase(sess, client, maktabId);
       if (!r.ok) tableFailures.push({ table: `academic_sessions(${sess.name})`, error: r.error || 'Failed' });
     }
     for (const cls of db.classes) {
@@ -265,7 +555,7 @@ export const liveSync = {
       if (!r.ok) tableFailures.push({ table: `classes(${cls.code})`, error: r.error || 'Failed' });
     }
     for (const st of db.students) {
-      const r = await upsertStudentSupabase(st, client);
+      const r = await upsertStudentSupabase(st, client, maktabId);
       if (!r.ok) {
         tableFailures.push({ table: `students(${st.studentCode})`, error: r.error || 'Failed' });
         continue;
@@ -273,38 +563,42 @@ export const liveSync = {
       if (st.photoDataUrl && st.photoDataUrl.startsWith('data:image/')) {
         const file = dataUrlToFile(st.photoDataUrl, st.studentCode);
         if (file) {
-          const up = await uploadStudentPhotoToSupabase(st.id, file, client);
+          const up = await uploadStudentPhotoToSupabase(st.id, file, client, maktabId ?? undefined);
           if (up.ok) uploadedPhotos++;
           else photoFailures.push({ studentId: st.id, error: up.error || 'Upload failed' });
         }
       }
     }
+    for (const hist of db.classHistory ?? []) {
+      const r = await insertStudentClassHistorySupabase(hist, client, maktabId);
+      if (!r.ok) tableFailures.push({ table: `student_class_history(${hist.id})`, error: r.error || 'Failed' });
+    }
     for (const p of db.attendancePeriods) {
-      const r = await upsertAttendancePeriodSupabase(p, client);
+      const r = await upsertAttendancePeriodSupabase(p, client, maktabId);
       if (!r.ok) tableFailures.push({ table: `attendance_periods(${p.label})`, error: r.error || 'Failed' });
     }
     for (const ar of db.attendanceRecords) {
-      const r = await upsertAttendanceRecordSupabase(ar, client);
+      const r = await upsertAttendanceRecordSupabase(ar, client, maktabId);
       if (!r.ok) tableFailures.push({ table: `attendance_records(${ar.id})`, error: r.error || 'Failed' });
     }
     for (const sub of db.subjects) {
-      const r = await upsertSubjectSupabase(sub, client);
+      const r = await upsertSubjectSupabase(sub, client, maktabId);
       if (!r.ok) tableFailures.push({ table: `subjects(${sub.name})`, error: r.error || 'Failed' });
     }
     for (const mk of db.studentMarks) {
-      const r = await upsertStudentMarkSupabase(mk, client);
+      const r = await upsertStudentMarkSupabase(mk, client, maktabId);
       if (!r.ok) tableFailures.push({ table: `student_marks(${mk.id})`, error: r.error || 'Failed' });
     }
     for (const fa of db.feeAccounts) {
-      const r = await upsertFeeAccountSupabase(fa, client);
+      const r = await upsertFeeAccountSupabase(fa, client, maktabId);
       if (!r.ok) tableFailures.push({ table: `fee_accounts(${fa.id})`, error: r.error || 'Failed' });
     }
     for (const fp of db.feePayments) {
-      const r = await insertFeePaymentSupabase(fp, client);
+      const r = await insertFeePaymentSupabase(fp, client, maktabId);
       if (!r.ok) tableFailures.push({ table: `fee_payments(${fp.receiptNumber})`, error: r.error || 'Failed' });
     }
     for (const fw of db.feeWaivers) {
-      const r = await insertFeeWaiverSupabase(fw, client);
+      const r = await insertFeeWaiverSupabase(fw, client, maktabId);
       if (!r.ok) tableFailures.push({ table: `fee_waivers(${fw.id})`, error: r.error || 'Failed' });
     }
 

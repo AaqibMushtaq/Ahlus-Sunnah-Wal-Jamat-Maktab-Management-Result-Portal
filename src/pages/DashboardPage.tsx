@@ -31,10 +31,25 @@ import { usePortal } from '@/context/PortalContext';
 import { StatCard, EmptyState } from '@/components/ui/StatCard';
 import { Badge } from '@/components/ui/Badge';
 import { isClassArchived, sortClassesNaturally } from '@/lib/maktabModel';
+import { resolvePortalPresentation } from '@/lib/routeGuards';
+import { UMBRELLA_NAME } from '@/lib/seedData';
 import { formatCurrency, formatNumber, ordinalSuffix } from '@/lib/utils';
 
 export const DashboardPage: React.FC = () => {
-  const { db, currentSession, activeMaktab, getAllSessionResults, getClassResults } = usePortal();
+  const { db, currentSession, isSuperAdmin, storageMode, authProfile, activeMaktab, getAllSessionResults, getClassResults } = usePortal();
+
+  const presentation = resolvePortalPresentation({
+    isSuperAdmin,
+    storageMode,
+    activeMaktabName: activeMaktab?.name,
+    organizationName: db.settings.organizationName,
+    umbrellaName: UMBRELLA_NAME,
+    profileFullName: authProfile?.full_name,
+    profileEmail: authProfile?.email,
+    profileRole: authProfile?.role,
+    activeSessionName: currentSession?.name,
+    activeSessionIsCurrent: currentSession?.isCurrent,
+  });
 
   const allResults = useMemo(() => getAllSessionResults(), [getAllSessionResults]);
   const activeClasses = useMemo(
@@ -114,17 +129,15 @@ export const DashboardPage: React.FC = () => {
       <div className="rounded-2xl bg-gradient-to-r from-navy-900 via-navy-800 to-navy-700 p-6 sm:p-7 text-white shadow-card border border-navy-700/80 relative overflow-hidden">
         <div className="absolute -right-12 -top-12 h-44 w-44 rounded-full bg-gold-500/10 blur-2xl pointer-events-none" />
         <div className="relative flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-          <div>
+          <div className="min-w-0">
             <Badge variant="gold" className="mb-3">
-              Session: {currentSession?.name}
+              {presentation.showSessionSelector ? presentation.sessionPillText : presentation.scopeSubtitle}
             </Badge>
-            <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-              {activeMaktab ? activeMaktab.name : `${db.settings.organizationName} — All Khrew Maktabs`}
+            <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight break-words">
+              {presentation.heroTitle}
             </h2>
             <p className="mt-1 text-sm text-cream-200/80">
-              {activeMaktab
-                ? `${db.settings.appName} — Isolated dashboard for ${activeMaktab.name}.`
-                : `${db.settings.appName} — Combined umbrella overview across all Maktabs.`}
+              {db.settings.appName} — {presentation.heroSubtitle}
             </p>
           </div>
 

@@ -21,7 +21,13 @@ import {
   XCircle,
 } from 'lucide-react';
 import { usePortal } from '@/context/PortalContext';
-import { computeSuperAdminRollup } from '@/lib/maktabModel';
+import { AccessRestricted } from '@/components/auth/AccessRestricted';
+import {
+  computeSuperAdminRollup,
+  isActiveRosterStudent,
+  isArchivedStudent,
+  isSuspendedStudent,
+} from '@/lib/maktabModel';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import {
   computeMaktabAccountKpis,
@@ -36,18 +42,22 @@ import type { Student } from '@/types/database';
 import { DEFAULT_KHREW_MAKTABS, UMBRELLA_NAME } from '@/lib/seedData';
 import { Badge, FeeStatusBadge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
-import { StatCard } from '@/components/ui/StatCard';
-import { formatCurrency, generateId } from '@/lib/utils';
+import { useLanguage } from '@/context/LanguageContext';
+import { getMaktabBadgeMeta } from '@/lib/studentDirectory';
+import { cn, formatCurrency, generateId } from '@/lib/utils';
 import type { Maktab, MaktabStatus } from '@/types/database';
 
 export const SuperAdminPage: React.FC = () => {
-  const { db, isSuperAdmin, getAllSessionResults, openMaktab, notify } = usePortal();
+  const { db, isSuperAdmin, storageMode, activeMaktab, authProfile, signOut, getAllSessionResults, openMaktab, notify } = usePortal();
+  const { t, isRtl } = useLanguage();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
   const initialTab = (() => {
-    const t = searchParams.get('tab');
-    if (t === 'accounts' || t === 'students' || t === 'approvals' || t === 'audit' || t === 'maktabs') return t;
+    const tabParam = searchParams.get('tab');
+    if (tabParam === 'accounts' || tabParam === 'students' || tabParam === 'approvals' || tabParam === 'audit' || tabParam === 'maktabs') {
+      return tabParam;
+    }
     return 'maktabs';
   })();
   const [tab, setTab] = useState<'maktabs' | 'accounts' | 'students' | 'approvals' | 'audit'>(initialTab);
@@ -140,7 +150,7 @@ export const SuperAdminPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, []);
+  }, [db.students]);
 
   const accountKpis = useMemo(() => computeMaktabAccountKpis(accounts), [accounts]);
 
@@ -321,6 +331,23 @@ export const SuperAdminPage: React.FC = () => {
   const allResults = useMemo(() => getAllSessionResults(), [getAllSessionResults]);
   const pendingRequests = db.pendingRequests ?? [];
 
+  // Single source of truth across ALL Maktabs & sessions (overlay local db.students changes immediately)
+  const sourceStudents = useMemo(() => {
+    if (!globalStudents) return db.students;
+    const localById = new Map(db.students.map((s) => [s.id, s]));
+    const merged = globalStudents.map((s) => localById.get(s.id) ?? s);
+    const seen = new Set(merged.map((s) => s.id));
+    for (const s of db.students) {
+      if (!seen.has(s.id)) merged.push(s);
+    }
+    return merged;
+  }, [globalStudents, db.students]);
+
+  const activeStudentsCount = useMemo(
+    () => sourceStudents.filter((s) => isActiveRosterStudent(s)).length,
+    [sourceStudents]
+  );
+
   const totals = useMemo(() => {
     const manualCollected = db.feePayments
       .filter((p) => p.entrySource !== 'auto_deduct')
@@ -334,22 +361,38 @@ export const SuperAdminPage: React.FC = () => {
       maktabs,
       pendingRequests,
       overviewStats,
-      fallbackStudentsCount: allResults.length,
+      fallbackStudentsCount: activeStudentsCount,
       fallbackClassesCount: db.classes.filter((c) => !c.isArchived).length,
       fallbackManualCollected: manualCollected,
       fallbackAutoCollected: autoCollected,
       fallbackPendingDues: pendingDues,
     });
-  }, [maktabs, pendingRequests, overviewStats, allResults, db.feePayments, db.classes]);
+  }, [maktabs, pendingRequests, overviewStats, activeStudentsCount, allResults, db.feePayments, db.classes]);
 
-  // Single source of truth across ALL Maktabs & sessions (never scoped down to activeMaktabId!)
-  const sourceStudents = globalStudents ?? db.students;
+  const { perMaktabStudentCounts, perMaktabArchivedCounts } = useMemo(() => {
+    const active: Record<string, number> = {};
+    const archived: Record<string, number> = {};
+    for (const m of maktabs) {
+      active[m.id] = 0;
+      archived[m.id] = 0;
+    }
+    for (const st of sourceStudents) {
+      if (!st.maktabId) continue;
+      if (!isActiveRosterStudent(st)) {
+        archived[st.maktabId] = (archived[st.maktabId] ?? 0) + 1;
+      } else {
+        active[st.maktabId] = (active[st.maktabId] ?? 0) + 1;
+      }
+    }
+    return { perMaktabStudentCounts: active, perMaktabArchivedCounts: archived };
+  }, [maktabs, sourceStudents]);
+
   const allStudentsRows = useMemo(() => {
     const resultByStudentId = new Map(allResults.map((r) => [r.student.id, r]));
     const classById = new Map(db.classes.map((c) => [c.id, c]));
     const maktabById = new Map(maktabs.map((m) => [m.id, m]));
     return sourceStudents
-      .filter((s) => (includeArchivedStudents ? true : s.status !== 'archived'))
+      .filter((s) => (includeArchivedStudents ? true : isActiveRosterStudent(s)))
       .map((student) => {
         const res = resultByStudentId.get(student.id);
         const cls = classById.get(student.classId);
@@ -363,16 +406,6 @@ export const SuperAdminPage: React.FC = () => {
         };
       });
   }, [sourceStudents, db.classes, globalClassNames, maktabs, allResults, includeArchivedStudents]);
-
-  const perMaktabStudentCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const m of maktabs) counts[m.id] = 0;
-    for (const row of allStudentsRows) {
-      const mId = row.student.maktabId;
-      if (mId) counts[mId] = (counts[mId] ?? 0) + 1;
-    }
-    return counts;
-  }, [maktabs, allStudentsRows]);
 
   const filteredStudents = useMemo(() => {
     const q = studentSearch.trim().toLowerCase();
@@ -432,166 +465,266 @@ export const SuperAdminPage: React.FC = () => {
 
   if (!isSuperAdmin) {
     return (
-      <div className="max-w-lg mx-auto card p-8 text-center space-y-4 mt-10">
-        <ShieldCheck className="h-10 w-10 text-red-600 mx-auto" />
-        <h2 className="text-xl font-extrabold text-navy-900">Access Restricted — Super Admin Only</h2>
-        <p className="text-sm text-navy-600">
-          Your account is scoped strictly to your assigned Maktab and cannot access umbrella administration or other Maktabs&apos; credentials.
-        </p>
-        <Link to="/" className="btn-primary inline-flex">
-          Return to Dashboard
-        </Link>
-      </div>
+      <AccessRestricted
+        maktabName={activeMaktab?.name}
+        staffName={authProfile?.full_name}
+        staffEmail={authProfile?.email}
+        onSignOut={storageMode === 'supabase' ? signOut : undefined}
+      />
     );
   }
 
   return (
-    <div className="space-y-6">
-      {/* Header Banner */}
-      <div className="rounded-2xl bg-gradient-to-r from-navy-950 via-navy-900 to-navy-800 p-6 text-white border border-gold-500/30 shadow-card flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="inline-flex items-center gap-1.5 rounded-full bg-gold-500/20 border border-gold-400/40 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-gold-300 mb-2">
-            <ShieldCheck className="h-3.5 w-3.5" /> Umbrella Super Admin Panel
+    <div dir={isRtl ? 'rtl' : 'ltr'} className="space-y-4">
+      {/* Compact Header Banner */}
+      <div className="rounded-xl bg-[#0F1E36] py-3.5 px-5 text-white border border-[#C59B27]/35 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#C59B27]/15 border border-[#C59B27]/40 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#E5C158] whitespace-nowrap">
+              <ShieldCheck className="h-3 w-3 shrink-0" />
+              {t('super.oversightBadge')}
+            </span>
+            <h2 className="text-lg sm:text-xl font-extrabold tracking-tight text-white truncate">
+              {t('app.umbrella')}
+            </h2>
           </div>
-          <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight">{UMBRELLA_NAME}</h2>
-          <p className="mt-1 text-xs sm:text-sm text-cream-200/80">
-            Combined oversight across all Khrew Maktabs. Click <strong>Open</strong> on any Maktab to enter its strictly isolated workspace.
+          <p className="mt-0.5 text-xs text-slate-300/90 leading-snug">
+            {t('super.subtitle')}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2 shrink-0">
-          <button onClick={openCreateAccount} className="btn-secondary">
-            <UserPlus className="h-4 w-4" /> Create Maktab Account
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={openCreateAccount}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/15 transition whitespace-nowrap"
+          >
+            <UserPlus className="h-3.5 w-3.5 text-[#E5C158]" />
+            <span>{t('super.createAccount')}</span>
           </button>
-          <button onClick={() => setAddModalOpen(true)} className="btn-gold">
-            <Plus className="h-4 w-4" /> Add New Maktab
+          <button
+            type="button"
+            onClick={() => setAddModalOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#C59B27] px-3 py-1.5 text-xs font-bold text-[#0F1E36] hover:bg-[#D4AE40] transition whitespace-nowrap shadow-sm"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>{t('super.addMaktab')}</span>
           </button>
         </div>
       </div>
 
       {statsError && (
-        <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900">
+        <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-900">
           <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
           <span>Overview view warning: {statsError} (showing active view counts as fallback).</span>
         </div>
       )}
 
-      {/* Umbrella KPIs */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <StatCard
-          label="Total Maktabs"
-          value={totals.totalMaktabs}
-          subtitle={`${totals.activeMaktabs} active • ${totals.pendingMaktabs} pending`}
-          icon={Building2}
-          accent="navy"
-        />
-        <StatCard
-          label="Pending Approvals"
-          value={totals.pendingUsers + totals.pendingMaktabs}
-          subtitle="User & Maktab requests"
-          icon={Clock}
-          accent={totals.pendingUsers + totals.pendingMaktabs > 0 ? 'gold' : 'green'}
-        />
-        <StatCard
-          label="Total Students (All Maktabs)"
-          value={allStudentsRows.length}
-          subtitle={`${totals.totalClasses} active classes`}
-          icon={Users}
-          accent="navy"
-        />
-        <StatCard
-          label="Fees Collected"
-          value={formatCurrency(totals.totalCollected)}
-          subtitle={`Manual ${formatCurrency(totals.manualCollected)} • Auto ${formatCurrency(totals.autoCollected)} • Due ${formatCurrency(totals.totalDues)}`}
-          icon={Wallet}
-          accent="green"
-        />
+      {/* Compact Umbrella KPI Strip */}
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+        {[
+          {
+            label: t('super.totalMaktabs'),
+            value: totals.totalMaktabs,
+            subtitle: `${totals.activeMaktabs} ${t('status.active')} • ${totals.pendingMaktabs} ${t('exam.pending')}`,
+            icon: Building2,
+            iconBg: 'bg-[#0F1E36] text-[#E5C158]',
+            valueColor: 'text-navy-900',
+          },
+          {
+            label: t('super.pendingApprovals'),
+            value: totals.pendingUsers + totals.pendingMaktabs,
+            subtitle: t('super.tabApprovals'),
+            icon: Clock,
+            iconBg:
+              totals.pendingUsers + totals.pendingMaktabs > 0
+                ? 'bg-amber-100 text-amber-700'
+                : 'bg-emerald-100 text-emerald-700',
+            valueColor:
+              totals.pendingUsers + totals.pendingMaktabs > 0
+                ? 'text-amber-700'
+                : 'text-emerald-700',
+          },
+          {
+            label: t('super.totalStudents'),
+            value: allStudentsRows.length,
+            subtitle: `${totals.totalClasses} ${t('super.colClasses')}`,
+            icon: Users,
+            iconBg: 'bg-[#0F1E36] text-[#E5C158]',
+            valueColor: 'text-navy-900',
+          },
+          {
+            label: t('super.feesCollected'),
+            value: formatCurrency(totals.totalCollected),
+            subtitle: `${formatCurrency(totals.manualCollected)} / ${formatCurrency(totals.autoCollected)} • Due ${formatCurrency(totals.totalDues)}`,
+            icon: Wallet,
+            iconBg: 'bg-emerald-100 text-emerald-700',
+            valueColor: 'text-emerald-700',
+          },
+        ].map((kpi) => {
+          const Icon = kpi.icon;
+          return (
+            <div
+              key={kpi.label}
+              className="rounded-xl border border-slate-200/80 bg-white p-3.5 shadow-xs flex items-center justify-between gap-3"
+            >
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 truncate">
+                  {kpi.label}
+                </p>
+                <p className={cn('mt-0.5 text-xl font-extrabold tracking-tight truncate', kpi.valueColor)}>
+                  {kpi.value}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500 truncate">{kpi.subtitle}</p>
+              </div>
+              <div className={cn('flex h-9 w-9 shrink-0 items-center justify-center rounded-lg', kpi.iconBg)}>
+                <Icon className="h-4 w-4" />
+              </div>
+            </div>
+          );
+        })}
       </div>
 
-      {/* Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-cream-300 pb-3">
+      {/* Slim Underline Tabs */}
+      <div className="flex items-center gap-1 overflow-x-auto border-b border-slate-200/90 -mx-1 px-1">
         {[
-          { id: 'maktabs', label: `Maktabs (${maktabs.length})` },
-          { id: 'accounts', label: `Maktab Accounts & Credentials (${accounts.length})` },
-          { id: 'students', label: `Students Across Maktabs (${allStudentsRows.length})` },
-          { id: 'approvals', label: `Approvals & Requests (${totals.pendingUsers})` },
-          { id: 'audit', label: `Global Audit Log (${db.auditLogs.length})` },
-        ].map((t) => (
-          <button
-            key={t.id}
-            onClick={() => setTab(t.id as typeof tab)}
-            className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
-              tab === t.id ? 'bg-navy-800 text-gold-300' : 'bg-white border border-cream-300 text-navy-700 hover:bg-cream-50'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
+          { id: 'maktabs', label: t('super.tabMaktabs'), count: maktabs.length },
+          { id: 'accounts', label: t('super.tabAccounts'), count: accounts.length },
+          { id: 'students', label: t('super.tabStudents'), count: activeStudentsCount },
+          { id: 'approvals', label: t('super.tabApprovals'), count: totals.pendingUsers },
+          { id: 'audit', label: t('super.tabAudit'), count: db.auditLogs.length },
+        ].map((tabItem) => {
+          const isSelected = tab === tabItem.id;
+          return (
+            <button
+              key={tabItem.id}
+              type="button"
+              onClick={() => setTab(tabItem.id as typeof tab)}
+              className={cn(
+                'relative inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold whitespace-nowrap border-b-2 transition',
+                isSelected
+                  ? 'border-[#C59B27] text-[#0F1E36] bg-white/60'
+                  : 'border-transparent text-slate-500 hover:text-[#0F1E36] hover:bg-white/40'
+              )}
+            >
+              <span>{tabItem.label}</span>
+              <span
+                className={cn(
+                  'rounded-full px-1.5 py-0.5 text-[10px] leading-none font-bold tabular-nums',
+                  isSelected
+                    ? 'bg-[#0F1E36] text-[#E5C158]'
+                    : 'bg-slate-200/70 text-slate-600'
+                )}
+              >
+                {tabItem.count}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       {/* Maktabs Tab */}
       {tab === 'maktabs' && (
-        <div className="card overflow-hidden">
+        <div className="rounded-xl border border-slate-200/80 bg-white shadow-xs overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="table-header">
+              <thead className="bg-slate-50/90 border-b border-slate-200/80 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 <tr>
-                  <th className="px-5 py-3 text-left">Maktab Name</th>
-                  <th className="px-3 py-3 text-left">Area</th>
-                  <th className="px-3 py-3 text-center">Students</th>
-                  <th className="px-3 py-3 text-center">Classes</th>
-                  <th className="px-3 py-3 text-right">Fees Collected</th>
-                  <th className="px-3 py-3 text-center">Status</th>
-                  <th className="px-5 py-3 text-right">Actions</th>
+                  <th className="ps-4 pe-3 py-2.5 text-start">{t('dir.colMaktab')}</th>
+                  <th className="px-3 py-2.5 text-start">{t('super.colArea')}</th>
+                  <th className="px-3 py-2.5 text-center">{t('nav.students')}</th>
+                  <th className="px-3 py-2.5 text-center">{t('super.colClasses')}</th>
+                  <th className="px-3 py-2.5 text-end">{t('super.feesCollected')}</th>
+                  <th className="px-3 py-2.5 text-center">{t('dir.colStatus')}</th>
+                  <th className="ps-3 pe-4 py-2.5 text-end">{t('super.colActions')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-cream-200">
+              <tbody className="divide-y divide-slate-100">
                 {maktabs.map((m) => {
                   const rowStats = totals.byMaktabId[m.id];
+                  const badgeMeta = getMaktabBadgeMeta(m);
+                  const statusLabel =
+                    m.status === 'active'
+                      ? t('status.active')
+                      : m.status === 'suspended'
+                        ? t('status.suspended')
+                        : t('exam.pending');
                   return (
-                    <tr key={m.id} className="hover:bg-cream-50/70">
-                      <td className="px-5 py-3.5">
-                        <p className="font-bold text-navy-900">{m.name}</p>
-                        {m.headName && <p className="text-xs text-navy-500">Head: {m.headName}</p>}
-                        <p className="font-mono text-[10px] text-navy-400">{m.slug}</p>
+                    <tr key={m.id} className="hover:bg-[#FAF8F3]/80 transition-colors">
+                      <td className="ps-4 pe-3 py-2.5">
+                        <div className="flex items-start gap-2.5">
+                          <span
+                            className={cn('mt-1.5 h-2.5 w-2.5 rounded-full shrink-0', badgeMeta.dotClass)}
+                            aria-hidden="true"
+                          />
+                          <div className="min-w-0">
+                            <p className="font-bold text-[#0F1E36] text-xs sm:text-sm leading-tight">
+                              {m.name}
+                            </p>
+                            <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                              {m.headName ? `${m.headName} • ` : ''}
+                              <span className="font-mono text-[10px] text-slate-400">{m.slug}</span>
+                            </p>
+                          </div>
+                        </div>
                       </td>
-                      <td className="px-3 py-3.5 text-navy-700 whitespace-nowrap">{m.area || 'Khrew'}</td>
-                      <td className="px-3 py-3.5 text-center font-bold text-navy-900 whitespace-nowrap">
+                      <td className="px-3 py-2.5 text-xs font-medium text-slate-600 whitespace-nowrap">
+                        {m.area || 'Khrew'}
+                      </td>
+                      <td className="px-3 py-2.5 text-center font-bold text-[#0F1E36] whitespace-nowrap tabular-nums">
                         {perMaktabStudentCounts[m.id] ?? 0}
+                        {(perMaktabArchivedCounts[m.id] ?? 0) > 0 && (
+                          <span className="ms-1 text-[11px] font-medium text-slate-400">
+                            (+{perMaktabArchivedCounts[m.id]})
+                          </span>
+                        )}
                       </td>
-                      <td className="px-3 py-3.5 text-center font-semibold text-navy-700 whitespace-nowrap">
+                      <td className="px-3 py-2.5 text-center font-semibold text-slate-700 whitespace-nowrap tabular-nums">
                         {rowStats?.classCount ?? 0}
                       </td>
-                      <td className="px-3 py-3.5 text-right font-bold text-emerald-700 whitespace-nowrap">
+                      <td className="px-3 py-2.5 text-end font-bold text-emerald-700 whitespace-nowrap tabular-nums">
                         {formatCurrency(rowStats?.feeCollected ?? 0)}
                       </td>
-                      <td className="px-3 py-3.5 text-center whitespace-nowrap">
-                        <Badge variant={m.status === 'active' ? 'green' : m.status === 'pending' ? 'gold' : 'red'}>
-                          {m.status}
+                      <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                        <Badge
+                          variant={
+                            m.status === 'active'
+                              ? 'green'
+                              : m.status === 'suspended'
+                                ? 'amber'
+                                : 'gold'
+                          }
+                        >
+                          {statusLabel}
                         </Badge>
                       </td>
-                      <td className="px-5 py-3.5 text-right whitespace-nowrap space-x-2">
-                        {m.status !== 'active' && (
+                      <td className="ps-3 pe-4 py-2.5 text-end whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          {m.status !== 'active' && (
+                            <button
+                              type="button"
+                              onClick={() => setMaktabStatus(m.id, 'active')}
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-emerald-700"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" /> {t('super.approve')}
+                            </button>
+                          )}
+                          {m.status === 'active' && (
+                            <button
+                              type="button"
+                              onClick={() => setMaktabStatus(m.id, 'suspended')}
+                              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-bold text-red-700 hover:bg-red-100"
+                            >
+                              <XCircle className="h-3.5 w-3.5" /> {t('super.suspend')}
+                            </button>
+                          )}
                           <button
-                            onClick={() => setMaktabStatus(m.id, 'active')}
-                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-emerald-700"
+                            type="button"
+                            onClick={() => handleOpenMaktab(m)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-[#0F1E36] px-2.5 py-1 text-xs font-bold text-[#E5C158] hover:bg-navy-800"
                           >
-                            <CheckCircle2 className="h-3.5 w-3.5" /> Approve
+                            <ExternalLink className="h-3.5 w-3.5" /> {t('super.open')}
                           </button>
-                        )}
-                        {m.status === 'active' && (
-                          <button
-                            onClick={() => setMaktabStatus(m.id, 'suspended')}
-                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-bold text-red-700 hover:bg-red-100"
-                          >
-                            <XCircle className="h-3.5 w-3.5" /> Suspend
-                          </button>
-                        )}
-                        <button
-                          onClick={() => handleOpenMaktab(m)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-navy-800 px-2.5 py-1 text-xs font-bold text-gold-300 hover:bg-navy-700"
-                        >
-                          <ExternalLink className="h-3.5 w-3.5" /> Open
-                        </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -612,27 +745,43 @@ export const SuperAdminPage: React.FC = () => {
             </div>
           )}
 
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <StatCard label="Maktab Accounts" value={accountKpis.totalAccounts} subtitle="Admin & staff profiles" icon={Users} accent="navy" />
-            <StatCard label="Active Logins" value={accountKpis.activeLogins} subtitle="Authorized to sign in" icon={CheckCircle2} accent="green" />
-            <StatCard label="Suspended" value={accountKpis.suspended} subtitle="Access blocked" icon={XCircle} accent={accountKpis.suspended > 0 ? 'red' : 'navy'} />
-            <StatCard label="Password Resets" value={accountKpis.passwordResets} subtitle="Audited resets" icon={KeyRound} accent="gold" />
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            {[
+              { label: 'Maktab Accounts', value: accountKpis.totalAccounts, sub: 'Admin & staff profiles', icon: Users, iconBg: 'bg-[#0F1E36] text-[#E5C158]', valColor: 'text-navy-900' },
+              { label: 'Active Logins', value: accountKpis.activeLogins, sub: 'Authorized to sign in', icon: CheckCircle2, iconBg: 'bg-emerald-100 text-emerald-700', valColor: 'text-emerald-700' },
+              { label: 'Suspended', value: accountKpis.suspended, sub: 'Access blocked', icon: XCircle, iconBg: accountKpis.suspended > 0 ? 'bg-red-100 text-red-700' : 'bg-slate-100 text-slate-600', valColor: accountKpis.suspended > 0 ? 'text-red-700' : 'text-navy-900' },
+              { label: 'Password Resets', value: accountKpis.passwordResets, sub: 'Audited resets', icon: KeyRound, iconBg: 'bg-amber-100 text-amber-700', valColor: 'text-amber-700' },
+            ].map((item) => {
+              const Icon = item.icon;
+              return (
+                <div key={item.label} className="rounded-xl border border-slate-200/80 bg-white p-3.5 shadow-xs flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 truncate">{item.label}</p>
+                    <p className={cn('mt-0.5 text-xl font-extrabold tracking-tight truncate', item.valColor)}>{item.value}</p>
+                    <p className="mt-0.5 text-[11px] text-slate-500 truncate">{item.sub}</p>
+                  </div>
+                  <div className={cn('flex h-9 w-9 shrink-0 items-center justify-center rounded-lg', item.iconBg)}>
+                    <Icon className="h-4 w-4" />
+                  </div>
+                </div>
+              );
+            })}
           </div>
 
-          <div className="card overflow-hidden">
+          <div className="rounded-xl border border-slate-200/80 bg-white shadow-xs overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
-                <thead className="table-header">
+                <thead className="bg-slate-50/90 border-b border-slate-200/80 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                   <tr>
-                    <th className="px-4 py-3 text-left">Maktab</th>
-                    <th className="px-3 py-3 text-left">Admin Name</th>
-                    <th className="px-3 py-3 text-left">Login Email</th>
-                    <th className="px-3 py-3 text-center">Password / Auth</th>
-                    <th className="px-3 py-3 text-center">Status</th>
-                    <th className="px-4 py-3 text-right">Actions</th>
+                    <th className="ps-4 pe-3 py-2.5 text-start">Maktab</th>
+                    <th className="px-3 py-2.5 text-start">Admin Name</th>
+                    <th className="px-3 py-2.5 text-start">Login Email</th>
+                    <th className="px-3 py-2.5 text-center">Password / Auth</th>
+                    <th className="px-3 py-2.5 text-center">Status</th>
+                    <th className="ps-3 pe-4 py-2.5 text-end">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-cream-200">
+                <tbody className="divide-y divide-slate-100">
                   {accounts.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="px-4 py-8 text-center text-navy-400">
@@ -643,23 +792,24 @@ export const SuperAdminPage: React.FC = () => {
                     accounts.map((acc) => {
                       const mkt = maktabs.find((m) => m.id === acc.maktabId);
                       return (
-                        <tr key={acc.id} className="hover:bg-cream-50/70">
-                          <td className="px-4 py-3 font-bold text-navy-900 whitespace-nowrap">
+                        <tr key={acc.id} className="hover:bg-[#FAF8F3]/80 transition-colors">
+                          <td className="ps-4 pe-3 py-2.5 font-bold text-[#0F1E36] whitespace-nowrap">
                             {acc.role === 'super_admin' ? 'All Khrew Maktabs (Super Admin)' : mkt?.name || 'Unassigned'}
                           </td>
-                          <td className="px-3 py-3 text-navy-800 whitespace-nowrap">{acc.fullName}</td>
-                          <td className="px-3 py-3 font-mono text-xs text-navy-600 whitespace-nowrap">{acc.email}</td>
-                          <td className="px-3 py-3 text-center whitespace-nowrap">
+                          <td className="px-3 py-2.5 text-navy-800 whitespace-nowrap">{acc.fullName}</td>
+                          <td className="px-3 py-2.5 font-mono text-xs text-navy-600 whitespace-nowrap">{acc.email}</td>
+                          <td className="px-3 py-2.5 text-center whitespace-nowrap">
                             <span className="inline-flex items-center gap-1 rounded-lg bg-cream-100 border border-cream-300 px-2.5 py-0.5 text-[11px] font-bold text-navy-700">
                               <Lock className="h-3 w-3 text-gold-700" /> Managed (Set/Reset)
                             </span>
                           </td>
-                          <td className="px-3 py-3 text-center whitespace-nowrap">
-                            <Badge variant={acc.status === 'active' ? 'green' : acc.status === 'pending' ? 'gold' : 'red'}>
-                              {acc.status}
+                          <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                            <Badge variant={acc.status === 'active' ? 'green' : acc.status === 'pending' ? 'gold' : 'amber'}>
+                              {acc.status === 'active' ? t('status.active') : acc.status === 'suspended' ? t('status.suspended') : acc.status}
                             </Badge>
                           </td>
-                          <td className="px-4 py-3 text-right whitespace-nowrap space-x-2">
+                          <td className="ps-3 pe-4 py-2.5 text-end whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-2">
                             <button
                               type="button"
                               onClick={() => openEditAccount(acc)}
@@ -691,6 +841,7 @@ export const SuperAdminPage: React.FC = () => {
                                 {acc.status === 'active' ? 'Suspend' : 'Activate'}
                               </button>
                             )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -706,15 +857,15 @@ export const SuperAdminPage: React.FC = () => {
       {/* Students Across Maktabs Tab */}
       {tab === 'students' && (
         <div className="space-y-4">
-          <div className="card p-4 space-y-3">
-            <div className="flex flex-wrap items-center gap-3">
+          <div className="rounded-xl border border-slate-200/80 bg-white p-3.5 shadow-xs space-y-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
               <div className="relative flex-1 min-w-[200px]">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-navy-400" />
+                <Search className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-navy-400" />
                 <input
                   value={studentSearch}
                   onChange={(e) => setStudentSearch(e.target.value)}
                   placeholder="Search student name, father, ID, class, Maktab..."
-                  className="input pl-9"
+                  className="input ps-9"
                 />
               </div>
               <select
@@ -722,7 +873,7 @@ export const SuperAdminPage: React.FC = () => {
                 onChange={(e) => setStudentMaktabFilter(e.target.value)}
                 className="input w-64"
               >
-                <option value="all">All Maktabs ({maktabs.length})</option>
+                <option value="all">{t('app.allMaktabs')} ({maktabs.length})</option>
                 {maktabs.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.name} ({perMaktabStudentCounts[m.id] ?? 0})
@@ -745,7 +896,7 @@ export const SuperAdminPage: React.FC = () => {
             </p>
           </div>
 
-          <div className="card overflow-hidden">
+          <div className="rounded-xl border border-slate-200/80 bg-white shadow-xs overflow-hidden">
             {filteredStudents.length === 0 ? (
               <div className="p-8 text-center text-sm text-navy-400">
                 No students match the current filter.
@@ -753,30 +904,34 @@ export const SuperAdminPage: React.FC = () => {
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
-                  <thead className="table-header">
+                  <thead className="bg-slate-50/90 border-b border-slate-200/80 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                     <tr>
-                      <th className="px-4 py-3 text-left">Student</th>
-                      <th className="px-3 py-3 text-left">Maktab</th>
-                      <th className="px-3 py-3 text-left">Class</th>
-                      <th className="px-3 py-3 text-center">Fee Status</th>
-                      <th className="px-3 py-3 text-right">Outstanding</th>
-                      <th className="px-4 py-3 text-right">Action</th>
+                      <th className="ps-4 pe-3 py-2.5 text-start">{t('dir.colStudent')}</th>
+                      <th className="px-3 py-2.5 text-start">{t('dir.colMaktab')}</th>
+                      <th className="px-3 py-2.5 text-start">{t('dir.colClass')}</th>
+                      <th className="px-3 py-2.5 text-center">{t('dir.colFee')}</th>
+                      <th className="px-3 py-2.5 text-end">Outstanding</th>
+                      <th className="ps-3 pe-4 py-2.5 text-end">{t('super.colActions')}</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-cream-200">
+                  <tbody className="divide-y divide-slate-100">
                     {filteredStudents.map((r) => (
-                      <tr key={r.student.id} className="hover:bg-cream-50/70">
-                        <td className="px-4 py-3">
-                          <p className="font-bold text-navy-900">{r.student.fullName}</p>
-                          <p className="text-xs text-navy-500">S/O {r.student.fatherName} • {r.student.studentCode}</p>
+                      <tr key={r.student.id} className="hover:bg-[#FAF8F3]/80 transition-colors">
+                        <td className="ps-4 pe-3 py-2.5">
+                          <div className="flex items-center gap-1.5">
+                            <p className="font-bold text-[#0F1E36]">{r.student.fullName}</p>
+                            {isArchivedStudent(r.student) && <Badge variant="slate">{t('status.archived')}</Badge>}
+                            {isSuspendedStudent(r.student) && <Badge variant="amber">{t('status.suspended')}</Badge>}
+                          </div>
+                          <p className="text-xs text-navy-500">{t('dir.sonOf')} {r.student.fatherName} • {r.student.studentCode}</p>
                         </td>
-                        <td className="px-3 py-3 text-xs font-semibold text-navy-700 whitespace-nowrap">{r.maktabName}</td>
-                        <td className="px-3 py-3 text-navy-700 whitespace-nowrap">{r.className}</td>
-                        <td className="px-3 py-3 text-center whitespace-nowrap"><FeeStatusBadge status={r.feeStatus} /></td>
-                        <td className="px-3 py-3 text-right font-bold text-red-600 whitespace-nowrap">
+                        <td className="px-3 py-2.5 text-xs font-semibold text-navy-700 whitespace-nowrap">{r.maktabName}</td>
+                        <td className="px-3 py-2.5 text-navy-700 whitespace-nowrap">{r.className}</td>
+                        <td className="px-3 py-2.5 text-center whitespace-nowrap"><FeeStatusBadge status={r.feeStatus} /></td>
+                        <td className="px-3 py-2.5 text-end font-bold text-red-600 whitespace-nowrap tabular-nums">
                           {formatCurrency(r.outstandingFee)}
                         </td>
-                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                        <td className="ps-3 pe-4 py-2.5 text-end whitespace-nowrap">
                           <Link to={`/students/${r.student.id}`} className="text-xs font-bold text-navy-700 hover:text-gold-600">
                             Open Profile →
                           </Link>
@@ -831,7 +986,7 @@ export const SuperAdminPage: React.FC = () => {
                 <div key={log.id} className="px-5 py-3 flex items-center justify-between gap-4 text-xs">
                   <div>
                     <Badge variant="navy">{log.action}</Badge>
-                    <span className="ml-2 text-navy-600">{log.entityType}</span>
+                    <span className="ms-2 text-navy-600">{log.entityType}</span>
                   </div>
                   <span className="text-navy-400">{new Date(log.createdAt).toLocaleString('en-IN')}</span>
                 </div>

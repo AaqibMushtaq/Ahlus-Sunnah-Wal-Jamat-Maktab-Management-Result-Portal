@@ -4,11 +4,13 @@ import { Award, Download, Edit3, FileSpreadsheet, Plus, Printer, Search, Setting
 import { usePortal } from '@/context/PortalContext';
 import { Badge, FeeStatusBadge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
+import { BatchExamMarksModal } from '@/components/exams/BatchExamMarksModal';
 import { EmptyState } from '@/components/ui/StatCard';
 import { downloadClassResultsPdf } from '@/lib/pdfExport';
 import {
   DEFAULT_DEENIYAAT_FIELDS,
   DEFAULT_QURAN_FIELDS,
+  isActiveRosterStudent,
   isClassArchived,
   sortClassesNaturally,
   validateExamFieldTemplate,
@@ -37,7 +39,7 @@ export const ResultsPage: React.FC = () => {
   const archivedWithStudents = useMemo(() => {
     const studentClassIds = new Set(
       db.students
-        .filter((s) => s.sessionId === currentSession?.id && s.status !== 'archived')
+        .filter((s) => s.sessionId === currentSession?.id && isActiveRosterStudent(s))
         .map((s) => s.classId)
     );
     return sortClassesNaturally(
@@ -74,6 +76,7 @@ export const ResultsPage: React.FC = () => {
 
   // Customizable Exam Fields Modal state (synced to PortalContext!)
   const [fieldsModalOpen, setFieldsModalOpen] = useState(false);
+  const [batchMarksOpen, setBatchMarksOpen] = useState(false);
   const [quranFields, setQuranFields] = useState<ExamFieldDefinition[]>(
     () => db.examFieldTemplate?.quranFields ?? DEFAULT_QURAN_FIELDS
   );
@@ -185,6 +188,13 @@ export const ResultsPage: React.FC = () => {
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
+            onClick={() => setBatchMarksOpen(true)}
+            className="btn-gold"
+          >
+            <Plus className="h-4 w-4" /> Add Exam Marks for All Students
+          </button>
+          <button
+            type="button"
             onClick={() => setFieldsModalOpen(true)}
             className="btn-secondary"
           >
@@ -201,7 +211,7 @@ export const ResultsPage: React.FC = () => {
             onClick={() =>
               downloadClassResultsPdf(
                 selectedClass?.name || 'All Classes',
-                currentSession.name,
+                currentSession?.name || '',
                 filteredResults,
                 db.settings
               )
@@ -399,6 +409,13 @@ export const ResultsPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Batch Exam Marks Modal */}
+      <BatchExamMarksModal
+        open={batchMarksOpen}
+        onClose={() => setBatchMarksOpen(false)}
+        initialClassId={selectedClassId}
+      />
 
       {/* Customize Exam Fields Modal */}
       <Modal

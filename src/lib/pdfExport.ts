@@ -7,7 +7,7 @@ import type {
   FeePayment,
   Student,
 } from '@/types/database';
-import { formatExamBasisLabel } from '@/lib/maktabModel';
+import { formatExamBasisLabel, resolveScopedResultRowBadge } from '@/lib/maktabModel';
 import { UMBRELLA_NAME } from '@/lib/seedData';
 import { formatDate, getFeeStatusLabel, ordinalSuffix } from '@/lib/utils';
 
@@ -128,37 +128,93 @@ export function downloadStudentResultPdf(
 
   currentY = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 8;
 
-  // Examination Marks Table
+  // Examination Marks Table (matching scoped Passed badges + Remarks column)
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
   doc.text('Examination Marks', 14, currentY);
 
+  const quranRows = result.exam.breakdown.filter((b) => b.groupId === 'quran');
+  const hasMultipleQuranRows = quranRows.length > 1;
+  const quranSubObt = quranRows.reduce((s, r) => s + (r.obtainedMarks ?? 0), 0);
+  const quranSubMax = quranRows.reduce((s, r) => s + r.maxMarks, 0);
+  const examRowsBody: string[][] = [];
+
+  result.exam.breakdown.forEach((s, idx) => {
+    const isQuran = s.groupId === 'quran';
+    const rowKind = isQuran
+      ? hasMultipleQuranRows
+        ? 'quran_component'
+        : 'quran_subtotal'
+      : s.groupId === 'deeniyaat' || s.subjectName.toLowerCase().includes('deeniyaat')
+        ? 'deeniyaat'
+        : 'other_subject';
+    const badge = resolveScopedResultRowBadge({
+      rowKind,
+      obtainedMarks: s.obtainedMarks,
+      maxMarks: s.maxMarks,
+      passingPercentage: session.passingPercentage,
+    });
+    const statusText = !badge.showBadge
+      ? '—'
+      : badge.statusKey === 'passed'
+        ? 'Passed'
+        : badge.statusKey === 'failed'
+          ? 'Failed'
+          : 'Pending';
+    const pctText =
+      s.maxMarks > 0 && s.obtainedMarks !== null
+        ? `${((s.obtainedMarks / s.maxMarks) * 100).toFixed(2)}%`
+        : '—';
+
+    examRowsBody.push([
+      s.subjectName,
+      `${s.isAbsent ? 'AB' : s.obtainedMarks !== null ? s.obtainedMarks : '—'} / ${s.maxMarks}`,
+      pctText,
+      statusText,
+      s.remarks || '—',
+    ]);
+
+    const isLastQuran =
+      hasMultipleQuranRows && isQuran && result.exam.breakdown[idx + 1]?.groupId !== 'quran';
+    if (isLastQuran) {
+      const subBadge = resolveScopedResultRowBadge({
+        rowKind: 'quran_subtotal',
+        obtainedMarks: quranSubObt,
+        maxMarks: quranSubMax,
+        passingPercentage: session.passingPercentage,
+      });
+      examRowsBody.push([
+        'Quran & Qaida Subtotal',
+        `${quranSubObt.toFixed(2)} / ${quranSubMax}`,
+        quranSubMax > 0 ? `${((quranSubObt / quranSubMax) * 100).toFixed(2)}%` : '—',
+        subBadge.statusKey === 'passed' ? 'Passed' : 'Failed',
+        result.savedExam?.subjectRemarks?.quran_subtotal || '—',
+      ]);
+    }
+  });
+
+  examRowsBody.push([
+    'Attendance',
+    `${result.attendance.attendanceMarks.toFixed(2)} / ${result.attendance.attendanceMaxMarks}`,
+    `${result.attendance.attendancePercentage.toFixed(2)}%`,
+    '—',
+    result.savedExam?.subjectRemarks?.attendance || '—',
+  ]);
+  examRowsBody.push([
+    'Grand Total',
+    `${result.grandTotal.toFixed(2)} / ${result.grandMaxMarks}`,
+    `${result.percentage.toFixed(2)}%`,
+    `Grade ${result.grade}`,
+    result.savedExam?.remarks || result.gradeRemarks || '—',
+  ]);
+
   autoTable(doc, {
     startY: currentY + 3,
-    head: [['Subject', 'Max Marks', 'Obtained Marks', 'Status']],
-    body: [
-      ...result.exam.breakdown.map((s) => [
-        s.subjectName,
-        String(s.maxMarks),
-        s.isAbsent ? 'AB' : s.obtainedMarks !== null ? String(s.obtainedMarks) : 'Missing',
-        s.isAbsent
-          ? 'Absent'
-          : s.obtainedMarks === null
-            ? 'Pending'
-            : s.passMarks !== null && s.passMarks !== undefined && s.obtainedMarks < s.passMarks
-              ? 'Below Pass'
-              : 'Recorded',
-      ]),
-      [
-        'Examination Total',
-        String(result.exam.examMaxMarks),
-        String(result.exam.examObtained),
-        `${result.exam.examPercentage.toFixed(2)}%`,
-      ],
-    ],
+    head: [['Subject / Component', 'Marks', '%', 'Status', 'Remarks']],
+    body: examRowsBody,
     theme: 'grid',
     headStyles: { fillColor: [11, 30, 51], textColor: 255, fontSize: 9 },
-    bodyStyles: { fontSize: 9, textColor: [11, 30, 51] },
+    bodyStyles: { fontSize: 8.5, textColor: [11, 30, 51] },
     margin: { left: 14, right: 14 },
   });
 
@@ -277,7 +333,7 @@ export function downloadFeeReceiptPdf(
   payment: FeePayment,
   student: Student,
   className: string,
-  session: AcademicSession,
+  session: AcademicSession | undefined,
   settings: ApplicationSettings,
   balanceAfterPayment: number
 ): void {
@@ -308,7 +364,7 @@ export function downloadFeeReceiptPdf(
 
   row('Receipt No:', payment.receiptNumber);
   row('Date:', formatDate(payment.paymentDate));
-  row('Session:', session.name);
+  row('Session:', session?.name || '—');
   row('Student:', `${student.fullName} (${student.studentCode})`);
   row("Father's Name:", student.fatherName);
   row('Class:', className);

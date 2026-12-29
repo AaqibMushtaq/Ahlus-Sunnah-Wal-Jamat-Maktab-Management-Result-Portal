@@ -14,12 +14,18 @@ import type {
   Maktab,
   MaktabClass,
   PortalDatabase,
+  SavedExamFieldTemplate,
+  SavedExamResultRecord,
   Student,
+  StudentClassHistory,
   StudentMark,
   Subject,
+  TransferType,
   UserRole,
 } from '@/types/database';
-import { createInitialDatabase } from '@/lib/seedData';
+import { splitQuranMarksIntoBuckets } from '@/lib/examEntry';
+import { formatExamBasisLabel, type ExamStatus, type ExamType } from '@/lib/maktabModel';
+import { UMBRELLA_NAME, createInitialDatabase } from '@/lib/seedData';
 
 export const STUDENT_PHOTOS_BUCKET = 'student-photos';
 const ALLOWED_PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -297,6 +303,10 @@ export async function loadPortalDatabaseFromSupabase(
     feeAccountsRes,
     feePaymentsRes,
     feeWaiversRes,
+    examsRes,
+    examResultsRes,
+    examTemplatesRes,
+    classHistoryRes,
     auditRes,
   ] = await Promise.all([
     selectScoped('application_settings').order('updated_at', { ascending: false }).limit(1),
@@ -313,8 +323,23 @@ export async function loadPortalDatabaseFromSupabase(
     selectScoped('fee_accounts'),
     selectScoped('fee_payments').order('created_at', { ascending: false }),
     selectScoped('fee_waivers').order('created_at', { ascending: false }),
+    selectScoped('exams'),
+    selectScoped('exam_results').order('updated_at', { ascending: false }),
+    selectScoped('exam_field_templates').eq('scope_key', 'default').order('updated_at', { ascending: false }).limit(1),
+    selectScoped('student_class_history')
+      .order('transfer_date', { ascending: false })
+      .order('created_at', { ascending: false }),
     selectScoped('audit_logs').order('created_at', { ascending: false }).limit(200),
   ]);
+
+  const isOptionalMissingTable = (err: { code?: string; message?: string } | null | undefined) =>
+    Boolean(
+      err &&
+        (err.code === '42P01' ||
+          err.code === 'PGRST205' ||
+          err.message?.includes('does not exist') ||
+          err.message?.includes('Could not find the table'))
+    );
 
   const firstErr =
     settingsRes.error ||
@@ -331,6 +356,10 @@ export async function loadPortalDatabaseFromSupabase(
     feeAccountsRes.error ||
     feePaymentsRes.error ||
     feeWaiversRes.error ||
+    (isOptionalMissingTable(examsRes.error) ? null : examsRes.error) ||
+    (isOptionalMissingTable(examResultsRes.error) ? null : examResultsRes.error) ||
+    (isOptionalMissingTable(examTemplatesRes.error) ? null : examTemplatesRes.error) ||
+    (isOptionalMissingTable(classHistoryRes.error) ? null : classHistoryRes.error) ||
     auditRes.error;
 
   if (firstErr) {
@@ -338,10 +367,16 @@ export async function loadPortalDatabaseFromSupabase(
   }
 
   const sRow = settingsRes.data?.[0];
+  const matchedMaktab = resolvedMaktabId
+    ? maktabs.find((m) => m.id === resolvedMaktabId) ?? null
+    : null;
+  const scopedOrganizationName = resolvedMaktabId
+    ? (sRow?.organization_name || matchedMaktab?.name || UMBRELLA_NAME)
+    : UMBRELLA_NAME;
   const settings: ApplicationSettings = sRow
     ? {
         id: sRow.id,
-        organizationName: sRow.organization_name,
+        organizationName: scopedOrganizationName,
         appName: sRow.app_name,
         logoUrl: sRow.logo_url,
         address: sRow.address || '',
@@ -358,7 +393,10 @@ export async function loadPortalDatabaseFromSupabase(
         lastBackupAt: sRow.last_backup_at,
         updatedAt: sRow.updated_at,
       }
-    : fallback.settings;
+    : {
+        ...fallback.settings,
+        organizationName: scopedOrganizationName,
+      };
 
   const photoPathMap = new Map<string, string>();
   (photosRes.data ?? []).forEach((p: { student_id: string; storage_path: string }) => {
@@ -367,6 +405,7 @@ export async function loadPortalDatabaseFromSupabase(
 
   const sessions: AcademicSession[] = (sessionsRes.data ?? []).map((r) => ({
     id: r.id,
+    maktabId: r.maktab_id ?? null,
     name: r.name,
     startDate: r.start_date,
     endDate: r.end_date,
@@ -417,6 +456,7 @@ export async function loadPortalDatabaseFromSupabase(
         contactPhone: r.contact_phone || undefined,
         guardianAddress: r.guardian_address || undefined,
         notes: r.notes || undefined,
+        suspensionReason: r.suspension_reason ?? null,
         status: r.status,
         photoStoragePath: storagePath,
         photoDataUrl: signedUrl,
@@ -547,6 +587,149 @@ export async function loadPortalDatabaseFromSupabase(
     createdAt: r.created_at,
   }));
 
+  const examsById = new Map<string, Record<string, unknown>>();
+  (examsRes.data ?? []).forEach((ex: Record<string, unknown>) => {
+    if (typeof ex.id === 'string') examsById.set(ex.id, ex);
+  });
+
+  const examResults: SavedExamResultRecord[] = (examResultsRes.data ?? []).map(
+    (r: Record<string, unknown>) => {
+      const parent = typeof r.exam_id === 'string' ? examsById.get(r.exam_id) : undefined;
+      const qAdayegi = Number(r.quran_adayegi ?? 0);
+      const qRawanee = Number(r.quran_rawanee ?? 0);
+      const qLehja = Number(r.quran_lehja ?? 0);
+      const qMax = Number(r.quran_max_total ?? 100) || 100;
+      const dMax = Number(r.deeniyaat_max_total ?? 100) || 100;
+      const aMax = Number(r.attendance_max_total ?? 100) || 100;
+      const qObtained = Number(
+        r.custom_quran_total ?? r.quran_total ?? Math.round((qAdayegi + qRawanee + qLehja) * 100) / 100
+      );
+      const dObtained = Number(r.custom_deeniyaat_total ?? r.deeniyaat_marks ?? 0);
+      const aObtained = Number(r.attendance_marks ?? 0);
+      const grandMax = Number(r.overall_max_total ?? qMax + dMax + aMax) || 300;
+      const grandObtained = Number(
+        r.custom_grand_total ?? r.grand_total ?? Math.round((qObtained + dObtained + aObtained) * 100) / 100
+      );
+      const percentage =
+        grandMax > 0 ? Math.round((grandObtained / grandMax) * 10000) / 100 : 0;
+
+      const rawSnapshot = Array.isArray(r.field_schema_snapshot)
+        ? (r.field_schema_snapshot as SavedExamResultRecord['fieldSchemaSnapshot'][])
+        : null;
+      const rawCustomScores =
+        r.custom_scores && typeof r.custom_scores === 'object' && !Array.isArray(r.custom_scores)
+          ? (r.custom_scores as Record<string, number>)
+          : undefined;
+
+      return {
+        id: String(r.id),
+        sessionId: String(r.session_id),
+        classId: String(r.class_id),
+        studentId: String(r.student_id),
+        examType: ((parent?.exam_type as ExamType) || 'monthly'),
+        examDate: String(
+          r.exam_date ||
+            parent?.exam_date ||
+            (typeof r.updated_at === 'string' ? r.updated_at.slice(0, 10) : new Date().toISOString().slice(0, 10))
+        ),
+        examStatus: ((r.exam_status as ExamStatus) ||
+          (parent?.exam_status as ExamStatus) ||
+          (parent?.is_published ? 'published' : 'draft')),
+        periodFromDate: (r.period_from_date as string | null | undefined) ?? null,
+        periodTillDate: (r.period_till_date as string | null | undefined) ?? null,
+        quranAdayegi: qAdayegi,
+        quranRawanee: qRawanee,
+        quranLehja: qLehja,
+        quranObtained: qObtained,
+        quranMax: qMax,
+        deeniyaatObtained: dObtained,
+        deeniyaatMax: dMax,
+        attendanceObtained: aObtained,
+        attendanceMax: aMax,
+        attendancePresentDays:
+          r.attendance_present_days !== null && r.attendance_present_days !== undefined
+            ? Number(r.attendance_present_days)
+            : null,
+        attendanceWorkingDays:
+          r.attendance_working_days !== null && r.attendance_working_days !== undefined
+            ? Number(r.attendance_working_days)
+            : null,
+        attendanceSundaysCount:
+          r.attendance_sundays_count !== null && r.attendance_sundays_count !== undefined
+            ? Number(r.attendance_sundays_count)
+            : null,
+        attendanceMonths: Array.isArray(r.attendance_months_breakdown)
+          ? (r.attendance_months_breakdown as SavedExamResultRecord['attendanceMonths'])
+          : [],
+        grandObtained,
+        grandMax,
+        percentage,
+        quranSyllabusCovered: String(r.quran_syllabus_covered ?? ''),
+        deeniyaatSyllabusCovered: String(r.deeniyaat_syllabus_covered ?? ''),
+        remarks: r.remarks ? String(r.remarks) : '',
+        subjectRemarks:
+          r.subject_remarks && typeof r.subject_remarks === 'object' && !Array.isArray(r.subject_remarks)
+            ? (r.subject_remarks as Record<string, string>)
+            : {},
+        customScoresByFieldId: rawCustomScores,
+        fieldSchemaSnapshot: rawSnapshot?.[0],
+        classNameSnapshot: r.class_name_snapshot ? String(r.class_name_snapshot) : undefined,
+        updatedAt: String(r.updated_at || new Date().toISOString()),
+      };
+    }
+  );
+
+  const classHistory: StudentClassHistory[] = (classHistoryRes.data ?? []).map(
+    (r: Record<string, unknown>) => {
+      const rawSummary =
+        r.marks_summary && typeof r.marks_summary === 'object' && !Array.isArray(r.marks_summary)
+          ? (r.marks_summary as Record<string, unknown>)
+          : null;
+      return {
+        id: String(r.id),
+        maktabId: (r.maktab_id as string | null | undefined) ?? null,
+        studentId: String(r.student_id),
+        fromClassId: String(r.from_class_id),
+        fromClassName: String(r.from_class_name || ''),
+        toClassId: String(r.to_class_id),
+        toClassName: String(r.to_class_name || ''),
+        sessionId: String(r.session_id),
+        sessionName: String(r.session_name || ''),
+        toSessionId: (r.to_session_id as string | null | undefined) ?? null,
+        toSessionName: (r.to_session_name as string | null | undefined) ?? null,
+        previousRollNumber: String(r.previous_roll_number || ''),
+        newRollNumber: (r.new_roll_number as string | null | undefined) ?? null,
+        transferDate: String(r.transfer_date || ''),
+        transferType: (r.transfer_type === 'demoted' ? 'demoted' : 'promoted') as TransferType,
+        reason: (r.reason as string | null | undefined) ?? null,
+        marksSummary: rawSummary
+          ? {
+              examCount: Number(rawSummary.examCount ?? 0) || 0,
+              combinedObtained: Number(rawSummary.combinedObtained ?? 0) || 0,
+              combinedMax: Number(rawSummary.combinedMax ?? 0) || 0,
+              combinedPercentage: Number(rawSummary.combinedPercentage ?? 0) || 0,
+            }
+          : undefined,
+        createdAt: String(r.created_at || new Date().toISOString()),
+      };
+    }
+  );
+
+  const tplRow = (examTemplatesRes.data ?? [])[0] as Record<string, unknown> | undefined;
+  const examFieldTemplate: SavedExamFieldTemplate | undefined = tplRow
+    ? {
+        quranFields: Array.isArray(tplRow.quran_fields)
+          ? (tplRow.quran_fields as SavedExamFieldTemplate['quranFields'])
+          : [],
+        deeniyaatFields: Array.isArray(tplRow.deeniyaat_fields)
+          ? (tplRow.deeniyaat_fields as SavedExamFieldTemplate['deeniyaatFields'])
+          : [],
+        attendanceLabel: String(tplRow.attendance_label || 'Attendance'),
+        attendanceMaxMarks: Number(tplRow.attendance_max_marks || 100),
+        updatedAt: String(tplRow.updated_at || new Date().toISOString()),
+      }
+    : undefined;
+
   return {
     ok: true,
     data: {
@@ -564,6 +747,13 @@ export async function loadPortalDatabaseFromSupabase(
       feeAccounts,
       feePayments,
       feeWaivers,
+      examResults,
+      classHistory,
+      ...(examFieldTemplate &&
+      examFieldTemplate.quranFields.length > 0 &&
+      examFieldTemplate.deeniyaatFields.length > 0
+        ? { examFieldTemplate }
+        : {}),
       auditLogs,
     },
   };
@@ -577,16 +767,22 @@ export async function insertAuditLogSupabase(
   entityType: string,
   entityId?: string | null,
   details?: Record<string, unknown>,
-  clientOverride?: SupabaseClient
+  clientOverride?: SupabaseClient,
+  maktabId?: string | null
 ): Promise<{ ok: boolean; error?: string }> {
   const client = clientOverride ?? getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
-  const { error } = await client.from('audit_logs').insert({
+  const payload: Record<string, unknown> = {
     action,
     entity_type: entityType,
     entity_id: entityId ?? null,
     details: details ?? null,
-  });
+  };
+  const cleanMaktabId = maktabId?.trim() || null;
+  if (cleanMaktabId && isValidUuid(cleanMaktabId)) {
+    payload.maktab_id = cleanMaktabId;
+  }
+  const { error } = await client.from('audit_logs').insert(payload);
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 
@@ -667,8 +863,12 @@ export function formatPostgresConflictError(error: {
     if (combined.includes('student_code')) {
       return 'Student ID/code already exists. Please retry enrolling to generate a unique code.';
     }
-    if (combined.includes('roll_number') || combined.includes('uq_student_roll_class_session')) {
-      return 'That roll number is already assigned to another student in this class and session.';
+    if (
+      combined.includes('roll_number') ||
+      combined.includes('uq_student_roll_class_session') ||
+      combined.includes('idx_students_active_roll_unique')
+    ) {
+      return 'That roll number is already assigned to another active student in this class and session. Apply the active-only roll index migration in Supabase SQL Editor if an archived student holds that roll number.';
     }
     if (combined.includes('academic_sessions') || combined.includes('name')) {
       return 'A record with this name already exists in the selected Maktab.';
@@ -676,6 +876,12 @@ export function formatPostgresConflictError(error: {
     return `Duplicate record conflict: ${msg}`;
   }
   if (error.code === '23503' || combined.includes('foreign key')) {
+    if (
+      combined.includes('still referenced from table') ||
+      combined.includes('update or delete on table "classes"')
+    ) {
+      return 'Cannot delete class because linked students, exams, or history records still reference it. Reassign students or archive the class instead.';
+    }
     if (combined.includes('session_id')) {
       return 'Selected academic session does not exist in Supabase yet. Save/create the session first.';
     }
@@ -752,6 +958,61 @@ export async function upsertClassSupabase(
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 
+export async function deleteClassSupabase(
+  classId: string,
+  clientOverride?: SupabaseClient,
+  maktabId?: string | null
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  let query = client.from('classes').delete().eq('id', classId);
+  const cleanMaktab = maktabId?.trim() || null;
+  if (cleanMaktab && isValidUuid(cleanMaktab)) {
+    query = query.eq('maktab_id', cleanMaktab);
+  }
+  const { data, error } = await query.select('id');
+  if (error) {
+    return { ok: false, error: formatPostgresConflictError(error) };
+  }
+  if (!data || data.length === 0) {
+    return {
+      ok: false,
+      error:
+        'Class could not be deleted (0 rows affected). Delete permission is not enabled in the database yet. Apply the class-delete migration in Supabase SQL Editor or use Archive Class.',
+    };
+  }
+  return { ok: true };
+}
+
+export async function reassignClassDependenciesSupabase(
+  fromClassId: string,
+  toClassId: string,
+  clientOverride?: SupabaseClient,
+  maktabId?: string | null
+): Promise<{ ok: boolean; missingRpc?: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const cleanMaktab = maktabId?.trim() || null;
+  if (!cleanMaktab || !isValidUuid(cleanMaktab)) {
+    return { ok: false, error: 'A valid Maktab must be selected before reassigning class records.' };
+  }
+  if (typeof client.rpc !== 'function') {
+    return { ok: false, missingRpc: true, error: 'RPC client unavailable.' };
+  }
+  const { error } = await client.rpc('reassign_class_dependencies', {
+    p_maktab_id: cleanMaktab,
+    p_from_class_id: fromClassId,
+    p_to_class_id: toClassId,
+  });
+  if (error) {
+    if (error.code === '42883' || error.code === 'PGRST202' || /reassign_class_dependencies/i.test(error.message)) {
+      return { ok: false, missingRpc: true, error: error.message };
+    }
+    return { ok: false, error: formatPostgresConflictError(error) };
+  }
+  return { ok: true };
+}
+
 export async function upsertStudentSupabase(
   student: Student,
   clientOverride?: SupabaseClient,
@@ -774,6 +1035,9 @@ export async function upsertStudentSupabase(
     notes: student.notes || null,
     status: student.status,
   };
+  if (student.suspensionReason !== undefined) {
+    payload.suspension_reason = student.suspensionReason || null;
+  }
   if (maktabId !== undefined) {
     const clean = maktabId?.trim() || null;
     if (!clean || !isValidUuid(clean)) {
@@ -781,17 +1045,134 @@ export async function upsertStudentSupabase(
     }
     payload.maktab_id = clean;
   }
-  const { error } = await client.from('students').upsert(payload);
+  let { error } = await client.from('students').upsert(payload);
+  // Tolerant fallback if migration 011 column suspension_reason is not yet applied
+  if (error && 'suspension_reason' in payload && /suspension_reason/i.test(error.message)) {
+    delete payload.suspension_reason;
+    const retry = await client.from('students').upsert(payload);
+    error = retry.error;
+  }
+  if (error && student.status === 'suspended' && /check constraint/i.test(error.message)) {
+    return {
+      ok: false,
+      error: "Database constraint missing 'suspended' status. Run supabase/migrations/011_suspended_students_and_subject_remarks.sql in Supabase SQL Editor.",
+    };
+  }
   return error ? { ok: false, error: formatPostgresConflictError(error) } : { ok: true };
 }
 
-export async function upsertAttendancePeriodSupabase(
-  period: AttendancePeriod,
+export async function deleteStudentSupabase(
+  studentId: string,
+  clientOverride?: SupabaseClient,
+  maktabId?: string | null
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  let query = client.from('students').delete().eq('id', studentId);
+  const cleanMaktab = maktabId?.trim() || null;
+  if (cleanMaktab && isValidUuid(cleanMaktab)) {
+    query = query.eq('maktab_id', cleanMaktab);
+  }
+  const { error } = await query;
+  return error ? { ok: false, error: formatPostgresConflictError(error) } : { ok: true };
+}
+
+export async function removeStudentPhotoStorageSupabase(
+  storagePath: string | null | undefined,
+  clientOverride?: SupabaseClient
+): Promise<void> {
+  if (!storagePath) return;
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client?.storage) return;
+  try {
+    await client.storage.from(STUDENT_PHOTOS_BUCKET).remove([storagePath]);
+  } catch {
+    // Ignore cleanup errors if object already removed
+  }
+}
+
+export async function permanentlyDeleteStudentCascadeSupabase(
+  studentId: string,
+  confirmForce: boolean,
   clientOverride?: SupabaseClient
 ): Promise<{ ok: boolean; error?: string }> {
   const client = clientOverride ?? getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
-  const { error } = await client.from('attendance_periods').upsert({
+  const { error } = await client.rpc('permanently_delete_student_cascade', {
+    p_student_id: studentId,
+    p_confirm_force: confirmForce,
+  });
+  if (error) {
+    if (error.code === '42883' || error.code === 'PGRST202' || /permanently_delete_student_cascade/i.test(error.message)) {
+      return {
+        ok: false,
+        error:
+          'Permanent student delete RPC missing. Run supabase/migrations/012_student_class_history_and_delete_support.sql in Supabase SQL Editor.',
+      };
+    }
+    return { ok: false, error: formatPostgresConflictError(error) };
+  }
+  return { ok: true };
+}
+
+export async function insertStudentClassHistorySupabase(
+  entry: StudentClassHistory,
+  clientOverride?: SupabaseClient,
+  maktabId?: string | null
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const cleanMaktab = (entry.maktabId || maktabId || '').trim() || null;
+  if (!cleanMaktab || !isValidUuid(cleanMaktab)) {
+    return { ok: false, error: 'A valid Maktab UUID is required before saving class transfer history.' };
+  }
+  const payload: Record<string, unknown> = {
+    id: entry.id,
+    maktab_id: cleanMaktab,
+    student_id: entry.studentId,
+    from_class_id: entry.fromClassId,
+    from_class_name: entry.fromClassName,
+    to_class_id: entry.toClassId,
+    to_class_name: entry.toClassName,
+    session_id: entry.sessionId,
+    session_name: entry.sessionName,
+    to_session_id: entry.toSessionId ?? entry.sessionId,
+    to_session_name: entry.toSessionName ?? entry.sessionName,
+    previous_roll_number: entry.previousRollNumber,
+    new_roll_number: entry.newRollNumber ?? null,
+    transfer_date: entry.transferDate,
+    transfer_type: entry.transferType ?? 'promoted',
+    reason: entry.reason ?? null,
+    marks_summary: entry.marksSummary ?? {},
+  };
+  let { error } = await client.from('student_class_history').upsert(payload);
+  // Tolerant fallback if migration 015 transfer_type column is not yet deployed
+  if (error && /transfer_type/i.test(error.message)) {
+    delete payload.transfer_type;
+    const retry = await client.from('student_class_history').upsert(payload);
+    error = retry.error;
+  }
+  if (error) {
+    if (error.code === '42P01' || error.code === 'PGRST205' || /student_class_history/i.test(error.message)) {
+      return {
+        ok: false,
+        error:
+          'Table "student_class_history" is missing. Run supabase/migrations/012_student_class_history_and_delete_support.sql in Supabase SQL Editor.',
+      };
+    }
+    return { ok: false, error: formatPostgresConflictError(error) };
+  }
+  return { ok: true };
+}
+
+export async function upsertAttendancePeriodSupabase(
+  period: AttendancePeriod,
+  clientOverride?: SupabaseClient,
+  maktabId?: string | null
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const payload: Record<string, unknown> = {
     id: period.id,
     session_id: period.sessionId,
     label: period.label,
@@ -804,37 +1185,42 @@ export async function upsertAttendancePeriodSupabase(
     calculated_working_days: period.calculatedWorkingDays,
     manual_working_days: period.manualWorkingDays,
     display_order: period.displayOrder,
-  });
+  };
+  if (maktabId && isValidUuid(maktabId.trim())) payload.maktab_id = maktabId.trim();
+  const { error } = await client.from('attendance_periods').upsert(payload);
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 
 export async function upsertAttendanceRecordSupabase(
   record: AttendanceRecord,
-  clientOverride?: SupabaseClient
+  clientOverride?: SupabaseClient,
+  maktabId?: string | null
 ): Promise<{ ok: boolean; error?: string }> {
   const client = clientOverride ?? getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
-  const { error } = await client.from('attendance_records').upsert(
-    {
-      id: record.id,
-      session_id: record.sessionId,
-      attendance_period_id: record.attendancePeriodId,
-      student_id: record.studentId,
-      present_days: record.presentDays,
-      remarks: record.remarks || null,
-    },
-    { onConflict: 'attendance_period_id,student_id' }
-  );
+  const payload: Record<string, unknown> = {
+    id: record.id,
+    session_id: record.sessionId,
+    attendance_period_id: record.attendancePeriodId,
+    student_id: record.studentId,
+    present_days: record.presentDays,
+    remarks: record.remarks || null,
+  };
+  if (maktabId && isValidUuid(maktabId.trim())) payload.maktab_id = maktabId.trim();
+  const { error } = await client.from('attendance_records').upsert(payload, {
+    onConflict: 'attendance_period_id,student_id',
+  });
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 
 export async function upsertSubjectSupabase(
   subject: Subject,
-  clientOverride?: SupabaseClient
+  clientOverride?: SupabaseClient,
+  maktabId?: string | null
 ): Promise<{ ok: boolean; error?: string }> {
   const client = clientOverride ?? getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
-  const { error } = await client.from('subjects').upsert({
+  const payload: Record<string, unknown> = {
     id: subject.id,
     session_id: subject.sessionId,
     class_id: subject.classId ?? null,
@@ -845,28 +1231,32 @@ export async function upsertSubjectSupabase(
     pass_marks: subject.passMarks ?? null,
     display_order: subject.displayOrder,
     is_active: subject.isActive,
-  });
+  };
+  if (maktabId && isValidUuid(maktabId.trim())) payload.maktab_id = maktabId.trim();
+  const { error } = await client.from('subjects').upsert(payload);
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 
 export async function upsertStudentMarkSupabase(
   mark: StudentMark,
-  clientOverride?: SupabaseClient
+  clientOverride?: SupabaseClient,
+  maktabId?: string | null
 ): Promise<{ ok: boolean; error?: string }> {
   const client = clientOverride ?? getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
-  const { error } = await client.from('student_marks').upsert(
-    {
-      id: mark.id,
-      session_id: mark.sessionId,
-      student_id: mark.studentId,
-      subject_id: mark.subjectId,
-      obtained_marks: mark.obtainedMarks,
-      is_absent: mark.isAbsent,
-      remarks: mark.remarks ?? null,
-    },
-    { onConflict: 'session_id,student_id,subject_id' }
-  );
+  const payload: Record<string, unknown> = {
+    id: mark.id,
+    session_id: mark.sessionId,
+    student_id: mark.studentId,
+    subject_id: mark.subjectId,
+    obtained_marks: mark.obtainedMarks,
+    is_absent: mark.isAbsent,
+    remarks: mark.remarks ?? null,
+  };
+  if (maktabId && isValidUuid(maktabId.trim())) payload.maktab_id = maktabId.trim();
+  const { error } = await client.from('student_marks').upsert(payload, {
+    onConflict: 'session_id,student_id,subject_id',
+  });
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 
@@ -903,11 +1293,12 @@ export async function upsertFeeAccountSupabase(
  */
 export async function insertFeePaymentSupabase(
   payment: FeePayment,
-  clientOverride?: SupabaseClient
+  clientOverride?: SupabaseClient,
+  maktabId?: string | null
 ): Promise<{ ok: boolean; error?: string }> {
   const client = clientOverride ?? getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
-  const { error } = await client.from('fee_payments').insert({
+  const payload: Record<string, unknown> = {
     id: payment.id,
     fee_account_id: payment.feeAccountId,
     session_id: payment.sessionId,
@@ -919,17 +1310,20 @@ export async function insertFeePaymentSupabase(
     entry_type: payment.entryType,
     corrects_payment_id: payment.correctsPaymentId ?? null,
     notes: payment.notes ?? null,
-  });
+  };
+  if (maktabId && isValidUuid(maktabId.trim())) payload.maktab_id = maktabId.trim();
+  const { error } = await client.from('fee_payments').insert(payload);
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 
 export async function insertFeeWaiverSupabase(
   waiver: FeeWaiver,
-  clientOverride?: SupabaseClient
+  clientOverride?: SupabaseClient,
+  maktabId?: string | null
 ): Promise<{ ok: boolean; error?: string }> {
   const client = clientOverride ?? getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
-  const { error } = await client.from('fee_waivers').insert({
+  const payload: Record<string, unknown> = {
     id: waiver.id,
     fee_account_id: waiver.feeAccountId,
     session_id: waiver.sessionId,
@@ -939,7 +1333,9 @@ export async function insertFeeWaiverSupabase(
     approved_date: waiver.approvedDate,
     status: waiver.status,
     notes: waiver.notes ?? null,
-  });
+  };
+  if (maktabId && isValidUuid(maktabId.trim())) payload.maktab_id = maktabId.trim();
+  const { error } = await client.from('fee_waivers').insert(payload);
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 
@@ -1125,6 +1521,229 @@ export async function upsertExamResultSupabase(
       remarks: input.remarks ?? null,
     },
     { onConflict: 'maktab_id,exam_id,student_id' }
+  );
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+function resolveExamMonthKey(record: Pick<SavedExamResultRecord, 'examType' | 'examDate'>): string {
+  if (record.examType === 'yearly') return 'ANNUAL';
+  if (record.examType === 'six_month') return 'H1';
+  return record.examDate?.slice(0, 7) || new Date().toISOString().slice(0, 7);
+}
+
+async function ensureParentExamIdSupabase(
+  record: SavedExamResultRecord,
+  maktabId: string,
+  client: SupabaseClient
+): Promise<{ ok: boolean; examId?: string; error?: string }> {
+  const examMonth = resolveExamMonthKey(record);
+  const { data, error } = await client
+    .from('exams')
+    .upsert(
+      {
+        maktab_id: maktabId,
+        session_id: record.sessionId,
+        class_id: record.classId,
+        exam_type: record.examType,
+        title: `${formatExamBasisLabel(record.examType)} (${examMonth})`,
+        exam_month: examMonth,
+        exam_date: record.examDate || null,
+        exam_status: record.examStatus,
+        period_from_date: record.periodFromDate ?? null,
+        period_till_date: record.periodTillDate ?? null,
+        is_published: record.examStatus === 'published',
+      },
+      { onConflict: 'maktab_id,session_id,class_id,exam_type,exam_month' }
+    )
+    .select('id')
+    .single();
+
+  if (error || !data?.id) {
+    return { ok: false, error: error?.message || 'Could not resolve exam definition row.' };
+  }
+  return { ok: true, examId: String(data.id) };
+}
+
+export async function upsertSavedExamResultRecordSupabase(
+  record: SavedExamResultRecord,
+  maktabId: string,
+  clientOverride?: SupabaseClient,
+  cachedExamId?: string
+): Promise<{ ok: boolean; id?: string; examId?: string; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  if (!maktabId || !isValidUuid(maktabId)) {
+    return { ok: false, error: 'A valid Maktab UUID is required to persist exam results.' };
+  }
+
+  let examId = cachedExamId;
+  if (!examId) {
+    const parent = await ensureParentExamIdSupabase(record, maktabId, client);
+    if (!parent.ok || !parent.examId) return { ok: false, error: parent.error };
+    examId = parent.examId;
+  }
+
+  const clampedQuran = Math.max(0, Math.min(100, Number(record.quranObtained) || 0));
+  const clampedDeen = Math.max(0, Math.min(100, Number(record.deeniyaatObtained) || 0));
+  const clampedAtt = Math.max(0, Math.min(100, Number(record.attendanceObtained) || 0));
+
+  const legacySum = record.quranAdayegi + record.quranRawanee + record.quranLehja;
+  const legacyInvalid =
+    record.quranAdayegi < 0 ||
+    record.quranAdayegi > 50 ||
+    record.quranRawanee < 0 ||
+    record.quranRawanee > 30 ||
+    record.quranLehja < 0 ||
+    record.quranLehja > 20 ||
+    Math.abs(legacySum - clampedQuran) > 0.05;
+  const legacyBuckets = legacyInvalid
+    ? splitQuranMarksIntoBuckets(clampedQuran)
+    : {
+        quranAdayegi: record.quranAdayegi,
+        quranRawanee: record.quranRawanee,
+        quranLehja: record.quranLehja,
+      };
+
+  const payload = {
+    maktab_id: maktabId,
+    exam_id: examId,
+    session_id: record.sessionId,
+    class_id: record.classId,
+    student_id: record.studentId,
+    quran_adayegi: legacyBuckets.quranAdayegi,
+    quran_rawanee: legacyBuckets.quranRawanee,
+    quran_lehja: legacyBuckets.quranLehja,
+    deeniyaat_marks: Math.min(100, clampedDeen),
+    attendance_marks: Math.min(100, clampedAtt),
+    exam_date: record.examDate || null,
+    exam_status: record.examStatus,
+    period_from_date: record.periodFromDate ?? null,
+    period_till_date: record.periodTillDate ?? null,
+    attendance_present_days: record.attendancePresentDays ?? null,
+    attendance_working_days: record.attendanceWorkingDays ?? null,
+    attendance_sundays_count: record.attendanceSundaysCount ?? null,
+    attendance_months_breakdown: record.attendanceMonths ?? [],
+    custom_scores: record.customScoresByFieldId ?? {},
+    field_schema_snapshot: record.fieldSchemaSnapshot ? [record.fieldSchemaSnapshot] : [],
+    quran_max_total: record.quranMax || 100,
+    deeniyaat_max_total: record.deeniyaatMax || 100,
+    attendance_max_total: record.attendanceMax || 100,
+    overall_max_total: record.grandMax || 300,
+    custom_quran_total: record.quranObtained,
+    custom_deeniyaat_total: record.deeniyaatObtained,
+    custom_grand_total: record.grandObtained,
+    quran_syllabus_covered: record.quranSyllabusCovered ?? '',
+    deeniyaat_syllabus_covered: record.deeniyaatSyllabusCovered ?? '',
+    remarks: record.remarks ?? null,
+    subject_remarks: record.subjectRemarks ?? {},
+    ...(record.classNameSnapshot ? { class_name_snapshot: record.classNameSnapshot } : {}),
+  };
+
+  let { error } = await client
+    .from('exam_results')
+    .upsert(payload, { onConflict: 'maktab_id,exam_id,student_id' });
+
+  // Tolerant fallback if migration 011/012 snapshot columns are not yet deployed
+  if (error && /subject_remarks|class_name_snapshot/i.test(error.message)) {
+    const fallbackPayload: Record<string, unknown> = { ...payload };
+    if (/subject_remarks/i.test(error.message)) delete fallbackPayload.subject_remarks;
+    if (/class_name_snapshot/i.test(error.message)) delete fallbackPayload.class_name_snapshot;
+    const retry = await client
+      .from('exam_results')
+      .upsert(fallbackPayload, { onConflict: 'maktab_id,exam_id,student_id' });
+    error = retry.error;
+  }
+
+  return error ? { ok: false, error: error.message } : { ok: true, id: record.id, examId };
+}
+
+export async function batchUpsertSavedExamResultsSupabase(
+  items: ReadonlyArray<{ record: SavedExamResultRecord; maktabId: string }>,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; savedCount: number; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, savedCount: 0, error: 'Supabase is not configured.' };
+  if (items.length === 0) return { ok: true, savedCount: 0 };
+
+  const examIdCache = new Map<string, string>();
+  let savedCount = 0;
+
+  for (const item of items) {
+    const { record, maktabId } = item;
+    if (!maktabId || !isValidUuid(maktabId)) {
+      return {
+        ok: false,
+        savedCount,
+        error: 'Each student must belong to a valid Maktab UUID before saving batch exam marks.',
+      };
+    }
+
+    const cacheKey = `${maktabId}:${record.sessionId}:${record.classId}:${record.examType}:${resolveExamMonthKey(record)}`;
+    let examId = examIdCache.get(cacheKey);
+    if (!examId) {
+      const parent = await ensureParentExamIdSupabase(record, maktabId, client);
+      if (!parent.ok || !parent.examId) {
+        return { ok: false, savedCount, error: parent.error };
+      }
+      examId = parent.examId;
+      examIdCache.set(cacheKey, examId);
+    }
+
+    const res = await upsertSavedExamResultRecordSupabase(record, maktabId, client, examId);
+    if (!res.ok) {
+      return { ok: false, savedCount, error: res.error };
+    }
+    savedCount += 1;
+  }
+
+  return { ok: true, savedCount };
+}
+
+export async function publishExamResultSupabase(
+  examResultId: string,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  if (!isValidUuid(examResultId)) return { ok: true };
+  const { error } = await client
+    .from('exam_results')
+    .update({ exam_status: 'published' })
+    .eq('id', examResultId);
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export async function deleteExamResultSupabase(
+  examResultId: string,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  if (!isValidUuid(examResultId)) return { ok: true };
+  const { error } = await client.from('exam_results').delete().eq('id', examResultId);
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export async function upsertExamFieldTemplateSupabase(
+  template: SavedExamFieldTemplate,
+  maktabId: string,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  if (!maktabId || !isValidUuid(maktabId)) {
+    return { ok: false, error: 'Select a specific Maktab before saving custom exam fields.' };
+  }
+  const { error } = await client.from('exam_field_templates').upsert(
+    {
+      maktab_id: maktabId,
+      scope_key: 'default',
+      quran_fields: template.quranFields,
+      deeniyaat_fields: template.deeniyaatFields,
+      attendance_label: template.attendanceLabel,
+      attendance_max_marks: template.attendanceMaxMarks,
+    },
+    { onConflict: 'maktab_id,scope_key' }
   );
   return error ? { ok: false, error: error.message } : { ok: true };
 }

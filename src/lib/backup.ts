@@ -33,6 +33,7 @@ export interface BackupManifest {
     classSyllabi?: number;
     exams?: number;
     examResults?: number;
+    classHistory?: number;
     expenses?: number;
   };
   checksum: string;
@@ -131,6 +132,8 @@ export function buildBackupBundle(
       feeAccounts: deduplicatedData.feeAccounts.length,
       feePayments: deduplicatedData.feePayments.length,
       feeWaivers: deduplicatedData.feeWaivers.length,
+      examResults: (deduplicatedData.examResults ?? []).length,
+      classHistory: (deduplicatedData.classHistory ?? []).length,
       auditLogs: deduplicatedData.auditLogs.length,
     },
     checksum,
@@ -253,6 +256,8 @@ export function validateBackupJson(jsonText: string): BackupValidationResult {
         feeAccounts: data.feeAccounts.length,
         feePayments: data.feePayments.length,
         feeWaivers: data.feeWaivers.length,
+        examResults: (data.examResults ?? []).length,
+        classHistory: (data.classHistory ?? []).length,
         auditLogs: data.auditLogs.length,
       },
       data,

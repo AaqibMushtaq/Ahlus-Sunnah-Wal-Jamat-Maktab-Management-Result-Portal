@@ -26,7 +26,8 @@ export interface PendingSignupRequest {
   requestedMaktabId?: string | null;
   createdAt: string;
 }
-export type StudentStatus = 'active' | 'inactive' | 'archived' | 'transferred';
+export type StudentStatus = 'active' | 'inactive' | 'archived' | 'transferred' | 'suspended';
+export type TransferType = 'promoted' | 'demoted';
 export type FeeStatus = 'CLEARED' | 'PARTIALLY_PAID' | 'DUE' | 'WAIVED';
 export type PaymentMethod = 'cash' | 'bank_transfer' | 'upi' | 'cheque' | 'other';
 export type PaymentEntryType = 'payment' | 'correction' | 'reversal';
@@ -61,6 +62,7 @@ export interface ApplicationSettings {
 
 export interface AcademicSession {
   id: string;
+  maktabId?: string | null;
   name: string;
   startDate: string;
   endDate: string;
@@ -105,7 +107,12 @@ export interface Student {
   contactPhone?: string;
   guardianAddress?: string;
   notes?: string;
+  suspensionReason?: string | null;
   status: StudentStatus;
+  archived?: boolean;
+  isArchived?: boolean;
+  archivedAt?: string | null;
+  deletedAt?: string | null;
   photoDataUrl?: string | null; // Used in local mode or signed URL cache
   photoStoragePath?: string | null;
   // Fee plan fields (Migration 005/006)
@@ -285,6 +292,7 @@ export interface SubjectMarkBreakdown {
   maxMarks: number;
   obtainedMarks: number | null;
   isAbsent: boolean;
+  remarks?: string;
   passMarks?: number | null;
 }
 
@@ -347,9 +355,38 @@ export interface SavedExamResultRecord {
   percentage: number;
   quranSyllabusCovered?: string;
   deeniyaatSyllabusCovered?: string;
+  remarks?: string;
+  subjectRemarks?: Record<string, string>;
   customScoresByFieldId?: Record<string, number>;
   fieldSchemaSnapshot?: SavedExamFieldTemplate;
+  classNameSnapshot?: string;
   updatedAt: string;
+}
+
+export interface StudentClassHistory {
+  id: string;
+  maktabId?: string | null;
+  studentId: string;
+  fromClassId: string;
+  fromClassName: string;
+  toClassId: string;
+  toClassName: string;
+  sessionId: string;
+  sessionName: string;
+  toSessionId?: string | null;
+  toSessionName?: string | null;
+  previousRollNumber: string;
+  newRollNumber?: string | null;
+  transferDate: string; // YYYY-MM-DD
+  transferType?: TransferType;
+  reason?: string | null;
+  marksSummary?: {
+    examCount: number;
+    combinedObtained: number;
+    combinedMax: number;
+    combinedPercentage: number;
+  };
+  createdAt: string;
 }
 
 export interface SavedExamFieldTemplate {
@@ -365,6 +402,7 @@ export interface PortalDatabase {
   pendingRequests?: PendingSignupRequest[];
   examResults?: SavedExamResultRecord[];
   examFieldTemplate?: SavedExamFieldTemplate;
+  classHistory?: StudentClassHistory[];
   settings: ApplicationSettings;
   sessions: AcademicSession[];
   classes: MaktabClass[];

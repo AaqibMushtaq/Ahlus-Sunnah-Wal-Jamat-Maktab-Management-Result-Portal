@@ -1,7 +1,9 @@
 import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { LanguageProvider } from '@/context/LanguageContext';
 import { PortalProvider } from '@/context/PortalContext';
 import { AuthGate } from '@/components/auth/AuthGate';
+import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { DashboardPage } from '@/pages/DashboardPage';
@@ -23,12 +25,14 @@ import { ExpensesPage } from '@/pages/ExpensesPage';
 export function App() {
   return (
     <ErrorBoundary>
-      <AuthGate>
-        <PortalProvider>
-          <BrowserRouter>
+      <LanguageProvider>
+        <AuthGate>
+          <PortalProvider>
+            <BrowserRouter>
             <Routes>
               <Route element={<AppLayout />}>
                 <Route path="/" element={<DashboardPage />} />
+                <Route path="/dashboard" element={<Navigate to="/" replace />} />
                 <Route path="/classes" element={<ClassesPage />} />
                 <Route path="/classes/:classId" element={<ClassDetailPage />} />
                 <Route path="/students" element={<StudentsPage />} />
@@ -42,13 +46,21 @@ export function App() {
                 <Route path="/merit-list" element={<MeritListPage />} />
                 <Route path="/reports" element={<ReportsPage />} />
                 <Route path="/settings" element={<SettingsPage />} />
-                <Route path="/super-admin" element={<SuperAdminPage />} />
+                <Route
+                  path="/super-admin"
+                  element={
+                    <ProtectedRoute requireSuperAdmin>
+                      <SuperAdminPage />
+                    </ProtectedRoute>
+                  }
+                />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Route>
             </Routes>
           </BrowserRouter>
         </PortalProvider>
       </AuthGate>
+      </LanguageProvider>
     </ErrorBoundary>
   );
 }

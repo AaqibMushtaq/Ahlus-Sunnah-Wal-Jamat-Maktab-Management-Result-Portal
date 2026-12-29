@@ -6,6 +6,8 @@ import {
   calculateFeeSummary,
   calculateMonthWorkingDays,
   getCalendarDaysInMonth,
+  isActiveRosterStudent,
+  isArchivedStudent,
   validateObtainedMarks,
   validatePresentDays,
 } from './calculations';
@@ -442,6 +444,45 @@ describe('Eligibility-Based Automatic Merit Ranking', () => {
     });
     expect(results.find((r) => r.student.id === 'bilal')!.isComplete).toBe(false);
     expect(results.find((r) => r.student.id === 'bilal')!.isRankingEligible).toBe(false);
+    expect(results.find((r) => r.student.id === 'ahmad')!.officialRank).toBe(1);
+    expect(results.find((r) => r.student.id === 'zaid')!.officialRank).toBe(2);
+  });
+
+  it('detects all archived/soft-deleted flags via isArchivedStudent & excludes from calculateClassResults', () => {
+    expect(isArchivedStudent({ status: 'archived' })).toBe(true);
+    expect(isArchivedStudent({ archived: true })).toBe(true);
+    expect(isArchivedStudent({ isArchived: true })).toBe(true);
+    expect(isArchivedStudent({ archivedAt: '2026-12-20T00:00:00Z' })).toBe(true);
+    expect(isArchivedStudent({ deletedAt: '2026-12-20T00:00:00Z' })).toBe(true);
+    expect(isArchivedStudent({ status: 'active' })).toBe(false);
+    expect(isActiveRosterStudent({ status: 'active' })).toBe(true);
+    expect(isActiveRosterStudent({ status: 'transferred' })).toBe(false);
+    expect(isActiveRosterStudent({ status: 'inactive' })).toBe(false);
+    expect(isActiveRosterStudent({ status: 'suspended' })).toBe(false);
+    expect(isActiveRosterStudent({ status: 'archived' })).toBe(false);
+
+    const archivedBilal: Student = {
+      ...bilal,
+      status: 'archived',
+      archived: true,
+      archivedAt: '2026-12-20T00:00:00Z',
+    };
+    const results = calculateClassResults({
+      students: [ahmad, archivedBilal, zaid],
+      maktabClass: classA,
+      session: baseSession,
+      settings: baseSettings,
+      periods,
+      attendanceRecords: baseAttendance,
+      subjects,
+      studentMarks: baseMarks,
+      feeAccounts,
+      feePayments: clearedPayments,
+      feeWaivers: [],
+    });
+
+    expect(results).toHaveLength(2);
+    expect(results.some((r) => r.student.id === 'bilal')).toBe(false);
     expect(results.find((r) => r.student.id === 'ahmad')!.officialRank).toBe(1);
     expect(results.find((r) => r.student.id === 'zaid')!.officialRank).toBe(2);
   });

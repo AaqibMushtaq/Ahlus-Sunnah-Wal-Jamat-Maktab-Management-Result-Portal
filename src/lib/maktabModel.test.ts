@@ -9,6 +9,7 @@ import {
   calculateMultiMonthAttendance,
   calculateStandardizedTotals,
   countSundaysInMonth,
+  getClassDeleteGuard,
   getDaysInMonth,
   getNextMonthKey,
   isClassArchived,
@@ -21,6 +22,7 @@ import {
   type MaktabExpense,
   type StandardizedExamResult,
 } from './maktabModel';
+import { buildBackupBundle, validateBackupJson } from './backup';
 import type { ComputedStudentResult, SavedExamResultRecord } from '@/types/database';
 import { createInitialDatabase } from './seedData';
 
@@ -446,5 +448,54 @@ describe('Natural Class Sorting & Archived Status Helpers', () => {
     expect(isClassArchived({ isActive: false })).toBe(true);
     expect(isClassArchived({ isArchived: false, status: 'active', isActive: true })).toBe(false);
     expect(isClassArchived(undefined)).toBe(false);
+  });
+
+  it('guards linked students (active + archived), exams, subjects, and transfer history before class delete & persists archive/removal across re-hydration', () => {
+    const db = createInitialDatabase();
+    const clsId = db.classes[0].id;
+
+    // 1. Guard detects archived student + historical exam even when active student count is 0
+    const blocked = getClassDeleteGuard({
+      classId: clsId,
+      students: [
+        { id: 's-arch', classId: clsId, status: 'archived', archived: true },
+      ],
+      examResults: [{ classId: clsId }],
+      subjects: [],
+      examinationGroups: [],
+      classHistory: [{ fromClassId: clsId, toClassId: db.classes[1].id }],
+    });
+    expect(blocked.canHardDelete).toBe(false);
+    expect(blocked.activeStudentCount).toBe(0);
+    expect(blocked.archivedStudentCount).toBe(1);
+    expect(blocked.totalStudentCount).toBe(1);
+    expect(blocked.examResultCount).toBe(1);
+    expect(blocked.classHistoryCount).toBe(1);
+    expect(blocked.reason).toContain('archived/inactive student');
+
+    // 2. Empty class unlocks hard delete & stays gone after JSON re-hydration
+    const emptyAllowed = getClassDeleteGuard({
+      classId: 'cls-empty',
+      students: [],
+      examResults: [],
+      subjects: [],
+      examinationGroups: [],
+      classHistory: [],
+    });
+    expect(emptyAllowed.canHardDelete).toBe(true);
+
+    // Simulate permanent class removal + archiving another class and verifying re-hydration
+    const updatedDb = {
+      ...db,
+      classes: db.classes
+        .filter((c) => c.id !== db.classes[2].id)
+        .map((c) => (c.id === clsId ? { ...c, isArchived: true } : c)),
+    };
+    const bundle = buildBackupBundle(updatedDb);
+    const rehydrated = validateBackupJson(JSON.stringify(bundle));
+    expect(rehydrated.ok).toBe(true);
+    const loadedClasses = rehydrated.bundle!.data.classes;
+    expect(loadedClasses.some((c) => c.id === db.classes[2].id)).toBe(false);
+    expect(loadedClasses.filter((c) => !isClassArchived(c)).some((c) => c.id === clsId)).toBe(false);
   });
 });

@@ -1232,6 +1232,7 @@ export function getClassDeleteGuard(params: {
 
 /**
  * Pre-suggests the next logical class when opening the Transfer modal using natural class order.
+ * Prefers moving forward (next class), and falls back cleanly to the immediate previous class when at the top.
  */
 export function suggestNextClassForTransfer(
   currentClassId: string,
@@ -1242,6 +1243,9 @@ export function suggestNextClassForTransfer(
   const idx = ordered.findIndex((c) => c.id === currentClassId);
   if (idx >= 0 && idx + 1 < ordered.length) {
     return ordered[idx + 1].id;
+  }
+  if (idx > 0) {
+    return ordered[idx - 1].id;
   }
   const fallback = ordered.find((c) => c.id !== currentClassId);
   return fallback?.id ?? '';
@@ -1264,6 +1268,102 @@ export function suggestNextRollNumber(
     if (Number.isFinite(num) && num > maxNumeric) maxNumeric = num;
   }
   return String(Math.max(roster.length, maxNumeric) + 1);
+}
+
+export interface TransferRollResolution {
+  suggestedRoll: string;
+  keptCurrentRoll: boolean;
+  occupiedByActiveStudentName: string | null;
+  nextFreeRoll: string;
+  targetDirection: 'forward' | 'back' | 'switch';
+}
+
+/**
+ * Checks whether a roll number collides with another ACTIVE student in the target class & session.
+ * Archived, inactive, transferred, and suspended students never cause collisions.
+ */
+export function findActiveRollConflict(params: {
+  rollNumber: string;
+  targetClassId: string;
+  targetSessionId: string;
+  excludeStudentId: string;
+  students: readonly Student[];
+  maktabId?: string | null;
+}): Student | undefined {
+  const normalized = params.rollNumber.trim().toLowerCase();
+  if (!normalized) return undefined;
+  return params.students.find(
+    (s) =>
+      s.id !== params.excludeStudentId &&
+      s.sessionId === params.targetSessionId &&
+      s.classId === params.targetClassId &&
+      (!params.maktabId || !s.maktabId || s.maktabId === params.maktabId) &&
+      isActiveRosterStudent(s) &&
+      s.rollNumber.trim().toLowerCase() === normalized
+  );
+}
+
+/**
+ * Smart roll resolution for bidirectional class transfers:
+ * - Keeps the student's current roll number if no active student holds it in the target class.
+ * - Otherwise auto-suggests the lowest available numeric roll number and names the active holder.
+ */
+export function resolveTransferRollSuggestion(params: {
+  student: Pick<Student, 'id' | 'rollNumber' | 'classId' | 'maktabId'>;
+  targetClassId: string;
+  targetSessionId: string;
+  students: readonly Student[];
+  activeClasses?: readonly MaktabClass[];
+}): TransferRollResolution {
+  const { student, targetClassId, targetSessionId, students, activeClasses = [] } = params;
+  const activeInTarget = students.filter(
+    (s) =>
+      s.id !== student.id &&
+      s.sessionId === targetSessionId &&
+      s.classId === targetClassId &&
+      (!student.maktabId || !s.maktabId || s.maktabId === student.maktabId) &&
+      isActiveRosterStudent(s)
+  );
+
+  const takenLower = new Set(activeInTarget.map((s) => s.rollNumber.trim().toLowerCase()));
+  const usedNumeric = new Set<number>();
+  for (const s of activeInTarget) {
+    const trimmed = s.rollNumber.trim();
+    if (/^\d+$/.test(trimmed)) {
+      usedNumeric.add(Number.parseInt(trimmed, 10));
+    }
+  }
+  let nextNum = 1;
+  while (usedNumeric.has(nextNum) || takenLower.has(String(nextNum))) {
+    nextNum += 1;
+  }
+  const nextFreeRoll = String(nextNum);
+
+  const currentTrimmed = student.rollNumber.trim();
+  const holderOfCurrent = currentTrimmed
+    ? activeInTarget.find((s) => s.rollNumber.trim().toLowerCase() === currentTrimmed.toLowerCase())
+    : undefined;
+
+  const keptCurrentRoll = Boolean(currentTrimmed && !holderOfCurrent);
+  const suggestedRoll = keptCurrentRoll ? currentTrimmed : nextFreeRoll;
+
+  let targetDirection: 'forward' | 'back' | 'switch' = 'switch';
+  if (activeClasses.length > 0) {
+    const ordered = sortClassesNaturally(activeClasses.filter((c) => !isClassArchived(c)));
+    const curIdx = ordered.findIndex((c) => c.id === student.classId);
+    const nextIdx = ordered.findIndex((c) => c.id === targetClassId);
+    if (curIdx >= 0 && nextIdx >= 0) {
+      targetDirection = nextIdx > curIdx ? 'forward' : nextIdx < curIdx ? 'back' : 'switch';
+    }
+  }
+
+  return {
+    suggestedRoll,
+    keptCurrentRoll,
+    occupiedByActiveStudentName: holderOfCurrent?.fullName ?? null,
+    nextFreeRoll,
+    targetDirection,
+  };
 }
 
 /**

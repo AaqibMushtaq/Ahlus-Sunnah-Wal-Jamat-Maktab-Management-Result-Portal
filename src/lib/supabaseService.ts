@@ -861,8 +861,12 @@ export function formatPostgresConflictError(error: {
     if (combined.includes('student_code')) {
       return 'Student ID/code already exists. Please retry enrolling to generate a unique code.';
     }
-    if (combined.includes('roll_number') || combined.includes('uq_student_roll_class_session')) {
-      return 'That roll number is already assigned to another student in this class and session.';
+    if (
+      combined.includes('roll_number') ||
+      combined.includes('uq_student_roll_class_session') ||
+      combined.includes('idx_students_active_roll_unique')
+    ) {
+      return 'That roll number is already assigned to another student in this class and session. If an archived student holds that roll number, run supabase/migrations/014_students_active_only_roll_unique_index.sql in Supabase SQL Editor.';
     }
     if (combined.includes('academic_sessions') || combined.includes('name')) {
       return 'A record with this name already exists in the selected Maktab.';

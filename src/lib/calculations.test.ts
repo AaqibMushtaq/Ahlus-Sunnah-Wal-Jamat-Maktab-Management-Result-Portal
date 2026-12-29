@@ -457,6 +457,8 @@ describe('Eligibility-Based Automatic Merit Ranking', () => {
     expect(isArchivedStudent({ status: 'active' })).toBe(false);
     expect(isActiveRosterStudent({ status: 'active' })).toBe(true);
     expect(isActiveRosterStudent({ status: 'transferred' })).toBe(false);
+    expect(isActiveRosterStudent({ status: 'inactive' })).toBe(false);
+    expect(isActiveRosterStudent({ status: 'suspended' })).toBe(false);
     expect(isActiveRosterStudent({ status: 'archived' })).toBe(false);
 
     const archivedBilal: Student = {

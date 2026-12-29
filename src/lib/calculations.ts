@@ -77,7 +77,11 @@ export function isSuspendedStudent(student?: StudentArchiveCheckInput | null): b
 export function isActiveRosterStudent(student?: StudentArchiveCheckInput | null): boolean {
   if (!student) return false;
   if (isArchivedStudent(student)) return false;
-  return student.status !== 'transferred' && student.status !== 'suspended';
+  return (
+    student.status !== 'transferred' &&
+    student.status !== 'suspended' &&
+    student.status !== 'inactive'
+  );
 }
 
 /**

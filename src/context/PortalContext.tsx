@@ -916,11 +916,12 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         (s) =>
           s.sessionId === sessionId &&
           s.classId === input.classId &&
-          s.rollNumber.toLowerCase() === roll.toLowerCase() &&
-          !isArchivedStudent(s)
+          (!targetMaktabId || !s.maktabId || s.maktabId === targetMaktabId) &&
+          s.rollNumber.trim().toLowerCase() === roll.toLowerCase() &&
+          isActiveRosterStudent(s)
       );
       if (dup) {
-        return { ok: false, error: `Roll number "${roll}" already exists in this class.` };
+        return { ok: false, error: `Roll number "${roll}" already exists in this class (held by ${dup.fullName}).` };
       }
       const cls = db.classes.find((c) => c.id === input.classId);
       const now = new Date().toISOString();
@@ -985,17 +986,24 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     (id: string, patch: Partial<Student>) => {
       const target = db.students.find((s) => s.id === id);
       if (!target) return { ok: false, error: 'Student not found.' };
-      if (patch.rollNumber) {
+      const nextRoll = (patch.rollNumber ?? target.rollNumber).trim();
+      const nextClassId = patch.classId ?? target.classId;
+      const nextStatus = patch.status ?? target.status;
+      if (nextStatus === 'active' && (patch.rollNumber || patch.classId || patch.status === 'active')) {
         const dup = db.students.find(
           (s) =>
             s.id !== id &&
             s.sessionId === target.sessionId &&
-            s.classId === (patch.classId ?? target.classId) &&
-            s.rollNumber.toLowerCase() === patch.rollNumber!.trim().toLowerCase() &&
-            !isArchivedStudent(s)
+            s.classId === nextClassId &&
+            (!target.maktabId || !s.maktabId || s.maktabId === target.maktabId) &&
+            s.rollNumber.trim().toLowerCase() === nextRoll.toLowerCase() &&
+            isActiveRosterStudent(s)
         );
         if (dup) {
-          return { ok: false, error: `Roll number "${patch.rollNumber}" is already assigned in this class.` };
+          return {
+            ok: false,
+            error: `Roll number "${nextRoll}" is already assigned to active student "${dup.fullName}" in this class.`,
+          };
         }
       }
       const prevSnapshot = db;
@@ -1136,21 +1144,25 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       if (!cleanRoll) return { ok: false, error: 'New roll number is required.' };
 
+      const targetMaktabId = student.maktabId || activeMaktabId || assignedMaktabId || null;
       const dup = db.students.find(
         (s) =>
           s.id !== studentId &&
           s.sessionId === targetSessionId &&
           s.classId === targetClassId &&
-          s.rollNumber.toLowerCase() === cleanRoll.toLowerCase() &&
+          (!targetMaktabId || !s.maktabId || s.maktabId === targetMaktabId) &&
+          s.rollNumber.trim().toLowerCase() === cleanRoll.toLowerCase() &&
           isActiveRosterStudent(s)
       );
       if (dup) {
-        return { ok: false, error: `Roll number "${cleanRoll}" already exists in the destination class.` };
+        return {
+          ok: false,
+          error: `Roll number "${cleanRoll}" already exists in the destination class (held by active student "${dup.fullName}").`,
+        };
       }
 
       const prevSnapshot = db;
       const now = new Date().toISOString();
-      const targetMaktabId = student.maktabId || activeMaktabId || assignedMaktabId || null;
       const fromClass = db.classes.find((c) => c.id === student.classId);
       const toClass = db.classes.find((c) => c.id === targetClassId);
       const fromSession = db.sessions.find((s) => s.id === student.sessionId);

@@ -7,9 +7,11 @@ import {
   buildTransferClassHistoryEntry,
   calculateCombinedExamsSummary,
   calculateDynamicExamTotals,
+  findActiveRollConflict,
   getHistoryEntryExams,
   getStudentDeleteGuard,
   resolveScopedResultRowBadge,
+  resolveTransferRollSuggestion,
   suggestNextClassForTransfer,
   suggestNextRollNumber,
 } from './maktabModel';
@@ -436,5 +438,136 @@ describe('Class Transfer Workflow, Historical Marks Preservation & Linked Delete
     expect(blockedByHistory.hasLinkedRecords).toBe(true);
     expect(blockedByHistory.classHistoryCount).toBe(1);
     expect(blockedByHistory.reason).toContain('1 class transfer');
+  });
+
+  it('allows transferring Roll #1 into a class whose Roll #1 is held only by an archived student & resolves active collisions inline', () => {
+    const init = createInitialDatabase();
+    const session = init.sessions[0];
+    const classes: MaktabClass[] = [
+      { ...init.classes[0], id: 'c-test', name: 'testting', code: 'CLS-1', displayOrder: 1 },
+      { ...init.classes[1], id: 'c5', name: '5Th Class-Deeeniyat-5Th', code: 'CLS-5', displayOrder: 5 },
+    ];
+
+    const muzamil: Student = {
+      id: 'st-muzamil',
+      maktabId: 'maktab-lone-masjid',
+      studentCode: 'ASWJ-2026-0001',
+      rollNumber: '1',
+      fullName: 'Muzamil',
+      fatherName: 'Father',
+      classId: 'c-test',
+      sessionId: session.id,
+      admissionDate: '2026-09-01',
+      quranProgress: '',
+      status: 'active',
+      createdAt: '2026-09-01T00:00:00Z',
+      updatedAt: '2026-09-01T00:00:00Z',
+    };
+
+    const archivedHolderInC5: Student = {
+      ...muzamil,
+      id: 'st-old-archived',
+      studentCode: 'ASWJ-2025-0099',
+      rollNumber: '1',
+      fullName: 'Old Archived Student',
+      classId: 'c5',
+      status: 'archived',
+      archived: true,
+    };
+
+    // Archived student holding #1 in c5 MUST NOT block Muzamil keeping #1!
+    const archivedFreeResolution = resolveTransferRollSuggestion({
+      student: muzamil,
+      targetClassId: 'c5',
+      targetSessionId: session.id,
+      students: [muzamil, archivedHolderInC5],
+      activeClasses: classes,
+    });
+
+    expect(archivedFreeResolution.suggestedRoll).toBe('1');
+    expect(archivedFreeResolution.keptCurrentRoll).toBe(true);
+    expect(archivedFreeResolution.occupiedByActiveStudentName).toBeNull();
+    expect(archivedFreeResolution.targetDirection).toBe('forward');
+    expect(
+      findActiveRollConflict({
+        rollNumber: '1',
+        targetClassId: 'c5',
+        targetSessionId: session.id,
+        excludeStudentId: muzamil.id,
+        students: [muzamil, archivedHolderInC5],
+      })
+    ).toBeUndefined();
+
+    // Active student holding #1 -> auto-suggest #2 with holder name, and inline conflict on typing #1
+    const activeHolderInC5: Student = {
+      ...archivedHolderInC5,
+      id: 'st-active-1',
+      fullName: 'Amaan Tariq',
+      status: 'active',
+      archived: false,
+    };
+
+    const collisionResolution = resolveTransferRollSuggestion({
+      student: muzamil,
+      targetClassId: 'c5',
+      targetSessionId: session.id,
+      students: [muzamil, archivedHolderInC5, activeHolderInC5],
+      activeClasses: classes,
+    });
+
+    expect(collisionResolution.suggestedRoll).toBe('2');
+    expect(collisionResolution.keptCurrentRoll).toBe(false);
+    expect(collisionResolution.occupiedByActiveStudentName).toBe('Amaan Tariq');
+    expect(collisionResolution.nextFreeRoll).toBe('2');
+
+    const conflict = findActiveRollConflict({
+      rollNumber: '1',
+      targetClassId: 'c5',
+      targetSessionId: session.id,
+      excludeStudentId: muzamil.id,
+      students: [muzamil, activeHolderInC5],
+    });
+    expect(conflict?.fullName).toBe('Amaan Tariq');
+
+    // Bidirectional transfer back: Class 5 -> testting suggests previous class & keeps history
+    expect(suggestNextClassForTransfer('c5', classes)).toBe('c-test');
+    const movedMuzamil: Student = { ...muzamil, classId: 'c5', rollNumber: '2' };
+    const backResolution = resolveTransferRollSuggestion({
+      student: movedMuzamil,
+      targetClassId: 'c-test',
+      targetSessionId: session.id,
+      students: [movedMuzamil, activeHolderInC5],
+      activeClasses: classes,
+    });
+    expect(backResolution.targetDirection).toBe('back');
+    expect(backResolution.suggestedRoll).toBe('2');
+
+    const forwardHist = buildTransferClassHistoryEntry({
+      id: 'h-fwd',
+      student: muzamil,
+      fromClassName: 'testting',
+      toClassId: 'c5',
+      toClassName: '5Th Class-Deeeniyat-5Th',
+      sessionName: session.name,
+      newRollNumber: '2',
+      transferDate: '2026-12-28',
+      reason: 'Annual Promotion',
+      examResults: [],
+    });
+    const backHist = buildTransferClassHistoryEntry({
+      id: 'h-back',
+      student: movedMuzamil,
+      fromClassName: '5Th Class-Deeeniyat-5Th',
+      toClassId: 'c-test',
+      toClassName: 'testting',
+      sessionName: session.name,
+      newRollNumber: '2',
+      transferDate: '2026-12-29',
+      reason: 'Class Reassignment',
+      examResults: [],
+    });
+    expect([forwardHist, backHist]).toHaveLength(2);
+    expect(backHist.fromClassId).toBe('c5');
+    expect(backHist.toClassId).toBe('c-test');
   });
 });

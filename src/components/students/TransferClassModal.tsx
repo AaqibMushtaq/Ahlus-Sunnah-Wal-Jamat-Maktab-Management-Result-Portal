@@ -1,13 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRightLeft, Info } from 'lucide-react';
+import { AlertCircle, ArrowRightLeft, Info } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { Badge } from '@/components/ui/Badge';
 import { useLanguage } from '@/context/LanguageContext';
 import {
+  findActiveRollConflict,
   isClassArchived,
+  resolveTransferRollSuggestion,
   sortClassesNaturally,
   suggestNextClassForTransfer,
-  suggestNextRollNumber,
 } from '@/lib/maktabModel';
 import { cn } from '@/lib/utils';
 import type { AcademicSession, MaktabClass, Student } from '@/types/database';
@@ -75,33 +76,88 @@ export const TransferClassModal: React.FC<TransferClassModalProps> = ({
       scopedSessions.find((s) => s.isCurrent)?.id ||
       scopedSessions[0]?.id ||
       student.sessionId;
-    const nextRoll = suggestedClass
-      ? suggestNextRollNumber(suggestedClass, defaultSession, students)
-      : student.rollNumber;
+    const resolution = suggestedClass
+      ? resolveTransferRollSuggestion({
+          student,
+          targetClassId: suggestedClass,
+          targetSessionId: defaultSession,
+          students,
+          activeClasses,
+        })
+      : {
+          suggestedRoll: student.rollNumber,
+          keptCurrentRoll: true,
+          occupiedByActiveStudentName: null,
+          nextFreeRoll: student.rollNumber,
+          targetDirection: 'switch' as const,
+        };
 
     setTargetClassId(suggestedClass);
     setTargetSessionId(defaultSession);
-    setRollNumber(nextRoll);
+    setRollNumber(resolution.suggestedRoll);
     setTransferDate(new Date().toISOString().slice(0, 10));
-    setReason('Annual Promotion');
+    setReason(
+      resolution.targetDirection === 'back' ? 'Class Reassignment' : 'Annual Promotion'
+    );
     setError('');
   }, [open, student, activeClasses, scopedSessions, students]);
+
+  const rollResolution = useMemo(() => {
+    if (!student || !targetClassId) return null;
+    return resolveTransferRollSuggestion({
+      student,
+      targetClassId,
+      targetSessionId: targetSessionId || student.sessionId,
+      students,
+      activeClasses,
+    });
+  }, [student, targetClassId, targetSessionId, students, activeClasses]);
+
+  const inlineRollConflict = useMemo(() => {
+    if (!student || !targetClassId || !rollNumber.trim()) return undefined;
+    return findActiveRollConflict({
+      rollNumber,
+      targetClassId,
+      targetSessionId: targetSessionId || student.sessionId,
+      excludeStudentId: student.id,
+      students,
+      maktabId: student.maktabId,
+    });
+  }, [student, targetClassId, targetSessionId, rollNumber, students]);
 
   if (!student) return null;
 
   const currentClass = classes.find((c) => c.id === student.classId);
   const currentSession = sessions.find((s) => s.id === student.sessionId);
+  const currentIdx = activeClasses.findIndex((c) => c.id === student.classId);
 
   const handleTargetClassChange = (nextClassId: string) => {
     setTargetClassId(nextClassId);
-    setRollNumber(suggestNextRollNumber(nextClassId, targetSessionId || student.sessionId, students));
+    const resolution = resolveTransferRollSuggestion({
+      student,
+      targetClassId: nextClassId,
+      targetSessionId: targetSessionId || student.sessionId,
+      students,
+      activeClasses,
+    });
+    setRollNumber(resolution.suggestedRoll);
+    if (reason === 'Annual Promotion' || reason === 'Class Reassignment') {
+      setReason(resolution.targetDirection === 'back' ? 'Class Reassignment' : 'Annual Promotion');
+    }
     setError('');
   };
 
   const handleTargetSessionChange = (nextSessId: string) => {
     setTargetSessionId(nextSessId);
     if (targetClassId) {
-      setRollNumber(suggestNextRollNumber(targetClassId, nextSessId, students));
+      const resolution = resolveTransferRollSuggestion({
+        student,
+        targetClassId,
+        targetSessionId: nextSessId,
+        students,
+        activeClasses,
+      });
+      setRollNumber(resolution.suggestedRoll);
     }
     setError('');
   };
@@ -114,6 +170,14 @@ export const TransferClassModal: React.FC<TransferClassModalProps> = ({
     }
     if (!rollNumber.trim()) {
       setError('New roll number is required.');
+      return;
+    }
+    if (inlineRollConflict) {
+      setError(
+        t('transfer.rollTakenError')
+          .replace('{roll}', rollNumber.trim())
+          .replace('{name}', inlineRollConflict.fullName)
+      );
       return;
     }
     const res = onConfirmTransfer(student.id, targetClassId, rollNumber.trim(), {
@@ -169,18 +233,40 @@ export const TransferClassModal: React.FC<TransferClassModalProps> = ({
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="label">{t('transfer.targetClass')} *</label>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="label mb-0">{t('transfer.targetClass')} *</label>
+                {rollResolution && rollResolution.targetDirection !== 'switch' && (
+                  <Badge
+                    variant={rollResolution.targetDirection === 'forward' ? 'green' : 'gold'}
+                    className="text-[10px] px-1.5 py-0"
+                  >
+                    {rollResolution.targetDirection === 'forward'
+                      ? t('transfer.directionForward')
+                      : t('transfer.directionBack')}
+                  </Badge>
+                )}
+              </div>
               <select
                 value={targetClassId}
                 onChange={(e) => handleTargetClassChange(e.target.value)}
                 className="input"
                 required
               >
-                {destinationClasses.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
+                {destinationClasses.map((c) => {
+                  const candidateIdx = activeClasses.findIndex((item) => item.id === c.id);
+                  const dirHint =
+                    currentIdx >= 0 && candidateIdx >= 0
+                      ? candidateIdx > currentIdx
+                        ? ` · ${t('transfer.directionForward')}`
+                        : ` · ${t('transfer.directionBack')}`
+                      : '';
+                  return (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                      {dirHint}
+                    </option>
+                  );
+                })}
               </select>
             </div>
 
@@ -200,26 +286,66 @@ export const TransferClassModal: React.FC<TransferClassModalProps> = ({
               </select>
             </div>
 
-            <div>
-              <label className="label">{t('transfer.newRoll')} *</label>
-              <input
-                type="text"
-                value={rollNumber}
-                onChange={(e) => setRollNumber(e.target.value)}
-                className="input ltr-num"
-                required
-              />
-            </div>
+            <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="label">{t('transfer.newRoll')} *</label>
+                <input
+                  type="text"
+                  value={rollNumber}
+                  onChange={(e) => {
+                    setRollNumber(e.target.value);
+                    setError('');
+                  }}
+                  className={cn(
+                    'input ltr-num',
+                    inlineRollConflict && 'border-red-400 focus:border-red-500 focus:ring-red-200'
+                  )}
+                  required
+                />
+              </div>
 
-            <div>
-              <label className="label">{t('transfer.date')} *</label>
-              <input
-                type="date"
-                value={transferDate}
-                onChange={(e) => setTransferDate(e.target.value)}
-                className="input ltr-num"
-                required
-              />
+              <div>
+                <label className="label">{t('transfer.date')} *</label>
+                <input
+                  type="date"
+                  value={transferDate}
+                  onChange={(e) => setTransferDate(e.target.value)}
+                  className="input ltr-num"
+                  required
+                />
+              </div>
+
+              {inlineRollConflict && rollResolution && (
+                <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                  <span className="inline-flex items-center gap-1.5 font-semibold">
+                    <AlertCircle className="h-3.5 w-3.5 text-red-600 shrink-0" />
+                    <span>
+                      {t('transfer.rollTakenError')
+                        .replace('{roll}', rollNumber.trim())
+                        .replace('{name}', inlineRollConflict.fullName)}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRollNumber(rollResolution.nextFreeRoll);
+                      setError('');
+                    }}
+                    className="rounded-lg bg-[#0F1E36] px-2.5 py-1 text-[11px] font-bold text-[#E5C158] hover:bg-navy-800 whitespace-nowrap"
+                  >
+                    {t('transfer.useNextFree').replace('{roll}', rollResolution.nextFreeRoll)}
+                  </button>
+                </div>
+              )}
+
+              {!inlineRollConflict && rollResolution?.occupiedByActiveStudentName && (
+                <div className="sm:col-span-2 rounded-lg bg-amber-50/90 border border-amber-200 px-3 py-1.5 text-[11px] font-semibold text-amber-900">
+                  {t('transfer.autoAssignedNote')
+                    .replace('{oldRoll}', student.rollNumber.trim())
+                    .replace('{name}', rollResolution.occupiedByActiveStudentName)
+                    .replace('{newRoll}', rollResolution.nextFreeRoll)}
+                </div>
+              )}
             </div>
 
             <div className="sm:col-span-2">
@@ -247,7 +373,7 @@ export const TransferClassModal: React.FC<TransferClassModalProps> = ({
           </button>
           <button
             type="submit"
-            disabled={destinationClasses.length === 0}
+            disabled={destinationClasses.length === 0 || Boolean(inlineRollConflict)}
             className="btn-gold text-xs disabled:opacity-50"
           >
             <ArrowRightLeft className="h-3.5 w-3.5" /> {t('transfer.confirm')}

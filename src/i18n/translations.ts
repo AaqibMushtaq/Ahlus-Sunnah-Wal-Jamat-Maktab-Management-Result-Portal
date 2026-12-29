@@ -140,6 +140,17 @@ export const TRANSLATIONS = {
     ur: 'سابقہ کلاس اور امتحانی نمبرات کلاس ہسٹری میں محفوظ رہیں گے اور کبھی ضائع نہیں ہوں گے۔',
   },
   'transfer.confirm': { en: 'Confirm Transfer', ur: 'منتقلی کی تصدیق کریں' },
+  'transfer.autoAssignedNote': {
+    en: '#{oldRoll} is held by {name} — auto-assigned #{newRoll}',
+    ur: '#{oldRoll} پہلے ہی {name} کے پاس ہے — خودکار طور پر #{newRoll} تفویض کیا گیا',
+  },
+  'transfer.rollTakenError': {
+    en: 'Roll #{roll} is already held by active student {name} in this class.',
+    ur: 'رول نمبر #{roll} اس کلاس میں فعال طالب علم {name} کے پاس پہلے سے موجود ہے۔',
+  },
+  'transfer.useNextFree': { en: 'Use next free (#{roll})', ur: 'اگلا خالی نمبر استعمال کریں (#{roll})' },
+  'transfer.directionForward': { en: 'Next Class', ur: 'اگلی کلاس' },
+  'transfer.directionBack': { en: 'Previous Class', ur: 'پچھلی کلاس' },
   'delete.title': { en: 'Delete / Archive Student', ur: 'طالب علم حذف یا آرکائیو کریں' },
   'delete.linkedWarningTitle': {
     en: 'Historical records exist for this student',

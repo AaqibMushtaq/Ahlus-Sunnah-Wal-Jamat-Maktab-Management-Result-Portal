@@ -18,6 +18,7 @@ import type {
   SavedExamFieldTemplate,
   SavedExamResultRecord,
   Student,
+  StudentClassHistory,
   StudentMark,
   Subject,
 } from '@/types/database';
@@ -34,6 +35,7 @@ import { DEFAULT_KHREW_MAKTABS, UMBRELLA_NAME, buildAttendancePeriod, createInit
 import { mergeExamResultRecords } from '@/lib/examEntry';
 import {
   applySavedExamResultsToClassResults,
+  buildTransferClassHistoryEntry,
   canSwitchActiveMaktab,
   getStudentDeleteGuard,
   sortClassesNaturally,
@@ -116,9 +118,18 @@ interface PortalContextValue {
     applicableFee?: number;
   }) => { ok: boolean; student?: Student; error?: string };
   updateStudent: (id: string, patch: Partial<Student>) => { ok: boolean; error?: string };
-  transferStudent: (studentId: string, targetClassId: string, newRollNumber: string) => { ok: boolean; error?: string };
+  transferStudent: (
+    studentId: string,
+    targetClassId: string,
+    newRollNumber: string,
+    options?: {
+      targetSessionId?: string;
+      transferDate?: string;
+      reason?: string;
+    }
+  ) => { ok: boolean; error?: string };
   archiveStudent: (studentId: string) => void;
-  deleteStudent: (studentId: string) => { ok: boolean; error?: string };
+  deleteStudent: (studentId: string, options?: { force?: boolean }) => { ok: boolean; error?: string };
 
   // Attendance
   addAttendancePeriod: (year: number, month: number, label?: string, weeklyOffDays?: number[]) => { ok: boolean; error?: string };
@@ -193,6 +204,7 @@ function loadInitialDb(): PortalDatabase {
       feeWaivers: [],
       auditLogs: [],
       examResults: [],
+      classHistory: [],
     };
   }
   try {
@@ -1025,45 +1037,140 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const transferStudent = useCallback(
-    (studentId: string, targetClassId: string, newRollNumber: string) => {
+    (
+      studentId: string,
+      targetClassId: string,
+      newRollNumber: string,
+      options?: {
+        targetSessionId?: string;
+        transferDate?: string;
+        reason?: string;
+      }
+    ) => {
       const student = db.students.find((s) => s.id === studentId);
       if (!student) return { ok: false, error: 'Student not found.' };
+      const targetSessionId = options?.targetSessionId || student.sessionId;
+      const cleanRoll = newRollNumber.trim();
+      if (!targetClassId) return { ok: false, error: 'Please select a destination class.' };
+      if (targetClassId === student.classId && targetSessionId === student.sessionId) {
+        return { ok: false, error: 'Destination class and session must differ from current placement.' };
+      }
+      if (!cleanRoll) return { ok: false, error: 'New roll number is required.' };
+
       const dup = db.students.find(
         (s) =>
           s.id !== studentId &&
-          s.sessionId === student.sessionId &&
+          s.sessionId === targetSessionId &&
           s.classId === targetClassId &&
-          s.rollNumber.toLowerCase() === newRollNumber.trim().toLowerCase() &&
-          !isArchivedStudent(s)
+          s.rollNumber.toLowerCase() === cleanRoll.toLowerCase() &&
+          isActiveRosterStudent(s)
       );
       if (dup) {
-        return { ok: false, error: `Roll number "${newRollNumber}" already exists in the destination class.` };
+        return { ok: false, error: `Roll number "${cleanRoll}" already exists in the destination class.` };
       }
+
       const prevSnapshot = db;
+      const now = new Date().toISOString();
+      const targetMaktabId = student.maktabId || activeMaktabId || assignedMaktabId || null;
+      const fromClass = db.classes.find((c) => c.id === student.classId);
+      const toClass = db.classes.find((c) => c.id === targetClassId);
+      const fromSession = db.sessions.find((s) => s.id === student.sessionId);
+      const toSession = db.sessions.find((s) => s.id === targetSessionId);
+
+      const fromClassName = fromClass?.name || 'Previous Class';
+      const toClassName = toClass?.name || 'Next Class';
+      const fromSessionName = fromSession?.name || '—';
+      const toSessionName = toSession?.name || fromSessionName;
+      const transferDate = options?.transferDate || now.slice(0, 10);
+      const reason = options?.reason?.trim() || 'Class Transfer';
+
+      const historyEntry: StudentClassHistory = buildTransferClassHistoryEntry({
+        maktabId: targetMaktabId,
+        student,
+        fromClassName,
+        toClassId: targetClassId,
+        toClassName,
+        sessionName: fromSessionName,
+        toSessionId: targetSessionId,
+        toSessionName,
+        newRollNumber: cleanRoll,
+        transferDate,
+        reason,
+        examResults: db.examResults ?? [],
+        createdAt: now,
+      });
+
       const updatedStudent: Student = {
         ...student,
         classId: targetClassId,
-        rollNumber: newRollNumber.trim(),
-        updatedAt: new Date().toISOString(),
+        sessionId: targetSessionId,
+        rollNumber: cleanRoll,
+        updatedAt: now,
       };
+
+      const needsTargetFeeAccount =
+        targetSessionId !== student.sessionId &&
+        !db.feeAccounts.some((fa) => fa.studentId === studentId && fa.sessionId === targetSessionId);
+      const newFeeAccount: FeeAccount | null = needsTargetFeeAccount
+        ? {
+            id: generateId(),
+            sessionId: targetSessionId,
+            studentId,
+            totalApplicableFee: toClass?.defaultFee ?? toSession?.defaultAnnualFee ?? 0,
+            createdAt: now,
+            updatedAt: now,
+          }
+        : null;
+
       setDb((prev) => ({
         ...prev,
         students: prev.students.map((s) => (s.id === studentId ? updatedStudent : s)),
-        auditLogs: appendAudit(prev.auditLogs, 'TRANSFER_STUDENT', 'student', studentId, {
+        // Preserve historical exams cleanly with original class/session and snapshot class name if missing
+        examResults: (prev.examResults ?? []).map((er) =>
+          er.studentId === studentId &&
+          er.sessionId === student.sessionId &&
+          (!er.classId || er.classId === student.classId) &&
+          !er.classNameSnapshot
+            ? { ...er, classNameSnapshot: fromClassName }
+            : er
+        ),
+        classHistory: [historyEntry, ...(prev.classHistory ?? [])],
+        feeAccounts: newFeeAccount ? [...prev.feeAccounts, newFeeAccount] : prev.feeAccounts,
+        auditLogs: appendAudit(prev.auditLogs, 'STUDENT_CLASS_TRANSFERRED', 'student', studentId, {
+          studentName: student.fullName,
+          studentCode: student.studentCode,
           fromClassId: student.classId,
+          fromClassName,
           toClassId: targetClassId,
-          newRollNumber,
+          toClassName,
+          fromSessionId: student.sessionId,
+          toSessionId: targetSessionId,
+          previousRollNumber: student.rollNumber,
+          newRollNumber: cleanRoll,
+          transferDate,
+          reason,
         }),
       }));
+
       if (isSupabaseConfigured) {
-        const targetMaktabId = updatedStudent.maktabId || activeMaktabId || assignedMaktabId || null;
         runLiveSync(
           prevSnapshot,
-          () => liveSync.upsertStudent(updatedStudent, 'TRANSFER_STUDENT', undefined, undefined, targetMaktabId),
+          async () => {
+            const transferRes = await liveSync.transferStudent(updatedStudent, historyEntry, undefined, targetMaktabId);
+            if (!transferRes.ok) return transferRes;
+            if (newFeeAccount) {
+              await liveSync.upsertFeeAccount(newFeeAccount, undefined, targetMaktabId);
+            }
+            return transferRes;
+          },
           'Transfer student'
         );
       } else {
-        notify('success', 'Student transferred', 'Class rankings updated automatically for both classes.');
+        notify(
+          'success',
+          'Student transferred',
+          `${student.fullName} moved from ${fromClassName} to ${toClassName}. Previous marks preserved in Class History.`
+        );
       }
       return { ok: true };
     },
@@ -1117,7 +1224,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const deleteStudent = useCallback(
-    (studentId: string) => {
+    (studentId: string, options?: { force?: boolean }) => {
       const target = db.students.find((s) => s.id === studentId);
       if (!target) return { ok: false, error: 'Student not found.' };
 
@@ -1127,9 +1234,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         examResults: db.examResults ?? [],
         studentMarks: db.studentMarks,
         attendanceRecords: db.attendanceRecords,
+        classHistory: db.classHistory ?? [],
       });
 
-      if (!guard.canHardDelete) {
+      const forceCascade = Boolean(options?.force);
+      if (!guard.canHardDelete && !forceCascade) {
         return { ok: false, error: guard.reason || 'Cannot delete student with linked records.' };
       }
 
@@ -1138,16 +1247,36 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ...prev,
         students: prev.students.filter((s) => s.id !== studentId),
         feeAccounts: prev.feeAccounts.filter((f) => f.studentId !== studentId),
+        feePayments: forceCascade
+          ? prev.feePayments.filter((p) => p.studentId !== studentId)
+          : prev.feePayments,
+        feeWaivers: forceCascade
+          ? prev.feeWaivers.filter((w) => w.studentId !== studentId)
+          : prev.feeWaivers,
+        examResults: forceCascade
+          ? (prev.examResults ?? []).filter((e) => e.studentId !== studentId)
+          : prev.examResults,
+        studentMarks: forceCascade
+          ? prev.studentMarks.filter((m) => m.studentId !== studentId)
+          : prev.studentMarks,
+        attendanceRecords: forceCascade
+          ? prev.attendanceRecords.filter((a) => a.studentId !== studentId)
+          : prev.attendanceRecords,
+        classHistory: (prev.classHistory ?? []).filter((h) => h.studentId !== studentId),
         auditLogs: appendAudit(prev.auditLogs, 'STUDENT_DELETED', 'student', studentId, {
           studentName: target.fullName,
           studentCode: target.studentCode,
+          forcedCascade: forceCascade && guard.hasLinkedRecords,
         }),
       }));
       if (isSupabaseConfigured) {
         const targetMaktabId = target.maktabId || activeMaktabId || assignedMaktabId || null;
         runLiveSync(
           prevSnapshot,
-          () => liveSync.deleteStudent(target, undefined, targetMaktabId),
+          () =>
+            liveSync.deleteStudent(target, undefined, targetMaktabId, {
+              force: forceCascade && guard.hasLinkedRecords,
+            }),
           'Delete student'
         );
       } else {

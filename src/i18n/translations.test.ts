@@ -95,4 +95,24 @@ describe('Bilingual i18n & RTL Urdu support', () => {
     expect(translateDynamicTerm('Attendance', 'ur')).toBe('حاضری');
     expect(translateDynamicTerm('Adayegi', 'en')).toBe('Adayegi');
   });
+
+  it('includes complete English and Urdu keys for class transfer, delete confirmation, and class history', () => {
+    const requiredKeys: TranslationKey[] = [
+      'dir.transferClass',
+      'dir.deleteStudent',
+      'transfer.title',
+      'transfer.targetClass',
+      'transfer.reason',
+      'delete.title',
+      'delete.confirmPermanentBtn',
+      'profile.tabClassHistory',
+      'history.previousClasses',
+      'history.previousMarks',
+      'history.viewMarksheet',
+    ];
+    for (const k of requiredKeys) {
+      expect(getTranslation('en', k).trim().length).toBeGreaterThan(0);
+      expect(getTranslation('ur', k).trim().length).toBeGreaterThan(0);
+    }
+  });
 });

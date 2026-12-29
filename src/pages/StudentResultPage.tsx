@@ -21,37 +21,143 @@ export const StudentResultPage: React.FC = () => {
   const { isRtl, t, tTerm } = useLanguage();
 
   const student = db.students.find((s) => s.id === studentId);
-  const session = student ? db.sessions.find((s) => s.id === student.sessionId) ?? currentSession : currentSession;
+  const requestedExamId = searchParams.get('examId') || '';
+  const requestedExam = useMemo(() => {
+    if (!student || !requestedExamId) return undefined;
+    return (db.examResults ?? []).find((er) => er.id === requestedExamId && er.studentId === student.id);
+  }, [db.examResults, requestedExamId, student]);
+
+  const targetClassId = requestedExam?.classId || student?.classId || '';
+  const targetSessionId = requestedExam?.sessionId || student?.sessionId || '';
+  const isHistoricalExam = Boolean(
+    student &&
+      requestedExam &&
+      (requestedExam.classId !== student.classId || requestedExam.sessionId !== student.sessionId)
+  );
+  const fromHistory = searchParams.get('from') === 'history' || isHistoricalExam;
+
+  const session = db.sessions.find((s) => s.id === targetSessionId) ?? currentSession;
 
   const studentExams = useMemo(() => {
     if (!student || !session) return [];
     return (db.examResults ?? [])
-      .filter((er) => er.studentId === student.id && er.sessionId === session.id)
+      .filter(
+        (er) =>
+          er.studentId === student.id &&
+          er.sessionId === session.id &&
+          (!er.classId || !targetClassId || er.classId === targetClassId)
+      )
       .sort((a, b) => {
         const byDate = b.examDate.localeCompare(a.examDate);
         if (byDate !== 0) return byDate;
         return (b.updatedAt || '').localeCompare(a.updatedAt || '');
       });
-  }, [db.examResults, student, session]);
+  }, [db.examResults, student, session, targetClassId]);
 
-  const requestedExamId = searchParams.get('examId') || '';
   const activeExamId = useMemo(() => {
+    if (requestedExam) return requestedExam.id;
     if (!studentExams.length) return '';
-    return studentExams.some((er) => er.id === requestedExamId) ? requestedExamId : studentExams[0].id;
-  }, [studentExams, requestedExamId]);
+    return studentExams[0].id;
+  }, [requestedExam, studentExams]);
 
   const classResults = useMemo(() => {
     if (!student || !session) return [];
-    const base = getClassResults(student.classId, student.sessionId);
-    if (!activeExamId) return base;
+    if (!isHistoricalExam) {
+      const base = getClassResults(student.classId, student.sessionId);
+      if (!activeExamId) return base;
+      return applySavedExamResultsToClassResults({
+        baseResults: base,
+        examResults: db.examResults ?? [],
+        session,
+        settings: db.settings,
+        preferredExamIdByStudent: { [student.id]: activeExamId },
+      });
+    }
+
+    const histClass = db.classes.find((c) => c.id === targetClassId);
+    const histEntry = (db.classHistory ?? []).find(
+      (h) =>
+        h.studentId === student.id &&
+        h.fromClassId === targetClassId &&
+        h.sessionId === targetSessionId
+    );
+    const histStudent = {
+      ...student,
+      classId: targetClassId,
+      sessionId: targetSessionId,
+      rollNumber: histEntry?.previousRollNumber || student.rollNumber,
+    };
+    const fallbackClassName =
+      requestedExam?.classNameSnapshot || histEntry?.fromClassName || histClass?.name || 'Previous Class';
+    const currentBase = getClassResults(student.classId, student.sessionId).find(
+      (r) => r.student.id === student.id
+    );
+    const syntheticBase = {
+      student: histStudent,
+      className: fallbackClassName,
+      attendance: currentBase?.attendance ?? {
+        totalWorkingDays: 0,
+        totalPresentDays: 0,
+        totalAbsentDays: 0,
+        attendancePercentage: 0,
+        attendanceMarks: 0,
+        attendanceMaxMarks: 100,
+        enteredPeriodsCount: 0,
+        totalPeriodsCount: 0,
+        hasMissingEntries: true,
+        breakdown: [],
+      },
+      exam: {
+        examObtained: 0,
+        examMaxMarks: 200,
+        configuredExamMaxMarks: 200,
+        examPercentage: 0,
+        hasMaxMarksMismatch: false,
+        enteredSubjectsCount: 0,
+        totalSubjectsCount: 0,
+        hasMissingMarks: true,
+        breakdown: [],
+      },
+      fee: currentBase?.fee ?? {
+        totalApplicableFee: 0,
+        totalPaid: 0,
+        totalWaived: 0,
+        outstandingFee: 0,
+        status: 'CLEARED' as const,
+        paymentCount: 0,
+      },
+      grandTotal: 0,
+      grandMaxMarks: 300,
+      percentage: 0,
+      grade: 'F',
+      gradeRemarks: '',
+      isComplete: false,
+      isPass: false,
+      isRankingEligible: false,
+      ineligibilityReason: null,
+      officialRank: null,
+    };
     return applySavedExamResultsToClassResults({
-      baseResults: base,
+      baseResults: [syntheticBase],
       examResults: db.examResults ?? [],
       session,
       settings: db.settings,
       preferredExamIdByStudent: { [student.id]: activeExamId },
     });
-  }, [student, session, getClassResults, activeExamId, db.examResults, db.settings]);
+  }, [
+    student,
+    session,
+    isHistoricalExam,
+    getClassResults,
+    activeExamId,
+    db.examResults,
+    db.settings,
+    db.classes,
+    db.classHistory,
+    targetClassId,
+    targetSessionId,
+    requestedExam,
+  ]);
 
   if (!student) {
     return (
@@ -136,7 +242,10 @@ export const StudentResultPage: React.FC = () => {
     <div className="space-y-4 max-w-4xl mx-auto bg-[#FAF8F3] overflow-x-hidden">
       {/* Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 no-print">
-        <Link to={`/results?classId=${student.classId}`} className="btn-secondary px-3 py-1.5 text-xs">
+        <Link
+          to={fromHistory ? `/students/${student.id}?tab=history` : `/results?classId=${targetClassId || student.classId}`}
+          className="btn-secondary px-3 py-1.5 text-xs"
+        >
           <ArrowLeft className={cn('h-3.5 w-3.5', isRtl && 'rotate-180')} /> {t('common.back')}
         </Link>
         <div className="hidden sm:flex flex-wrap gap-2">

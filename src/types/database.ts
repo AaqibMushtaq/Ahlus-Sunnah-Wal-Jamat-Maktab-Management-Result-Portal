@@ -358,7 +358,33 @@ export interface SavedExamResultRecord {
   subjectRemarks?: Record<string, string>;
   customScoresByFieldId?: Record<string, number>;
   fieldSchemaSnapshot?: SavedExamFieldTemplate;
+  classNameSnapshot?: string;
   updatedAt: string;
+}
+
+export interface StudentClassHistory {
+  id: string;
+  maktabId?: string | null;
+  studentId: string;
+  fromClassId: string;
+  fromClassName: string;
+  toClassId: string;
+  toClassName: string;
+  sessionId: string;
+  sessionName: string;
+  toSessionId?: string | null;
+  toSessionName?: string | null;
+  previousRollNumber: string;
+  newRollNumber?: string | null;
+  transferDate: string; // YYYY-MM-DD
+  reason?: string | null;
+  marksSummary?: {
+    examCount: number;
+    combinedObtained: number;
+    combinedMax: number;
+    combinedPercentage: number;
+  };
+  createdAt: string;
 }
 
 export interface SavedExamFieldTemplate {
@@ -374,6 +400,7 @@ export interface PortalDatabase {
   pendingRequests?: PendingSignupRequest[];
   examResults?: SavedExamResultRecord[];
   examFieldTemplate?: SavedExamFieldTemplate;
+  classHistory?: StudentClassHistory[];
   settings: ApplicationSettings;
   sessions: AcademicSession[];
   classes: MaktabClass[];

@@ -194,6 +194,8 @@ export function createInitialDatabase(): PortalDatabase {
     feeAccounts: [],
     feePayments: [],
     feeWaivers: [],
+    examResults: [],
+    classHistory: [],
     auditLogs: [],
   };
 }

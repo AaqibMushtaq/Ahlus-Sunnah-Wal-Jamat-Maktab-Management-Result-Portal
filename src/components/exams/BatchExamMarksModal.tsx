@@ -137,6 +137,7 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
         (ex) =>
           ex.studentId === student.id &&
           ex.sessionId === student.sessionId &&
+          (!ex.classId || ex.classId === student.classId) &&
           ex.examType === examType
       );
       next[student.id] = match

@@ -12,6 +12,7 @@ import type {
   SavedExamFieldTemplate,
   SavedExamResultRecord,
   Student,
+  StudentClassHistory,
   StudentMark,
   Subject,
 } from '@/types/database';
@@ -24,7 +25,10 @@ import {
   insertAuditLogSupabase,
   insertFeePaymentSupabase,
   insertFeeWaiverSupabase,
+  insertStudentClassHistorySupabase,
+  permanentlyDeleteStudentCascadeSupabase,
   publishExamResultSupabase,
+  removeStudentPhotoStorageSupabase,
   revokeFeeWaiverSupabase,
   saveSettingsSupabase,
   uploadStudentPhotoToSupabase,
@@ -187,12 +191,81 @@ export const liveSync = {
     };
   },
 
-  deleteStudent: (
-    student: Pick<Student, 'id' | 'sessionId' | 'fullName' | 'studentCode'>,
+  transferStudent: async (
+    updatedStudent: Student,
+    historyEntry: StudentClassHistory,
     client?: SupabaseClient,
     maktabId?: string | null
-  ) =>
-    runWriteWithAudit(() => deleteStudentSupabase(student.id, client, maktabId), {
+  ): Promise<SyncResult> => {
+    const targetMaktabId = maktabId ?? updatedStudent.maktabId ?? null;
+    const histRes = await insertStudentClassHistorySupabase(historyEntry, client, targetMaktabId);
+    if (!histRes.ok) {
+      return { ok: false, error: histRes.error || 'Could not record class transfer history.' };
+    }
+
+    const stRes = await upsertStudentSupabase(updatedStudent, client, targetMaktabId);
+    if (!stRes.ok) {
+      return { ok: false, error: stRes.error || 'Could not update student class.' };
+    }
+
+    const auditRes = await insertAuditLogSupabase(
+      'STUDENT_CLASS_TRANSFERRED',
+      'student',
+      updatedStudent.id,
+      {
+        studentName: updatedStudent.fullName,
+        studentCode: updatedStudent.studentCode,
+        fromClassId: historyEntry.fromClassId,
+        fromClassName: historyEntry.fromClassName,
+        toClassId: historyEntry.toClassId,
+        toClassName: historyEntry.toClassName,
+        sessionId: historyEntry.sessionId,
+        toSessionId: historyEntry.toSessionId,
+        previousRollNumber: historyEntry.previousRollNumber,
+        newRollNumber: updatedStudent.rollNumber,
+        transferDate: historyEntry.transferDate,
+        reason: historyEntry.reason,
+      },
+      client,
+      targetMaktabId
+    );
+    let warning = auditRes.ok ? undefined : `Audit log failed: ${auditRes.error}`;
+
+    const sessionIds = Array.from(
+      new Set([historyEntry.sessionId, updatedStudent.sessionId].filter(Boolean))
+    );
+    for (const sid of sessionIds) {
+      const rankRes = await fetchServerMeritRankings(sid, undefined, client);
+      if (!rankRes.ok && !warning) {
+        warning = `Rankings refresh failed: ${rankRes.error}`;
+      }
+    }
+
+    return { ok: true, auditWarning: warning };
+  },
+
+  deleteStudent: async (
+    student: Pick<Student, 'id' | 'sessionId' | 'fullName' | 'studentCode' | 'photoStoragePath'>,
+    client?: SupabaseClient,
+    maktabId?: string | null,
+    options?: { force?: boolean }
+  ): Promise<SyncResult> => {
+    if (options?.force) {
+      await removeStudentPhotoStorageSupabase(student.photoStoragePath, client);
+      const rpcRes = await permanentlyDeleteStudentCascadeSupabase(student.id, true, client);
+      if (!rpcRes.ok) return { ok: false, error: rpcRes.error };
+
+      let auditWarning: string | undefined;
+      if (student.sessionId) {
+        const rankRes = await fetchServerMeritRankings(student.sessionId, undefined, client);
+        if (!rankRes.ok) {
+          auditWarning = `Rankings refresh failed: ${rankRes.error}`;
+        }
+      }
+      return { ok: true, auditWarning };
+    }
+
+    return runWriteWithAudit(() => deleteStudentSupabase(student.id, client, maktabId), {
       audit: {
         action: 'STUDENT_DELETED',
         entityType: 'student',
@@ -202,7 +275,8 @@ export const liveSync = {
       refreshRankingsSessionId: student.sessionId,
       client,
       maktabId,
-    }),
+    });
+  },
 
   upsertAttendancePeriod: (period: AttendancePeriod, action: string, client?: SupabaseClient, maktabId?: string | null) =>
     runWriteWithAudit(() => upsertAttendancePeriodSupabase(period, client, maktabId), {
@@ -430,6 +504,10 @@ export const liveSync = {
           else photoFailures.push({ studentId: st.id, error: up.error || 'Upload failed' });
         }
       }
+    }
+    for (const hist of db.classHistory ?? []) {
+      const r = await insertStudentClassHistorySupabase(hist, client, maktabId);
+      if (!r.ok) tableFailures.push({ table: `student_class_history(${hist.id})`, error: r.error || 'Failed' });
     }
     for (const p of db.attendancePeriods) {
       const r = await upsertAttendancePeriodSupabase(p, client, maktabId);

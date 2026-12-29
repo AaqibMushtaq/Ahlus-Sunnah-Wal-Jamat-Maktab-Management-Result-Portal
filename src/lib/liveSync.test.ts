@@ -256,4 +256,86 @@ describe('liveSync Coordinator (Mocked Supabase)', () => {
     expect(eqId).toHaveBeenCalledWith('id', 'st-del-1');
     expect(eqMaktab).toHaveBeenCalledWith('maktab_id', maktabUuid);
   });
+
+  it('persists student_class_history + updated class + audit log on transferStudent and routes force delete through cascade RPC', async () => {
+    const upsertCalls: { table: string; payload: unknown }[] = [];
+    const insertCalls: { table: string; payload: unknown }[] = [];
+    const rpcCalls: { fn: string; args: unknown }[] = [];
+    const eqRank = vi.fn(async () => ({ data: [], error: null }));
+
+    const from = vi.fn((table: string) => ({
+      upsert: vi.fn(async (payload: unknown) => {
+        upsertCalls.push({ table, payload });
+        return { error: null };
+      }),
+      insert: vi.fn(async (payload: unknown) => {
+        insertCalls.push({ table, payload });
+        return { error: null };
+      }),
+      select: vi.fn(() => ({ eq: eqRank })),
+    }));
+    const rpc = vi.fn(async (fn: string, args: unknown) => {
+      rpcCalls.push({ fn, args });
+      return { error: null };
+    });
+
+    const client = { from, rpc } as unknown as SupabaseClient;
+    const maktabUuid = '550e8400-e29b-41d4-a716-446655440000';
+    const db = createInitialDatabase();
+
+    const transferRes = await liveSync.transferStudent(
+      {
+        id: 'st-t-1',
+        maktabId: maktabUuid,
+        studentCode: 'ASWJ-2026-0001',
+        rollNumber: '4',
+        fullName: 'Transfer Student',
+        fatherName: 'Father Name',
+        classId: db.classes[1].id,
+        sessionId: db.sessions[0].id,
+        admissionDate: '2026-09-01',
+        quranProgress: 'Nazra',
+        status: 'active',
+        createdAt: '2026-09-01T00:00:00Z',
+        updatedAt: '2026-12-29T00:00:00Z',
+      },
+      {
+        id: 'hist-t-1',
+        maktabId: maktabUuid,
+        studentId: 'st-t-1',
+        fromClassId: db.classes[0].id,
+        fromClassName: db.classes[0].name,
+        toClassId: db.classes[1].id,
+        toClassName: db.classes[1].name,
+        sessionId: db.sessions[0].id,
+        sessionName: db.sessions[0].name,
+        previousRollNumber: '1',
+        newRollNumber: '4',
+        transferDate: '2026-12-29',
+        reason: 'Annual Promotion',
+        createdAt: '2026-12-29T00:00:00Z',
+      },
+      client,
+      maktabUuid
+    );
+
+    expect(transferRes.ok).toBe(true);
+    expect(upsertCalls.some((c) => c.table === 'student_class_history')).toBe(true);
+    expect(upsertCalls.some((c) => c.table === 'students')).toBe(true);
+    expect(insertCalls.some((c) => c.table === 'audit_logs')).toBe(true);
+
+    const forceRes = await liveSync.deleteStudent(
+      { id: 'st-t-1', sessionId: db.sessions[0].id, fullName: 'Transfer Student', studentCode: 'ASWJ-2026-0001' },
+      client,
+      maktabUuid,
+      { force: true }
+    );
+    expect(forceRes.ok).toBe(true);
+    expect(rpcCalls).toEqual([
+      {
+        fn: 'permanently_delete_student_cascade',
+        args: { p_student_id: 'st-t-1', p_confirm_force: true },
+      },
+    ]);
+  });
 });

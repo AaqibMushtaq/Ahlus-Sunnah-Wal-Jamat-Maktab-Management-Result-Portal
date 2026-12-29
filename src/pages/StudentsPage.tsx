@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  ArrowRightLeft,
   Building2,
   Camera,
   ChevronRight,
@@ -9,6 +10,7 @@ import {
   Lock,
   Plus,
   Search,
+  Trash2,
   UserPlus,
   Users,
 } from 'lucide-react';
@@ -17,6 +19,8 @@ import { useLanguage } from '@/context/LanguageContext';
 import { Modal } from '@/components/ui/Modal';
 import { Badge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/StatCard';
+import { TransferClassModal } from '@/components/students/TransferClassModal';
+import { DeleteStudentModal } from '@/components/students/DeleteStudentModal';
 import { isActiveRosterStudent, isClassArchived, sortClassesNaturally } from '@/lib/maktabModel';
 import {
   countActiveScopedStudents,
@@ -62,8 +66,7 @@ export const StudentsPage: React.FC = () => {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Student | null>(null);
   const [transferTarget, setTransferTarget] = useState<Student | null>(null);
-  const [transferClassId, setTransferClassId] = useState('');
-  const [transferRoll, setTransferRoll] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<Student | null>(null);
   const [formError, setFormError] = useState('');
 
   // Form state
@@ -377,17 +380,6 @@ export const StudentsPage: React.FC = () => {
     setModalOpen(false);
   };
 
-  const handleTransfer = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!transferTarget || !transferClassId || !transferRoll.trim()) return;
-    const res = transferStudent(transferTarget.id, transferClassId, transferRoll);
-    if (!res.ok) {
-      setFormError(res.error || 'Transfer failed.');
-      return;
-    }
-    setTransferTarget(null);
-  };
-
   const scopeCountLabel =
     statusFilter === 'suspended'
       ? `${suspendedScopedCount} ${t('status.suspended')}`
@@ -628,7 +620,33 @@ export const StudentsPage: React.FC = () => {
 
                 <div className="flex items-center justify-between pt-1.5 border-t border-cream-100 text-[11px] font-semibold text-navy-500">
                   <span className="truncate">{t(`status.${statusMeta.statusKey}` as 'status.active' | 'status.suspended' | 'status.archived')}</span>
-                  <ChevronRight className={cn('h-4 w-4 text-navy-400 shrink-0', isRtl && 'rotate-180')} />
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setTransferTarget(s);
+                      }}
+                      title={t('dir.transferClass')}
+                      aria-label={`${t('dir.transferClass')}: ${s.fullName}`}
+                      className="rounded-md p-1 text-navy-500 hover:bg-[#0F1E36]/10 hover:text-[#0F1E36] transition"
+                    >
+                      <ArrowRightLeft className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDeleteTarget(s);
+                      }}
+                      title={t('dir.deleteStudent')}
+                      aria-label={`${t('dir.deleteStudent')}: ${s.fullName}`}
+                      className="rounded-md p-1 text-red-400 hover:bg-red-50 hover:text-red-600 transition"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                    <ChevronRight className={cn('h-4 w-4 text-navy-400 ms-0.5', isRtl && 'rotate-180')} />
+                  </div>
                 </div>
               </div>
             );
@@ -697,10 +715,36 @@ export const StudentsPage: React.FC = () => {
                       #{s.rollNumber}
                     </span>
                     {statusMeta.statusKey !== 'active' && (
-                      <Badge variant={statusMeta.variant} className="px-2 py-0.5 text-[10px] ms-auto">
+                      <Badge variant={statusMeta.variant} className="px-2 py-0.5 text-[10px]">
                         {t(`status.${statusMeta.statusKey}` as 'status.suspended' | 'status.archived')}
                       </Badge>
                     )}
+                    <div className="ms-auto flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setTransferTarget(s);
+                        }}
+                        title={t('dir.transferClass')}
+                        aria-label={`${t('dir.transferClass')}: ${s.fullName}`}
+                        className="rounded-md p-1 text-navy-500 hover:bg-[#0F1E36]/10 hover:text-[#0F1E36] transition"
+                      >
+                        <ArrowRightLeft className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeleteTarget(s);
+                        }}
+                        title={t('dir.deleteStudent')}
+                        aria-label={`${t('dir.deleteStudent')}: ${s.fullName}`}
+                        className="rounded-md p-1 text-red-400 hover:bg-red-50 hover:text-red-600 transition"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
@@ -719,7 +763,7 @@ export const StudentsPage: React.FC = () => {
                     <th className="px-3 py-2.5 text-start">{t('dir.colClass')}</th>
                     <th className="px-3 py-2.5 text-center">{t('dir.colStatus')}</th>
                     <th className="px-3 py-2.5 text-center">{t('dir.colFee')}</th>
-                    <th className="px-3 py-2.5 w-8" aria-label="Open" />
+                    <th className="px-3 py-2.5 text-end w-24" aria-label={t('super.colActions')} />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-cream-200">
@@ -793,8 +837,34 @@ export const StudentsPage: React.FC = () => {
                             {renderFeeDot(res?.fee.status)}
                           </div>
                         </td>
-                        <td className="px-3 py-2.5 text-end">
-                          <ChevronRight className={cn('h-4 w-4 text-navy-400 inline', isRtl && 'rotate-180')} />
+                        <td className="px-3 py-2.5 text-end whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setTransferTarget(s);
+                              }}
+                              title={t('dir.transferClass')}
+                              aria-label={`${t('dir.transferClass')}: ${s.fullName}`}
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-navy-500 hover:bg-[#0F1E36]/10 hover:text-[#0F1E36] transition"
+                            >
+                              <ArrowRightLeft className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setDeleteTarget(s);
+                              }}
+                              title={t('dir.deleteStudent')}
+                              aria-label={`${t('dir.deleteStudent')}: ${s.fullName}`}
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-red-400 hover:bg-red-50 hover:text-red-600 transition"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                            <ChevronRight className={cn('h-4 w-4 text-navy-400 inline ms-0.5', isRtl && 'rotate-180')} />
+                          </div>
                         </td>
                       </tr>
                     );
@@ -960,37 +1030,21 @@ export const StudentsPage: React.FC = () => {
         </form>
       </Modal>
 
-      {/* Transfer Student Modal */}
-      <Modal
+      <TransferClassModal
         open={Boolean(transferTarget)}
         onClose={() => setTransferTarget(null)}
-        title="Transfer Student Between Classes"
-        subtitle={transferTarget ? `${transferTarget.fullName} (${transferTarget.studentCode})` : ''}
-        size="sm"
-      >
-        <form onSubmit={handleTransfer} className="space-y-4">
-          {formError && <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-xs font-semibold text-red-700">{formError}</div>}
-          <div>
-            <label className="label">Destination Class</label>
-            <select value={transferClassId} onChange={(e) => setTransferClassId(e.target.value)} className="input" required>
-              {activeClasses.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="label">New Roll Number</label>
-            <input value={transferRoll} onChange={(e) => setTransferRoll(e.target.value)} className="input" required />
-          </div>
-          <p className="text-xs text-navy-500">
-            Both source and destination class merit rankings will recalculate automatically.
-          </p>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setTransferTarget(null)} className="btn-secondary">Cancel</button>
-            <button type="submit" className="btn-primary">Confirm Transfer</button>
-          </div>
-        </form>
-      </Modal>
+        student={transferTarget}
+        classes={db.classes}
+        sessions={db.sessions}
+        students={db.students}
+        onConfirmTransfer={transferStudent}
+      />
+
+      <DeleteStudentModal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        student={deleteTarget}
+      />
     </div>
   );
 };

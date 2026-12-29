@@ -4,12 +4,16 @@ import {
   DEFAULT_DEENIYAAT_FIELDS,
   DEFAULT_QURAN_FIELDS,
   applySavedExamResultsToClassResults,
+  buildTransferClassHistoryEntry,
   calculateCombinedExamsSummary,
   calculateDynamicExamTotals,
+  getHistoryEntryExams,
   getStudentDeleteGuard,
   resolveScopedResultRowBadge,
+  suggestNextClassForTransfer,
+  suggestNextRollNumber,
 } from './maktabModel';
-import type { ComputedStudentResult, SavedExamResultRecord } from '@/types/database';
+import type { ComputedStudentResult, MaktabClass, SavedExamResultRecord, Student } from '@/types/database';
 
 describe('360° Student Profile — Combined Exams Summary', () => {
   it('computes Monthly (210.00/300) + 6-Month (210.22/300) -> 2 of 3, 420.22/600 (70.04%), Avg 210.11/300', () => {
@@ -252,5 +256,185 @@ describe('Official Result Card — Scoped Passed Badges & Per-Subject Remarks', 
     expect(computed[0].exam.breakdown[2].remarks).toBe('Needs gentle tone practice');
     expect(computed[0].exam.breakdown[3].remarks).toBe('All 5 Kalmas memorised');
     expect(computed[0].savedExam?.remarks).toBe('Ma sha Allah, steady improvement overall');
+  });
+});
+
+describe('Class Transfer Workflow, Historical Marks Preservation & Linked Delete Guard', () => {
+  it('pre-suggests next natural class & next available roll number and snapshots outgoing class + marks without leakage', () => {
+    const init = createInitialDatabase();
+    const session = init.sessions[0];
+    const classes: MaktabClass[] = [
+      { ...init.classes[0], id: 'c3', name: 'Class 3', code: 'CLS-3', displayOrder: 3 },
+      { ...init.classes[1], id: 'c4', name: 'Class 4', code: 'CLS-4', displayOrder: 4 },
+    ];
+    const existingClass4Student: Student = {
+      id: 'st-c4-1',
+      maktabId: 'maktab-lone-masjid',
+      studentCode: 'ASWJ-2026-0001',
+      rollNumber: '4',
+      fullName: 'Existing Class 4 Student',
+      fatherName: 'Father',
+      classId: 'c4',
+      sessionId: session.id,
+      admissionDate: '2026-09-01',
+      quranProgress: '',
+      status: 'active',
+      createdAt: '2026-09-01T00:00:00Z',
+      updatedAt: '2026-09-01T00:00:00Z',
+    };
+    const movingStudent: Student = {
+      id: 'st-move',
+      maktabId: 'maktab-lone-masjid',
+      studentCode: 'ASWJ-2026-0002',
+      rollNumber: '2',
+      fullName: 'Bilal Tariq',
+      fatherName: 'Tariq Ahmad',
+      classId: 'c3',
+      sessionId: session.id,
+      admissionDate: '2026-09-01',
+      quranProgress: 'Para 4',
+      status: 'active',
+      createdAt: '2026-09-01T00:00:00Z',
+      updatedAt: '2026-09-01T00:00:00Z',
+    };
+
+    expect(suggestNextClassForTransfer('c3', classes)).toBe('c4');
+    expect(suggestNextRollNumber('c4', session.id, [existingClass4Student, movingStudent])).toBe('5');
+
+    const oldClassExam: SavedExamResultRecord = {
+      id: 'ex-c3-1',
+      sessionId: session.id,
+      classId: 'c3',
+      studentId: movingStudent.id,
+      examType: 'yearly',
+      examDate: '2026-12-20',
+      examStatus: 'published',
+      quranAdayegi: 45,
+      quranRawanee: 27,
+      quranLehja: 18,
+      quranObtained: 90,
+      quranMax: 100,
+      deeniyaatObtained: 85,
+      deeniyaatMax: 100,
+      attendanceObtained: 92,
+      attendanceMax: 100,
+      grandObtained: 267,
+      grandMax: 300,
+      percentage: 89,
+      remarks: 'Excellent Class 3 yearly performance',
+      updatedAt: '2026-12-20T00:00:00Z',
+    };
+
+    const historyEntry = buildTransferClassHistoryEntry({
+      id: 'hist-1',
+      student: movingStudent,
+      fromClassName: 'Class 3',
+      toClassId: 'c4',
+      toClassName: 'Class 4',
+      sessionName: session.name,
+      newRollNumber: '5',
+      transferDate: '2026-12-29',
+      reason: 'Annual Promotion',
+      examResults: [oldClassExam],
+    });
+
+    expect(historyEntry.fromClassId).toBe('c3');
+    expect(historyEntry.toClassId).toBe('c4');
+    expect(historyEntry.previousRollNumber).toBe('2');
+    expect(historyEntry.marksSummary).toEqual({
+      examCount: 1,
+      combinedObtained: 267,
+      combinedMax: 300,
+      combinedPercentage: 89,
+    });
+
+    // Historical exam remains retrievable via Class History
+    const histExams = getHistoryEntryExams(historyEntry, [oldClassExam]);
+    expect(histExams).toHaveLength(1);
+    expect(histExams[0].id).toBe('ex-c3-1');
+
+    // Once transferred to Class 4, Class 4 results must NOT show old Class 3 exam unless explicitly requested via View Marksheet
+    const movedStudent = { ...movingStudent, classId: 'c4', rollNumber: '5' };
+    const cleanClass4Base: ComputedStudentResult = {
+      student: movedStudent,
+      className: 'Class 4',
+      attendance: {
+        totalWorkingDays: 0,
+        totalPresentDays: 0,
+        totalAbsentDays: 0,
+        attendancePercentage: 0,
+        attendanceMarks: 0,
+        attendanceMaxMarks: 100,
+        enteredPeriodsCount: 0,
+        totalPeriodsCount: 0,
+        hasMissingEntries: true,
+        breakdown: [],
+      },
+      exam: {
+        examObtained: 0,
+        examMaxMarks: 0,
+        configuredExamMaxMarks: 200,
+        examPercentage: 0,
+        hasMaxMarksMismatch: false,
+        enteredSubjectsCount: 0,
+        totalSubjectsCount: 0,
+        hasMissingMarks: true,
+        breakdown: [],
+      },
+      fee: {
+        totalApplicableFee: 1500,
+        totalPaid: 0,
+        totalWaived: 0,
+        outstandingFee: 1500,
+        status: 'DUE',
+        paymentCount: 0,
+      },
+      grandTotal: 0,
+      grandMaxMarks: 300,
+      percentage: 0,
+      grade: 'F',
+      gradeRemarks: 'Needs Improvement',
+      isComplete: false,
+      isPass: false,
+      isRankingEligible: false,
+      ineligibilityReason: 'Incomplete',
+      officialRank: null,
+    };
+
+    const activeClass4Results = applySavedExamResultsToClassResults({
+      baseResults: [cleanClass4Base],
+      examResults: [oldClassExam],
+      session,
+      settings: init.settings,
+    });
+    expect(activeClass4Results[0].savedExam).toBeUndefined();
+    expect(activeClass4Results[0].grandTotal).toBe(0);
+
+    // Explicit View Marksheet lookup STILL renders the historical exam cleanly
+    const historicalMarksheet = applySavedExamResultsToClassResults({
+      baseResults: [{ ...cleanClass4Base, student: movingStudent, className: 'Class 3' }],
+      examResults: [oldClassExam],
+      session,
+      settings: init.settings,
+      preferredExamIdByStudent: { [movingStudent.id]: 'ex-c3-1' },
+    });
+    expect(historicalMarksheet[0].savedExam?.id).toBe('ex-c3-1');
+    expect(historicalMarksheet[0].grandTotal).toBe(267);
+  });
+
+  it('includes classHistory in delete guard and unlocks hard delete only with zero linked records', () => {
+    const blockedByHistory = getStudentDeleteGuard({
+      studentId: 'st-hist-only',
+      feePayments: [],
+      examResults: [],
+      studentMarks: [],
+      attendanceRecords: [],
+      classHistory: [{ studentId: 'st-hist-only' }],
+    });
+
+    expect(blockedByHistory.canHardDelete).toBe(false);
+    expect(blockedByHistory.hasLinkedRecords).toBe(true);
+    expect(blockedByHistory.classHistoryCount).toBe(1);
+    expect(blockedByHistory.reason).toContain('1 class transfer');
   });
 });

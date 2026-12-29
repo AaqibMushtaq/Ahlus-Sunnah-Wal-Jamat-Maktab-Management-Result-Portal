@@ -17,6 +17,7 @@ import type {
   SavedExamFieldTemplate,
   SavedExamResultRecord,
   Student,
+  StudentClassHistory,
   StudentMark,
   Subject,
   UserRole,
@@ -304,6 +305,7 @@ export async function loadPortalDatabaseFromSupabase(
     examsRes,
     examResultsRes,
     examTemplatesRes,
+    classHistoryRes,
     auditRes,
   ] = await Promise.all([
     selectScoped('application_settings').order('updated_at', { ascending: false }).limit(1),
@@ -323,6 +325,9 @@ export async function loadPortalDatabaseFromSupabase(
     selectScoped('exams'),
     selectScoped('exam_results').order('updated_at', { ascending: false }),
     selectScoped('exam_field_templates').eq('scope_key', 'default').order('updated_at', { ascending: false }).limit(1),
+    selectScoped('student_class_history')
+      .order('transfer_date', { ascending: false })
+      .order('created_at', { ascending: false }),
     selectScoped('audit_logs').order('created_at', { ascending: false }).limit(200),
   ]);
 
@@ -353,6 +358,7 @@ export async function loadPortalDatabaseFromSupabase(
     (isOptionalMissingTable(examsRes.error) ? null : examsRes.error) ||
     (isOptionalMissingTable(examResultsRes.error) ? null : examResultsRes.error) ||
     (isOptionalMissingTable(examTemplatesRes.error) ? null : examTemplatesRes.error) ||
+    (isOptionalMissingTable(classHistoryRes.error) ? null : classHistoryRes.error) ||
     auditRes.error;
 
   if (firstErr) {
@@ -666,7 +672,43 @@ export async function loadPortalDatabaseFromSupabase(
             : {},
         customScoresByFieldId: rawCustomScores,
         fieldSchemaSnapshot: rawSnapshot?.[0],
+        classNameSnapshot: r.class_name_snapshot ? String(r.class_name_snapshot) : undefined,
         updatedAt: String(r.updated_at || new Date().toISOString()),
+      };
+    }
+  );
+
+  const classHistory: StudentClassHistory[] = (classHistoryRes.data ?? []).map(
+    (r: Record<string, unknown>) => {
+      const rawSummary =
+        r.marks_summary && typeof r.marks_summary === 'object' && !Array.isArray(r.marks_summary)
+          ? (r.marks_summary as Record<string, unknown>)
+          : null;
+      return {
+        id: String(r.id),
+        maktabId: (r.maktab_id as string | null | undefined) ?? null,
+        studentId: String(r.student_id),
+        fromClassId: String(r.from_class_id),
+        fromClassName: String(r.from_class_name || ''),
+        toClassId: String(r.to_class_id),
+        toClassName: String(r.to_class_name || ''),
+        sessionId: String(r.session_id),
+        sessionName: String(r.session_name || ''),
+        toSessionId: (r.to_session_id as string | null | undefined) ?? null,
+        toSessionName: (r.to_session_name as string | null | undefined) ?? null,
+        previousRollNumber: String(r.previous_roll_number || ''),
+        newRollNumber: (r.new_roll_number as string | null | undefined) ?? null,
+        transferDate: String(r.transfer_date || ''),
+        reason: (r.reason as string | null | undefined) ?? null,
+        marksSummary: rawSummary
+          ? {
+              examCount: Number(rawSummary.examCount ?? 0) || 0,
+              combinedObtained: Number(rawSummary.combinedObtained ?? 0) || 0,
+              combinedMax: Number(rawSummary.combinedMax ?? 0) || 0,
+              combinedPercentage: Number(rawSummary.combinedPercentage ?? 0) || 0,
+            }
+          : undefined,
+        createdAt: String(r.created_at || new Date().toISOString()),
       };
     }
   );
@@ -704,6 +746,7 @@ export async function loadPortalDatabaseFromSupabase(
       feePayments,
       feeWaivers,
       examResults,
+      classHistory,
       ...(examFieldTemplate &&
       examFieldTemplate.quranFields.length > 0 &&
       examFieldTemplate.deeniyaatFields.length > 0
@@ -965,6 +1008,86 @@ export async function deleteStudentSupabase(
   }
   const { error } = await query;
   return error ? { ok: false, error: formatPostgresConflictError(error) } : { ok: true };
+}
+
+export async function removeStudentPhotoStorageSupabase(
+  storagePath: string | null | undefined,
+  clientOverride?: SupabaseClient
+): Promise<void> {
+  if (!storagePath) return;
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client?.storage) return;
+  try {
+    await client.storage.from(STUDENT_PHOTOS_BUCKET).remove([storagePath]);
+  } catch {
+    // Ignore cleanup errors if object already removed
+  }
+}
+
+export async function permanentlyDeleteStudentCascadeSupabase(
+  studentId: string,
+  confirmForce: boolean,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const { error } = await client.rpc('permanently_delete_student_cascade', {
+    p_student_id: studentId,
+    p_confirm_force: confirmForce,
+  });
+  if (error) {
+    if (error.code === '42883' || error.code === 'PGRST202' || /permanently_delete_student_cascade/i.test(error.message)) {
+      return {
+        ok: false,
+        error:
+          'Permanent student delete RPC missing. Run supabase/migrations/012_student_class_history_and_delete_support.sql in Supabase SQL Editor.',
+      };
+    }
+    return { ok: false, error: formatPostgresConflictError(error) };
+  }
+  return { ok: true };
+}
+
+export async function insertStudentClassHistorySupabase(
+  entry: StudentClassHistory,
+  clientOverride?: SupabaseClient,
+  maktabId?: string | null
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const cleanMaktab = (entry.maktabId || maktabId || '').trim() || null;
+  if (!cleanMaktab || !isValidUuid(cleanMaktab)) {
+    return { ok: false, error: 'A valid Maktab UUID is required before saving class transfer history.' };
+  }
+  const { error } = await client.from('student_class_history').upsert({
+    id: entry.id,
+    maktab_id: cleanMaktab,
+    student_id: entry.studentId,
+    from_class_id: entry.fromClassId,
+    from_class_name: entry.fromClassName,
+    to_class_id: entry.toClassId,
+    to_class_name: entry.toClassName,
+    session_id: entry.sessionId,
+    session_name: entry.sessionName,
+    to_session_id: entry.toSessionId ?? entry.sessionId,
+    to_session_name: entry.toSessionName ?? entry.sessionName,
+    previous_roll_number: entry.previousRollNumber,
+    new_roll_number: entry.newRollNumber ?? null,
+    transfer_date: entry.transferDate,
+    reason: entry.reason ?? null,
+    marks_summary: entry.marksSummary ?? {},
+  });
+  if (error) {
+    if (error.code === '42P01' || error.code === 'PGRST205' || /student_class_history/i.test(error.message)) {
+      return {
+        ok: false,
+        error:
+          'Table "student_class_history" is missing. Run supabase/migrations/012_student_class_history_and_delete_support.sql in Supabase SQL Editor.',
+      };
+    }
+    return { ok: false, error: formatPostgresConflictError(error) };
+  }
+  return { ok: true };
 }
 
 export async function upsertAttendancePeriodSupabase(
@@ -1438,16 +1561,18 @@ export async function upsertSavedExamResultRecordSupabase(
     deeniyaat_syllabus_covered: record.deeniyaatSyllabusCovered ?? '',
     remarks: record.remarks ?? null,
     subject_remarks: record.subjectRemarks ?? {},
+    ...(record.classNameSnapshot ? { class_name_snapshot: record.classNameSnapshot } : {}),
   };
 
   let { error } = await client
     .from('exam_results')
     .upsert(payload, { onConflict: 'maktab_id,exam_id,student_id' });
 
-  // Tolerant fallback if migration 011 subject_remarks column is not yet deployed
-  if (error && /subject_remarks/i.test(error.message)) {
+  // Tolerant fallback if migration 011/012 snapshot columns are not yet deployed
+  if (error && /subject_remarks|class_name_snapshot/i.test(error.message)) {
     const fallbackPayload: Record<string, unknown> = { ...payload };
-    delete fallbackPayload.subject_remarks;
+    if (/subject_remarks/i.test(error.message)) delete fallbackPayload.subject_remarks;
+    if (/class_name_snapshot/i.test(error.message)) delete fallbackPayload.class_name_snapshot;
     const retry = await client
       .from('exam_results')
       .upsert(fallbackPayload, { onConflict: 'maktab_id,exam_id,student_id' });

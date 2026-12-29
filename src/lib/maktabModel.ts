@@ -15,10 +15,14 @@ import type {
   AcademicSession,
   ApplicationSettings,
   ComputedStudentResult,
+  MaktabClass,
   PeriodAttendanceBreakdown,
   SavedExamResultRecord,
+  Student,
+  StudentClassHistory,
   SubjectMarkBreakdown,
 } from '@/types/database';
+import { generateId } from '@/lib/utils';
 
 export type ExamType = 'monthly' | 'six_month' | 'yearly';
 export type ExamStatus = 'draft' | 'published' | 'pending';
@@ -527,9 +531,11 @@ export function calculateDynamicExamTotals(params: {
 export function resolveStudentExamRow(params: {
   studentId: string;
   sessionId: string;
+  classId?: string;
   examResults: {
     id: string;
     sessionId: string;
+    classId?: string;
     studentId: string;
     examDate: string;
     examStatus: ExamStatus;
@@ -567,7 +573,12 @@ export function resolveStudentExamRow(params: {
   isRankingEligible: boolean;
 } {
   const matches = params.examResults
-    .filter((r) => r.studentId === params.studentId && r.sessionId === params.sessionId)
+    .filter(
+      (r) =>
+        r.studentId === params.studentId &&
+        r.sessionId === params.sessionId &&
+        (!params.classId || !r.classId || r.classId === params.classId)
+    )
     .sort((a, b) => b.examDate.localeCompare(a.examDate));
 
   const latest = matches[0];
@@ -654,16 +665,26 @@ export function applySavedExamResultsToClassResults(params: {
 
   let anyOverlaid = false;
   const overlaid: ComputedStudentResult[] = baseResults.map((base) => {
+    const preferredId = preferredExamIdByStudent?.[base.student.id];
+    const explicitPreferred = preferredId
+      ? examResults.find(
+          (er) => er.id === preferredId && er.studentId === base.student.id && er.sessionId === session.id
+        )
+      : undefined;
     const studentMatches = examResults
-      .filter((er) => er.studentId === base.student.id && er.sessionId === session.id)
+      .filter(
+        (er) =>
+          er.studentId === base.student.id &&
+          er.sessionId === session.id &&
+          (!er.classId || er.classId === base.student.classId)
+      )
       .sort((a, b) => {
         const byDate = b.examDate.localeCompare(a.examDate);
         if (byDate !== 0) return byDate;
         return (b.updatedAt || '').localeCompare(a.updatedAt || '');
       });
 
-    const preferredId = preferredExamIdByStudent?.[base.student.id];
-    const saved = (preferredId ? studentMatches.find((er) => er.id === preferredId) : undefined) ?? studentMatches[0];
+    const saved = explicitPreferred ?? studentMatches[0];
     if (!saved) return base;
 
     anyOverlaid = true;
@@ -1076,10 +1097,12 @@ export function calculateCombinedExamsSummary(
 
 export interface StudentDeleteGuardResult {
   canHardDelete: boolean;
+  hasLinkedRecords: boolean;
   feePaymentCount: number;
   examResultCount: number;
   legacyMarkCount: number;
   attendanceCount: number;
+  classHistoryCount: number;
   totalLinked: number;
   reason: string | null;
 }
@@ -1090,20 +1113,24 @@ export function getStudentDeleteGuard(params: {
   examResults: readonly { studentId: string }[];
   studentMarks: readonly { studentId: string }[];
   attendanceRecords: readonly { studentId: string }[];
+  classHistory?: readonly { studentId: string }[];
 }): StudentDeleteGuardResult {
   const feePaymentCount = params.feePayments.filter((p) => p.studentId === params.studentId).length;
   const examResultCount = params.examResults.filter((e) => e.studentId === params.studentId).length;
   const legacyMarkCount = params.studentMarks.filter((m) => m.studentId === params.studentId).length;
   const attendanceCount = params.attendanceRecords.filter((a) => a.studentId === params.studentId).length;
-  const totalLinked = feePaymentCount + examResultCount + legacyMarkCount + attendanceCount;
+  const classHistoryCount = (params.classHistory ?? []).filter((h) => h.studentId === params.studentId).length;
+  const totalLinked = feePaymentCount + examResultCount + legacyMarkCount + attendanceCount + classHistoryCount;
 
   if (totalLinked === 0) {
     return {
       canHardDelete: true,
+      hasLinkedRecords: false,
       feePaymentCount,
       examResultCount,
       legacyMarkCount,
       attendanceCount,
+      classHistoryCount,
       totalLinked,
       reason: null,
     };
@@ -1114,16 +1141,131 @@ export function getStudentDeleteGuard(params: {
   if (feePaymentCount > 0) parts.push(`${feePaymentCount} fee payment${feePaymentCount === 1 ? '' : 's'}`);
   if (legacyMarkCount > 0) parts.push(`${legacyMarkCount} subject mark${legacyMarkCount === 1 ? '' : 's'}`);
   if (attendanceCount > 0) parts.push(`${attendanceCount} attendance record${attendanceCount === 1 ? '' : 's'}`);
+  if (classHistoryCount > 0) parts.push(`${classHistoryCount} class transfer${classHistoryCount === 1 ? '' : 's'}`);
 
   return {
     canHardDelete: false,
+    hasLinkedRecords: true,
     feePaymentCount,
     examResultCount,
     legacyMarkCount,
     attendanceCount,
+    classHistoryCount,
     totalLinked,
     reason: `Hard delete blocked to preserve history (${parts.join(' • ')}). Archive the student instead.`,
   };
+}
+
+/**
+ * Pre-suggests the next logical class when opening the Transfer modal using natural class order.
+ */
+export function suggestNextClassForTransfer(
+  currentClassId: string,
+  activeClasses: readonly MaktabClass[]
+): string {
+  const ordered = sortClassesNaturally(activeClasses.filter((c) => !c.isArchived));
+  if (ordered.length === 0) return '';
+  const idx = ordered.findIndex((c) => c.id === currentClassId);
+  if (idx >= 0 && idx + 1 < ordered.length) {
+    return ordered[idx + 1].id;
+  }
+  const fallback = ordered.find((c) => c.id !== currentClassId);
+  return fallback?.id ?? '';
+}
+
+/**
+ * Suggests the next available roll number in the destination class & session.
+ */
+export function suggestNextRollNumber(
+  targetClassId: string,
+  targetSessionId: string,
+  students: readonly Student[]
+): string {
+  const roster = students.filter(
+    (s) => s.classId === targetClassId && s.sessionId === targetSessionId && isActiveRosterStudent(s)
+  );
+  let maxNumeric = 0;
+  for (const st of roster) {
+    const num = Number.parseInt(String(st.rollNumber).replace(/[^\d]/g, ''), 10);
+    if (Number.isFinite(num) && num > maxNumeric) maxNumeric = num;
+  }
+  return String(Math.max(roster.length, maxNumeric) + 1);
+}
+
+/**
+ * Builds an immutable class transfer history snapshot capturing the student's outgoing class,
+ * session, previous roll number, and summary of marks earned before moving up.
+ */
+export function buildTransferClassHistoryEntry(params: {
+  id?: string;
+  maktabId?: string | null;
+  student: Student;
+  fromClassName: string;
+  toClassId: string;
+  toClassName: string;
+  sessionName: string;
+  toSessionId?: string | null;
+  toSessionName?: string | null;
+  newRollNumber: string;
+  transferDate: string;
+  reason?: string;
+  examResults: readonly SavedExamResultRecord[];
+  createdAt?: string;
+}): StudentClassHistory {
+  const { student, examResults } = params;
+  const outgoingExams = examResults.filter(
+    (er) =>
+      er.studentId === student.id &&
+      er.sessionId === student.sessionId &&
+      (!er.classId || er.classId === student.classId)
+  );
+  const summary = calculateCombinedExamsSummary(outgoingExams);
+
+  return {
+    id: params.id ?? generateId(),
+    maktabId: params.maktabId ?? student.maktabId ?? null,
+    studentId: student.id,
+    fromClassId: student.classId,
+    fromClassName: params.fromClassName,
+    toClassId: params.toClassId,
+    toClassName: params.toClassName,
+    sessionId: student.sessionId,
+    sessionName: params.sessionName,
+    toSessionId: params.toSessionId ?? student.sessionId,
+    toSessionName: params.toSessionName ?? params.sessionName,
+    previousRollNumber: student.rollNumber,
+    newRollNumber: params.newRollNumber.trim(),
+    transferDate: params.transferDate || new Date().toISOString().slice(0, 10),
+    reason: params.reason?.trim() || null,
+    marksSummary: {
+      examCount: summary.examCount,
+      combinedObtained: summary.combinedObtained,
+      combinedMax: summary.combinedMax,
+      combinedPercentage: summary.combinedPercentage,
+    },
+    createdAt: params.createdAt ?? new Date().toISOString(),
+  };
+}
+
+/**
+ * Returns saved exam records belonging strictly to a past Class History entry.
+ */
+export function getHistoryEntryExams(
+  entry: Pick<StudentClassHistory, 'studentId' | 'fromClassId' | 'sessionId'>,
+  examResults: readonly SavedExamResultRecord[]
+): SavedExamResultRecord[] {
+  return examResults
+    .filter(
+      (er) =>
+        er.studentId === entry.studentId &&
+        er.sessionId === entry.sessionId &&
+        er.classId === entry.fromClassId
+    )
+    .sort((a, b) => {
+      const byDate = b.examDate.localeCompare(a.examDate);
+      if (byDate !== 0) return byDate;
+      return (b.updatedAt || '').localeCompare(a.updatedAt || '');
+    });
 }
 
 // -----------------------------------------------------------------------------

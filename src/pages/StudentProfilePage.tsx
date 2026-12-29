@@ -1,16 +1,18 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
-  AlertCircle,
   Archive,
   ArrowLeft,
+  ArrowRightLeft,
   Award,
   BookOpen,
   CalendarCheck,
   Camera,
-  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Edit3,
   Eye,
+  History,
   LayoutDashboard,
   Plus,
   Printer,
@@ -23,8 +25,10 @@ import {
 import { usePortal } from '@/context/PortalContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { Badge } from '@/components/ui/Badge';
-import { Modal } from '@/components/ui/Modal';
 import { SingleStudentExamModal } from '@/components/exams/SingleStudentExamModal';
+import { TransferClassModal } from '@/components/students/TransferClassModal';
+import { DeleteStudentModal } from '@/components/students/DeleteStudentModal';
+import { resolveGrade } from '@/lib/calculations';
 import {
   getFeeDotMeta,
   getMaktabBadgeMeta,
@@ -41,9 +45,9 @@ import {
   enumerateExamMonths,
   formatExamBasisLabel,
   formatMonthShortLabel,
+  getHistoryEntryExams,
   getMonthDateBounds,
   getNextMonthKey,
-  getStudentDeleteGuard,
   isArchivedStudent,
   isClassArchived,
   isSuspendedStudent,
@@ -52,6 +56,7 @@ import {
   type ExamStatus,
   type ExamType,
 } from '@/lib/maktabModel';
+import { Modal } from '@/components/ui/Modal';
 import {
   calculateMonthlyPendingPreview,
   enumerateMonthsInclusive,
@@ -63,7 +68,7 @@ import { UMBRELLA_NAME } from '@/lib/seedData';
 import { cn, formatCurrency, formatDate, formatNumber, generateId, ordinalSuffix } from '@/lib/utils';
 import type { SavedExamResultRecord } from '@/types/database';
 
-type ProfileTab = 'overview' | 'exams' | 'attendance' | 'fees';
+type ProfileTab = 'overview' | 'exams' | 'history' | 'attendance' | 'fees';
 
 const MAX_PHOTO_BYTES = 2 * 1024 * 1024; // 2 MB
 const ALLOWED_PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
@@ -88,7 +93,7 @@ export const StudentProfilePage: React.FC = () => {
     assignedMaktabId,
     getClassResults,
     updateStudent,
-    deleteStudent,
+    transferStudent,
     updateApplicableFee,
     upsertExamResult,
     publishExamResult,
@@ -102,7 +107,7 @@ export const StudentProfilePage: React.FC = () => {
 
   const initialTab = ((): ProfileTab => {
     const t = searchParams.get('tab');
-    if (t === 'exams' || t === 'attendance' || t === 'fees' || t === 'overview') return t;
+    if (t === 'exams' || t === 'history' || t === 'attendance' || t === 'fees' || t === 'overview') return t;
     return 'overview';
   })();
   const [tab, setTab] = useState<ProfileTab>(initialTab);
@@ -174,27 +179,45 @@ export const StudentProfilePage: React.FC = () => {
   const [editSuspensionReason, setEditSuspensionReason] = useState('');
   const [editError, setEditError] = useState('');
 
-  // Suspend / Archive / Delete Modal state
+  // Transfer, Suspend / Archive / Delete Modal state
+  const [transferModalOpen, setTransferModalOpen] = useState(false);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
-  const [manageStatus, setManageStatus] = useState<'active' | 'suspended' | 'archived'>('active');
-  const [manageReason, setManageReason] = useState('');
-  const [deleteError, setDeleteError] = useState('');
+  const [deleteModalShowStatus, setDeleteModalShowStatus] = useState(false);
+  const [expandedHistoryExamIds, setExpandedHistoryExamIds] = useState<Record<string, boolean>>({});
 
   const sortedActiveClasses = useMemo(
     () => sortClassesNaturally(db.classes.filter((c) => !isClassArchived(c))),
     [db.classes]
   );
 
+  // Active class's exams only (keeps current All Exams Summary scoped to current class & session)
   const studentExams = useMemo(() => {
-    if (!student || !currentSession) return [];
+    if (!student) return [];
     return (db.examResults ?? [])
-      .filter((er) => er.studentId === student.id && er.sessionId === student.sessionId)
+      .filter(
+        (er) =>
+          er.studentId === student.id &&
+          er.sessionId === student.sessionId &&
+          (!er.classId || er.classId === student.classId)
+      )
       .sort((a, b) => {
         const byDate = b.examDate.localeCompare(a.examDate);
         if (byDate !== 0) return byDate;
         return (b.updatedAt || '').localeCompare(a.updatedAt || '');
       });
-  }, [db.examResults, student, currentSession]);
+  }, [db.examResults, student]);
+
+  // Chronological class transfer history (newest first)
+  const studentHistory = useMemo(() => {
+    if (!student) return [];
+    return (db.classHistory ?? [])
+      .filter((h) => h.studentId === student.id)
+      .sort(
+        (a, b) =>
+          (b.transferDate || '').localeCompare(a.transferDate || '') ||
+          (b.createdAt || '').localeCompare(a.createdAt || '')
+      );
+  }, [db.classHistory, student]);
 
   const combinedExams = useMemo(() => calculateCombinedExamsSummary(studentExams), [studentExams]);
 
@@ -208,27 +231,6 @@ export const StudentProfilePage: React.FC = () => {
         return (b.createdAt || '').localeCompare(a.createdAt || '');
       });
   }, [db.feePayments, student]);
-
-  const deleteGuard = useMemo(() => {
-    if (!student) {
-      return {
-        canHardDelete: false,
-        feePaymentCount: 0,
-        examResultCount: 0,
-        legacyMarkCount: 0,
-        attendanceCount: 0,
-        totalLinked: 0,
-        reason: null,
-      };
-    }
-    return getStudentDeleteGuard({
-      studentId: student.id,
-      feePayments: db.feePayments,
-      examResults: db.examResults ?? [],
-      studentMarks: db.studentMarks,
-      attendanceRecords: db.attendanceRecords,
-    });
-  }, [student, db.feePayments, db.examResults, db.studentMarks, db.attendanceRecords]);
 
   if (!student) {
     return (
@@ -429,10 +431,12 @@ export const StudentProfilePage: React.FC = () => {
   };
 
   const openManageStatusModal = () => {
-    const statusMeta = getStudentStatusBadgeMeta(student);
-    setManageStatus(statusMeta.statusKey);
-    setManageReason(student.suspensionReason || '');
-    setDeleteError('');
+    setDeleteModalShowStatus(true);
+    setDeleteModalOpen(true);
+  };
+
+  const openDirectDeleteModal = () => {
+    setDeleteModalShowStatus(false);
     setDeleteModalOpen(true);
   };
 
@@ -461,28 +465,6 @@ export const StudentProfilePage: React.FC = () => {
       return;
     }
     setEditModalOpen(false);
-  };
-
-  const handleSaveManagedStatus = () => {
-    const res = updateStudent(student.id, {
-      status: manageStatus,
-      suspensionReason: manageStatus === 'suspended' ? manageReason.trim() || null : null,
-    });
-    if (!res.ok) {
-      setDeleteError(res.error || 'Could not update student status.');
-      return;
-    }
-    setDeleteModalOpen(false);
-  };
-
-  const handleConfirmDelete = () => {
-    const res = deleteStudent(student.id);
-    if (!res.ok) {
-      setDeleteError(res.error || 'Could not delete student.');
-      return;
-    }
-    setDeleteModalOpen(false);
-    navigate('/students');
   };
 
   // Derived data for Overview cards
@@ -546,17 +528,33 @@ export const StudentProfilePage: React.FC = () => {
           <button
             type="button"
             onClick={openEditModal}
-            className="btn-secondary px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs"
+            className="btn-secondary px-2.5 py-1.5 sm:px-3 text-xs"
           >
             <Edit3 className="h-3.5 w-3.5" /> {t('profile.editDetails')}
           </button>
           <button
             type="button"
+            onClick={() => setTransferModalOpen(true)}
+            className="btn-secondary px-2.5 py-1.5 sm:px-3 text-xs"
+          >
+            <ArrowRightLeft className="h-3.5 w-3.5" /> {t('dir.transferClass')}
+          </button>
+          <button
+            type="button"
             onClick={openManageStatusModal}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 transition"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1.5 sm:px-3 text-xs font-semibold text-amber-900 hover:bg-amber-100 transition"
           >
             {isArchivedStudent(student) ? <RotateCcw className="h-3.5 w-3.5" /> : <Archive className="h-3.5 w-3.5" />}
             {t('profile.suspendArchive')}
+          </button>
+          <button
+            type="button"
+            onClick={openDirectDeleteModal}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50/80 px-2.5 py-1.5 sm:px-3 text-xs font-semibold text-red-700 hover:bg-red-100 transition"
+            title={t('dir.deleteStudent')}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">{t('dir.deleteStudent')}</span>
           </button>
           <Link
             to={
@@ -564,14 +562,14 @@ export const StudentProfilePage: React.FC = () => {
                 ? `/results/${student.id}?examId=${encodeURIComponent(result.savedExam.id)}`
                 : `/results/${student.id}`
             }
-            className="btn-gold px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs"
+            className="btn-gold px-2.5 py-1.5 sm:px-3 text-xs"
           >
             <Award className="h-3.5 w-3.5" /> {t('profile.resultCard')}
           </Link>
           <button
             type="button"
             onClick={() => window.print()}
-            className="btn-primary px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs"
+            className="btn-primary px-2.5 py-1.5 sm:px-3 text-xs"
           >
             <Printer className="h-3.5 w-3.5" /> {t('profile.printProfile')}
           </button>
@@ -663,12 +661,13 @@ export const StudentProfilePage: React.FC = () => {
         </div>
       </div>
 
-      {/* 4-Tab Navigation Bar */}
+      {/* 5-Tab Navigation Bar */}
       <div className="flex flex-wrap gap-1.5 sm:gap-2 border-b border-cream-300 pb-2.5 no-print">
         {(
           [
             { id: 'overview', label: t('profile.tabOverview'), icon: LayoutDashboard },
             { id: 'exams', label: `${t('profile.tabExams')} (${studentExams.length})`, icon: Award },
+            { id: 'history', label: `${t('profile.tabClassHistory')} (${studentHistory.length})`, icon: History },
             { id: 'attendance', label: t('profile.tabAttendance'), icon: CalendarCheck },
             { id: 'fees', label: t('profile.tabFees'), icon: Wallet },
           ] as const
@@ -832,6 +831,65 @@ export const StudentProfilePage: React.FC = () => {
                       {latestSavedExam?.deeniyaatSyllabusCovered || 'Not recorded yet'}
                     </p>
                   </div>
+                </div>
+              </div>
+
+              {/* Compact Class History Preview Card */}
+              <div className="card overflow-hidden">
+                <div className="flex items-center justify-between px-4 py-3 border-b border-cream-200 bg-cream-50">
+                  <div className="flex items-center gap-2">
+                    <History className="h-4 w-4 text-navy-700" />
+                    <h3 className="text-sm font-extrabold text-navy-900">{t('history.previousClasses')}</h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => switchTab('history')}
+                    className="no-print text-xs font-bold text-gold-700 hover:underline"
+                  >
+                    {studentHistory.length > 0 ? `${studentHistory.length} →` : t('dir.transferClass')}
+                  </button>
+                </div>
+                <div className="p-4 text-xs">
+                  {studentHistory.length === 0 ? (
+                    <div className="flex items-center justify-between gap-2 text-navy-500">
+                      <span>{t('history.emptyTitle')}</span>
+                      <button
+                        type="button"
+                        onClick={() => setTransferModalOpen(true)}
+                        className="no-print font-bold text-[#0F1E36] hover:text-gold-700 whitespace-nowrap"
+                      >
+                        + {t('dir.transferClass')}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {studentHistory.slice(0, 3).map((h) => {
+                        const histExams = getHistoryEntryExams(h, db.examResults ?? []);
+                        const examCount = histExams.length || h.marksSummary?.examCount || 0;
+                        return (
+                          <button
+                            key={h.id}
+                            type="button"
+                            onClick={() => switchTab('history')}
+                            className="w-full text-start rounded-xl border border-cream-200 bg-[#FAF8F3] hover:border-[#C59B27]/60 px-3 py-2 transition"
+                          >
+                            <div className="flex items-center justify-between gap-2 font-bold text-[#0F1E36]">
+                              <span className="truncate">
+                                {h.fromClassName} → {h.toClassName}
+                              </span>
+                              <span className="text-[11px] font-mono text-navy-500 shrink-0 ltr-num">
+                                {formatDate(h.transferDate)}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-navy-500 mt-0.5 truncate">
+                              {h.sessionName} · #{h.previousRollNumber}
+                              {examCount > 0 ? ` · ${examCount} exam(s)` : ''}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -1468,7 +1526,263 @@ export const StudentProfilePage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 3: ATTENDANCE */}
+      {/* TAB 3: CLASS HISTORY & PREVIOUS MARKS */}
+      {tab === 'history' && (
+        <div className="space-y-4">
+          <div className="card px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0F1E36] text-[#E5C158]">
+                <History className="h-4 w-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-extrabold text-[#0F1E36]">
+                  {t('profile.tabClassHistory')} ({studentHistory.length})
+                </h3>
+                <p className="text-xs text-navy-500">{t('transfer.preserveNote')}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setTransferModalOpen(true)}
+              className="btn-gold py-1.5 px-3 text-xs"
+            >
+              <ArrowRightLeft className="h-3.5 w-3.5" /> {t('dir.transferClass')}
+            </button>
+          </div>
+
+          {studentHistory.length === 0 ? (
+            <div className="card p-8 text-center space-y-3">
+              <History className="h-9 w-9 text-navy-300 mx-auto" />
+              <p className="text-sm font-bold text-navy-800">{t('history.emptyTitle')}</p>
+              <button
+                type="button"
+                onClick={() => setTransferModalOpen(true)}
+                className="btn-primary text-xs inline-flex"
+              >
+                <ArrowRightLeft className="h-3.5 w-3.5" /> {t('transfer.title')}
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {studentHistory.map((entry) => {
+                const classExams = getHistoryEntryExams(entry, db.examResults ?? []);
+                const combined = calculateCombinedExamsSummary(classExams);
+                const hasAnySummary = combined.hasExams || (entry.marksSummary?.examCount ?? 0) > 0;
+                const summaryObtained = combined.hasExams
+                  ? combined.combinedObtained
+                  : entry.marksSummary?.combinedObtained ?? 0;
+                const summaryMax = combined.hasExams
+                  ? combined.combinedMax
+                  : entry.marksSummary?.combinedMax ?? 0;
+                const summaryPct = combined.hasExams
+                  ? combined.combinedPercentage
+                  : entry.marksSummary?.combinedPercentage ?? 0;
+                const summaryGrade = resolveGrade(summaryPct, db.settings.gradeBoundaries);
+
+                return (
+                  <div key={entry.id} className="card overflow-hidden">
+                    <div className="bg-[#FAF8F3] border-b border-cream-200 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge variant="navy">{entry.fromClassName}</Badge>
+                          <span className="text-navy-400 font-bold">→</span>
+                          <Badge variant="gold">{entry.toClassName}</Badge>
+                          <Badge variant="slate" className="ltr-num">
+                            {entry.sessionName}
+                            {entry.toSessionName && entry.toSessionName !== entry.sessionName
+                              ? ` → ${entry.toSessionName}`
+                              : ''}
+                          </Badge>
+                        </div>
+                        <p className="text-xs text-navy-600 flex flex-wrap items-center gap-2">
+                          <span className="ltr-num">
+                            {t('transfer.date')}: <strong>{formatDate(entry.transferDate)}</strong>
+                          </span>
+                          <span>•</span>
+                          <span className="ltr-num">
+                            Roll: <strong>#{entry.previousRollNumber}</strong>
+                            {entry.newRollNumber ? ` → #${entry.newRollNumber}` : ''}
+                          </span>
+                          {entry.reason && (
+                            <>
+                              <span>•</span>
+                              <span dir="auto" className="font-semibold text-navy-800">
+                                {entry.reason}
+                              </span>
+                            </>
+                          )}
+                        </p>
+                      </div>
+
+                      {hasAnySummary && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge variant="green" className="ltr-num">
+                            {t('history.previousMarks')}: {formatNumber(summaryObtained)} / {summaryMax} (
+                            {formatNumber(summaryPct)}%) · Grade {summaryGrade.grade}
+                          </Badge>
+                        </div>
+                      )}
+                    </div>
+
+                    {classExams.length === 0 ? (
+                      <div className="px-5 py-4 text-xs text-navy-500 flex flex-wrap items-center justify-between gap-2">
+                        <span>{t('history.noExamsInClass')}</span>
+                        {entry.marksSummary && entry.marksSummary.examCount > 0 && (
+                          <span className="font-semibold text-navy-700 ltr-num">
+                            Archived snapshot: {entry.marksSummary.examCount} exam(s) ·{' '}
+                            {formatNumber(entry.marksSummary.combinedObtained)} / {entry.marksSummary.combinedMax} (
+                            {formatNumber(entry.marksSummary.combinedPercentage)}%)
+                          </span>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-cream-200">
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-xs">
+                            <thead className="bg-navy-800 text-cream-100 uppercase">
+                              <tr>
+                                <th className="ps-4 pe-3 py-2.5 text-start">{t('exam.basis')}</th>
+                                <th className="px-3 py-2.5 text-center">{t('exam.date')}</th>
+                                <th className="px-3 py-2.5 text-center">{t('exam.quranQaida')}</th>
+                                <th className="px-3 py-2.5 text-center">{t('exam.deeniyaat')}</th>
+                                <th className="px-3 py-2.5 text-center">{t('exam.attendance')}</th>
+                                <th className="px-3 py-2.5 text-center">{t('exam.grandTotal')}</th>
+                                <th className="px-3 py-2.5 text-center">{t('exam.status')}</th>
+                                <th className="ps-3 pe-4 py-2.5 text-end">{t('super.colActions')}</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-cream-200">
+                              {classExams.map((ex) => {
+                                const isExpanded = Boolean(expandedHistoryExamIds[ex.id]);
+                                const schemaFields = ex.fieldSchemaSnapshot;
+                                return (
+                                  <React.Fragment key={ex.id}>
+                                    <tr className="hover:bg-cream-50/70">
+                                      <td className="ps-4 pe-3 py-2.5 font-bold text-[#0F1E36] whitespace-nowrap">
+                                        {tTerm(formatExamBasisLabel(ex.examType))}
+                                      </td>
+                                      <td className="px-3 py-2.5 text-center whitespace-nowrap ltr-num">
+                                        {formatDate(ex.examDate)}
+                                      </td>
+                                      <td className="px-3 py-2.5 text-center font-semibold whitespace-nowrap ltr-num">
+                                        {ex.quranObtained} / {ex.quranMax}
+                                      </td>
+                                      <td className="px-3 py-2.5 text-center font-semibold whitespace-nowrap ltr-num">
+                                        {ex.deeniyaatObtained} / {ex.deeniyaatMax}
+                                      </td>
+                                      <td className="px-3 py-2.5 text-center font-semibold whitespace-nowrap ltr-num">
+                                        {formatNumber(ex.attendanceObtained)} / {ex.attendanceMax}
+                                      </td>
+                                      <td className="px-3 py-2.5 text-center font-extrabold text-navy-900 whitespace-nowrap ltr-num">
+                                        {formatNumber(ex.grandObtained)} / {ex.grandMax} ({formatNumber(ex.percentage)}%)
+                                      </td>
+                                      <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                                        <Badge variant={statusPillVariant(ex.examStatus)}>
+                                          {t(`exam.${ex.examStatus}` as 'exam.published' | 'exam.draft' | 'exam.pending')}
+                                        </Badge>
+                                      </td>
+                                      <td className="ps-3 pe-4 py-2.5 text-end whitespace-nowrap">
+                                        <div className="inline-flex items-center justify-end gap-2">
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setExpandedHistoryExamIds((prev) => ({
+                                                ...prev,
+                                                [ex.id]: !prev[ex.id],
+                                              }))
+                                            }
+                                            className="inline-flex items-center gap-1 text-navy-600 hover:text-[#0F1E36] font-semibold"
+                                          >
+                                            {isExpanded ? (
+                                              <ChevronUp className="h-3.5 w-3.5" />
+                                            ) : (
+                                              <ChevronDown className="h-3.5 w-3.5" />
+                                            )}
+                                            <span>{t('history.showBreakdown')}</span>
+                                          </button>
+                                          <Link
+                                            to={`/results/${student.id}?examId=${encodeURIComponent(ex.id)}&from=history`}
+                                            className="inline-flex items-center gap-1 rounded-lg bg-[#0F1E36] px-2.5 py-1 text-[11px] font-bold text-[#E5C158] hover:bg-navy-800"
+                                          >
+                                            <Eye className="h-3 w-3" /> {t('history.viewMarksheet')}
+                                          </Link>
+                                        </div>
+                                      </td>
+                                    </tr>
+                                    {isExpanded && (
+                                      <tr className="bg-[#FAF8F3]/80">
+                                        <td colSpan={8} className="px-4 py-3 text-xs">
+                                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                            <div className="rounded-lg border border-cream-200 bg-white p-2.5 space-y-1">
+                                              <p className="font-bold text-navy-800">{t('exam.quranQaida')}</p>
+                                              {schemaFields && ex.customScoresByFieldId ? (
+                                                schemaFields.quranFields.map((qf) => (
+                                                  <p key={qf.id} className="text-[11px] text-navy-600 flex justify-between gap-2">
+                                                    <span>{tTerm(qf.label)}</span>
+                                                    <span className="font-bold ltr-num">
+                                                      {ex.customScoresByFieldId?.[qf.id] ?? 0} / {qf.maxMarks}
+                                                    </span>
+                                                  </p>
+                                                ))
+                                              ) : (
+                                                <p className="text-[11px] text-navy-600 ltr-num">
+                                                  Adayegi {ex.quranAdayegi} • Rawanee {ex.quranRawanee} • Lehja {ex.quranLehja}
+                                                </p>
+                                              )}
+                                              {ex.quranSyllabusCovered && (
+                                                <p dir="auto" className="text-[11px] text-navy-500 pt-1 border-t border-cream-100">
+                                                  {ex.quranSyllabusCovered}
+                                                </p>
+                                              )}
+                                            </div>
+                                            <div className="rounded-lg border border-cream-200 bg-white p-2.5 space-y-1">
+                                              <p className="font-bold text-navy-800">{t('exam.deeniyaat')}</p>
+                                              <p className="text-[11px] text-navy-600 ltr-num">
+                                                {ex.deeniyaatObtained} / {ex.deeniyaatMax}
+                                              </p>
+                                              {ex.deeniyaatSyllabusCovered && (
+                                                <p dir="auto" className="text-[11px] text-navy-500 pt-1 border-t border-cream-100">
+                                                  {ex.deeniyaatSyllabusCovered}
+                                                </p>
+                                              )}
+                                            </div>
+                                            <div className="rounded-lg border border-cream-200 bg-white p-2.5 space-y-1">
+                                              <p className="font-bold text-navy-800">
+                                                {t('exam.attendance')} &amp; {t('exam.remarks')}
+                                              </p>
+                                              <p className="text-[11px] text-navy-600 ltr-num">
+                                                {formatNumber(ex.attendanceObtained)} / {ex.attendanceMax}
+                                                {ex.attendanceWorkingDays
+                                                  ? ` (${ex.attendancePresentDays ?? 0}/${ex.attendanceWorkingDays} days)`
+                                                  : ''}
+                                              </p>
+                                              {ex.remarks && (
+                                                <p dir="auto" className="text-[11px] italic text-navy-700 pt-1 border-t border-cream-100">
+                                                  “{ex.remarks}”
+                                                </p>
+                                              )}
+                                            </div>
+                                          </div>
+                                        </td>
+                                      </tr>
+                                    )}
+                                  </React.Fragment>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 4: ATTENDANCE */}
       {tab === 'attendance' && (
         <div className="space-y-6">
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
@@ -1924,95 +2238,23 @@ export const StudentProfilePage: React.FC = () => {
         onSave={upsertExamResult}
       />
 
-      {/* Safe Suspend / Archive / Delete Modal */}
-      <Modal
+      <TransferClassModal
+        open={transferModalOpen}
+        onClose={() => setTransferModalOpen(false)}
+        student={student}
+        classes={db.classes}
+        sessions={db.sessions}
+        students={db.students}
+        onConfirmTransfer={transferStudent}
+      />
+
+      <DeleteStudentModal
         open={deleteModalOpen}
         onClose={() => setDeleteModalOpen(false)}
-        title={t('profile.suspendArchive')}
-        subtitle={`${student.fullName} • ${student.studentCode}`}
-      >
-        <div className="space-y-4">
-          {deleteError && (
-            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-700">
-              {deleteError}
-            </div>
-          )}
-
-          <div className="rounded-xl border border-cream-200 bg-[#FAF8F3] p-4 space-y-3">
-            <label className="label mb-0">{t('dir.colStatus')}</label>
-            <div className="grid grid-cols-3 gap-2">
-              {(['active', 'suspended', 'archived'] as const).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setManageStatus(st)}
-                  className={cn(
-                    'rounded-xl border px-3 py-2 text-xs font-bold transition',
-                    manageStatus === st
-                      ? st === 'suspended'
-                        ? 'border-amber-600 bg-amber-500 text-white shadow-sm'
-                        : st === 'archived'
-                          ? 'border-slate-700 bg-slate-600 text-white shadow-sm'
-                          : 'border-emerald-700 bg-emerald-600 text-white shadow-sm'
-                      : 'border-cream-300 bg-white text-navy-700 hover:bg-cream-50'
-                  )}
-                >
-                  {t(`status.${st}` as 'status.active' | 'status.suspended' | 'status.archived')}
-                </button>
-              ))}
-            </div>
-            <div>
-              <label className="label">{t('profile.reasonLabel')}</label>
-              <input
-                type="text"
-                dir="auto"
-                value={manageReason}
-                onChange={(e) => setManageReason(e.target.value)}
-                placeholder={t('profile.reasonPlaceholder')}
-                className="input"
-              />
-            </div>
-          </div>
-
-          {!deleteGuard.canHardDelete ? (
-            <div className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-900">
-              <AlertCircle className="h-5 w-5 shrink-0 text-amber-600 mt-0.5" />
-              <div className="space-y-1">
-                <p className="font-bold">Hard delete is blocked to preserve financial &amp; academic history.</p>
-                <p>
-                  Linked records: <strong>{deleteGuard.examResultCount}</strong> exam result(s) •{' '}
-                  <strong>{deleteGuard.feePaymentCount}</strong> fee payment(s) •{' '}
-                  <strong>{deleteGuard.legacyMarkCount}</strong> subject mark(s) •{' '}
-                  <strong>{deleteGuard.attendanceCount}</strong> attendance record(s).
-                </p>
-              </div>
-            </div>
-          ) : (
-            <div className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs text-emerald-900">
-              <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600 mt-0.5" />
-              <p>This student has zero linked records and may be updated or deleted permanently.</p>
-            </div>
-          )}
-
-          <div className="flex flex-wrap justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setDeleteModalOpen(false)} className="btn-secondary">
-              {t('common.cancel')}
-            </button>
-            <button type="button" onClick={handleSaveManagedStatus} className="btn-gold">
-              {t('profile.updateStatus')}
-            </button>
-            {deleteGuard.canHardDelete && (
-              <button
-                type="button"
-                onClick={handleConfirmDelete}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-red-700"
-              >
-                <Trash2 className="h-3.5 w-3.5" /> Delete Permanently
-              </button>
-            )}
-          </div>
-        </div>
-      </Modal>
+        student={student}
+        showStatusControls={deleteModalShowStatus}
+        onDeleted={() => navigate('/students')}
+      />
     </div>
   );
 };

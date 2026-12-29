@@ -46,7 +46,7 @@ import {
 } from '@/lib/maktabModel';
 import { buildBackupBundle, validateBackupJson } from '@/lib/backup';
 import { computeIncomingAutoCollections, getCurrentKolkataMonthKey } from '@/lib/feeMode';
-import { isSupabaseConfigured, isValidUuid } from '@/lib/supabase';
+import { canUseLocalDemoMode, isSupabaseConfigured, isValidUuid, PORTAL_LOCAL_STORAGE_KEY } from '@/lib/supabase';
 import {
   ACTIVE_MAKTAB_SESSION_KEY,
   pickDefaultSessionIdForMaktab,
@@ -62,7 +62,33 @@ import {
 import { liveSync, type SyncResult } from '@/lib/liveSync';
 import { generateId, generateReceiptNumber, generateUniqueStudentCode } from '@/lib/utils';
 
-const STORAGE_KEY = 'aswj_maktab_portal_db_v1';
+const STORAGE_KEY = PORTAL_LOCAL_STORAGE_KEY;
+
+function createEmptyPortalDatabase(): PortalDatabase {
+  const base = createInitialDatabase();
+  return {
+    ...base,
+    settings: {
+      ...base.settings,
+      organizationName: UMBRELLA_NAME,
+    },
+    sessions: [],
+    classes: [],
+    students: [],
+    attendancePeriods: [],
+    holidays: [],
+    attendanceRecords: [],
+    examinationGroups: [],
+    subjects: [],
+    studentMarks: [],
+    feeAccounts: [],
+    feePayments: [],
+    feeWaivers: [],
+    auditLogs: [],
+    examResults: [],
+    classHistory: [],
+  };
+}
 
 export interface ToastMessage {
   id: string;
@@ -187,30 +213,9 @@ interface PortalContextValue {
 const PortalContext = createContext<PortalContextValue | null>(null);
 
 function loadInitialDb(): PortalDatabase {
-  if (isSupabaseConfigured) {
-    const base = createInitialDatabase();
-    return {
-      ...base,
-      settings: {
-        ...base.settings,
-        organizationName: UMBRELLA_NAME,
-      },
-      sessions: [],
-      classes: [],
-      students: [],
-      attendancePeriods: [],
-      holidays: [],
-      attendanceRecords: [],
-      examinationGroups: [],
-      subjects: [],
-      studentMarks: [],
-      feeAccounts: [],
-      feePayments: [],
-      feeWaivers: [],
-      auditLogs: [],
-      examResults: [],
-      classHistory: [],
-    };
+  // Fail closed: NEVER load localStorage or seed demo students outside dev demo mode
+  if (isSupabaseConfigured || !canUseLocalDemoMode) {
+    return createEmptyPortalDatabase();
   }
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -276,12 +281,12 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return null;
     }
   });
-  // In Local Demo Mode, allow switching across all 3 Khrew Maktabs; in Live Mode, derive strictly from verified profile.
+  // In Local Demo Mode (dev only), allow switching across all 3 Khrew Maktabs; otherwise derive strictly from verified profile.
   const { profile: authProfile, signOut } = useAuthSession();
-  const isSuperAdmin = !isSupabaseConfigured
+  const isSuperAdmin = canUseLocalDemoMode
     ? true
     : authProfile?.role === 'super_admin' && authProfile?.status === 'active';
-  const assignedMaktabId: string | null = isSupabaseConfigured ? (authProfile?.maktab_id ?? null) : null;
+  const assignedMaktabId: string | null = canUseLocalDemoMode ? null : (authProfile?.maktab_id ?? null);
 
   const activeMaktabId = useMemo(
     () =>
@@ -312,8 +317,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [db.maktabs, activeMaktabId]);
 
   useEffect(() => {
-    if (isSupabaseConfigured) {
-      // NEVER silently fall back to localStorage when Supabase Live Mode is active
+    if (isSupabaseConfigured || !canUseLocalDemoMode) {
+      // NEVER write portal data to localStorage when Supabase Live Mode or production build is active
       return;
     }
     try {
@@ -417,6 +422,12 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   useEffect(() => {
     if (!isSupabaseConfigured) return;
+    // Defense in depth: never fetch or hold live data unless verified active profile exists
+    if (!authProfile?.id || authProfile.status !== 'active') {
+      setDb(createEmptyPortalDatabase());
+      setActiveSessionId('');
+      return;
+    }
     let active = true;
     loadPortalDatabaseFromSupabase(undefined, activeMaktabId).then((res) => {
       if (!active) return;
@@ -444,7 +455,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => {
       active = false;
     };
-  }, [notify, activeMaktabId, isSuperAdmin]);
+  }, [notify, activeMaktabId, isSuperAdmin, authProfile?.id, authProfile?.status]);
 
   const scopedSessions = useMemo(
     () =>

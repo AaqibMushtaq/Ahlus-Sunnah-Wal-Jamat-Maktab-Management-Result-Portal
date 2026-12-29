@@ -1,8 +1,18 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { Award, CheckCircle2, Clock, Loader2, Lock, LogOut, RefreshCw, ShieldAlert, UserPlus } from 'lucide-react';
-import { getSupabaseClient, isSupabaseConfigured, supabaseConfigError } from '@/lib/supabase';
-import { ACTIVE_MAKTAB_SESSION_KEY, resolvePostLoginRoute } from '@/lib/routeGuards';
+import {
+  canUseLocalDemoMode,
+  clearSupabaseBrowserStorage,
+  getRememberDevicePreference,
+  getSupabaseClient,
+  isProductionBuild,
+  isSupabaseConfigured,
+  PROD_UNAVAILABLE_MESSAGE,
+  setRememberDevicePreference,
+  supabaseConfigError,
+} from '@/lib/supabase';
+import { resolvePostLoginRoute } from '@/lib/routeGuards';
 import {
   listActiveMaktabsForSignup,
   verifyAuthorizedStaffProfile,
@@ -62,6 +72,16 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
   const [signupSuccess, setSignupSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [keepSignedIn, setKeepSignedIn] = useState<boolean>(() => getRememberDevicePreference());
+
+  const resetAuthInputs = useCallback(() => {
+    setEmail('');
+    setPassword('');
+    setConfirmPassword('');
+    setFullName('');
+    setRequestedMaktabName('');
+    setRequestedMaktabId('');
+  }, []);
 
   const checkProfile = useCallback(async (nextSession: Session | null, options?: { isFreshSignIn?: boolean }) => {
     if (!nextSession?.user?.id) {
@@ -107,13 +127,17 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
     }
 
     let active = true;
-    listActiveMaktabsForSignup(client).then((res) => {
-      if (active && res.ok) setActiveMaktabs(res.maktabs);
-    });
-
     client.auth.getSession().then(async ({ data, error: sessionErr }) => {
       if (!active) return;
-      if (sessionErr) setError(sessionErr.message);
+      if (sessionErr) {
+        clearSupabaseBrowserStorage();
+        setSession(null);
+        setProfile(null);
+        setDecision(null);
+        setError(sessionErr.message);
+        if (active) setLoading(false);
+        return;
+      }
       setSession(data.session ?? null);
       await checkProfile(data.session ?? null, { isFreshSignIn: false });
       if (active) setLoading(false);
@@ -125,7 +149,12 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
       const isUserTransition = Boolean(nextUserId && previousUserIdRef.current !== nextUserId);
 
       if (!nextUserId) {
+        if (event === 'SIGNED_OUT') {
+          clearSupabaseBrowserStorage();
+          resetAuthInputs();
+        }
         setSession(null);
+        setCheckingProfile(false);
         await checkProfile(null);
         return;
       }
@@ -149,26 +178,43 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
       active = false;
       listener.subscription.unsubscribe();
     };
-  }, [checkProfile]);
+  }, [checkProfile, resetAuthInputs]);
+
+  // Lazy-fetch active Maktabs ONLY if a visitor opens Sign Up (never on unauthenticated Login screen)
+  useEffect(() => {
+    if (!isSupabaseConfigured || mode !== 'signup' || activeMaktabs.length > 0) return;
+    const client = getSupabaseClient();
+    if (!client) return;
+    let active = true;
+    listActiveMaktabsForSignup(client).then((res) => {
+      if (active && res.ok) setActiveMaktabs(res.maktabs);
+    });
+    return () => {
+      active = false;
+    };
+  }, [mode, activeMaktabs.length]);
 
   const handleSignOut = useCallback(async () => {
     const client = getSupabaseClient();
-    await client?.auth.signOut();
     try {
-      sessionStorage.removeItem(ACTIVE_MAKTAB_SESSION_KEY);
+      await client?.auth.signOut();
     } catch {
-      // Ignore sessionStorage errors gracefully
+      // Clear local session artifacts even if network signOut fails
     }
+    clearSupabaseBrowserStorage();
     if (typeof window !== 'undefined' && window.location.pathname !== '/') {
       window.history.replaceState(null, '', '/');
     }
     previousUserIdRef.current = null;
+    resetAuthInputs();
     setSession(null);
     setProfile(null);
     setDecision(null);
     setAuthError(null);
+    setError(null);
     setSignupSuccess(null);
-  }, []);
+    setMode('signin');
+  }, [resetAuthInputs]);
 
   const authSessionValue = useMemo<AuthSessionValue>(
     () => ({
@@ -179,33 +225,44 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
     [profile, session?.user?.email, handleSignOut]
   );
 
-  // Partial or unsafe Supabase env configuration -> block silent demo fallback
-  if (!isSupabaseConfigured && supabaseConfigError) {
+  // Fail closed in production builds (never enter Local Demo Mode without configured auth),
+  // and block silent demo fallback if partial/invalid config exists in dev.
+  if (!isSupabaseConfigured && (!canUseLocalDemoMode || Boolean(supabaseConfigError))) {
+    const isProdLocked = isProductionBuild;
     return (
       <div className="min-h-dvh overflow-x-hidden flex items-center justify-center bg-gradient-to-br from-navy-950 via-navy-900 to-navy-800 p-4">
-        <div className="w-full max-w-md rounded-2xl bg-white border border-amber-300 shadow-2xl overflow-hidden">
-          <div className="bg-amber-600 px-6 py-6 text-center text-white">
-            <ShieldAlert className="h-10 w-10 mx-auto mb-2" />
-            <h1 className="text-lg font-extrabold">Supabase Configuration Issue</h1>
-            <p className="text-xs text-amber-100 mt-1">{UMBRELLA_NAME}</p>
-          </div>
-          <div className="p-6 space-y-4">
-            <p className="text-sm font-semibold text-navy-900">{supabaseConfigError}</p>
-            <p className="text-xs text-navy-600">
-              Update your <code className="font-mono bg-cream-100 px-1 rounded">.env</code> file with{' '}
-              <code className="font-mono bg-cream-100 px-1 rounded">VITE_SUPABASE_URL</code> and{' '}
-              <code className="font-mono bg-cream-100 px-1 rounded">VITE_SUPABASE_ANON_KEY</code> (or{' '}
-              <code className="font-mono bg-cream-100 px-1 rounded">VITE_SUPABASE_PUBLISHABLE_KEY</code>), then restart{' '}
-              <code className="font-mono bg-cream-100 px-1 rounded">npm run dev</code>.
+        <div className="w-full max-w-md rounded-2xl bg-white border border-cream-300 shadow-2xl overflow-hidden">
+          <div className="bg-navy-900 px-6 py-6 text-center text-white border-b-4 border-gold-500">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-navy-800 border border-gold-500/60 text-gold-400 mb-2.5">
+              <Lock className="h-6 w-6" />
+            </div>
+            <h1 className="text-xl font-extrabold tracking-tight">{UMBRELLA_NAME}</h1>
+            <p className="mt-0.5 text-xs font-medium text-gold-400">
+              Multi-Maktab Management & Result Portal
             </p>
+          </div>
+          <div className="p-6 space-y-3 text-center">
+            <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-left text-xs font-semibold text-amber-950">
+              <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
+              <span>
+                {isProdLocked
+                  ? PROD_UNAVAILABLE_MESSAGE
+                  : supabaseConfigError || PROD_UNAVAILABLE_MESSAGE}
+              </span>
+            </div>
+            {!isProdLocked && (
+              <p className="text-xs text-navy-600 text-left">
+                Check your local environment configuration and restart the dev server.
+              </p>
+            )}
           </div>
         </div>
       </div>
     );
   }
 
-  // Local Demo Mode (no Supabase env vars configured)
-  if (!isSupabaseConfigured) {
+  // Local Demo Mode — strictly permitted ONLY in local development when no env vars are set
+  if (!isSupabaseConfigured && canUseLocalDemoMode) {
     return <>{children}</>;
   }
 
@@ -283,6 +340,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
       e.preventDefault();
       const client = getSupabaseClient();
       if (!client) return;
+      setRememberDevicePreference(keepSignedIn);
       setSubmitting(true);
       setError(null);
       const { error: signInError } = await client.auth.signInWithPassword({
@@ -391,12 +449,44 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
               <form onSubmit={handleSignIn} className="space-y-4">
                 <div>
                   <label className="label" htmlFor="auth-email">Email Address</label>
-                  <input id="auth-email" type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} className="input" placeholder="admin@maktab.org" />
+                  <input
+                    id="auth-email"
+                    type="email"
+                    required
+                    autoComplete="username"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="input"
+                    placeholder="Enter your email address"
+                  />
                 </div>
                 <div>
                   <label className="label" htmlFor="auth-password">Password</label>
-                  <input id="auth-password" type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} className="input" placeholder="••••••••" />
+                  <input
+                    id="auth-password"
+                    type="password"
+                    required
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="input"
+                    placeholder="••••••••"
+                  />
                 </div>
+                <label className="inline-flex items-center gap-2 text-xs text-navy-600 cursor-pointer select-none">
+                  <input
+                    id="auth-remember-device"
+                    type="checkbox"
+                    checked={keepSignedIn}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setKeepSignedIn(next);
+                      setRememberDevicePreference(next);
+                    }}
+                    className="h-3.5 w-3.5 rounded accent-[#0F1E36]"
+                  />
+                  <span>Keep me signed in on this device</span>
+                </label>
                 <button type="submit" disabled={submitting} className="btn-primary w-full py-3">
                   {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Lock className="h-4 w-4" />}
                   {submitting ? 'Signing in…' : 'Sign In to Portal'}

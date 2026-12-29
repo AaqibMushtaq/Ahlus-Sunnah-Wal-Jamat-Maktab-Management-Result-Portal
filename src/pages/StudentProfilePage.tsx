@@ -235,6 +235,22 @@ export const StudentProfilePage: React.FC = () => {
       });
   }, [db.feePayments, student]);
 
+  const isEditRestoringActive = Boolean(
+    student && !isActiveRosterStudent(student) && editStatus === 'active'
+  );
+  const editRestoreResolution = useMemo(
+    () =>
+      student && isEditRestoringActive
+        ? resolveRestoreRollNumber({
+            student,
+            students: db.students,
+            targetClassId: editClassId || student.classId,
+            targetRollNumber: editRollNumber,
+          })
+        : null,
+    [isEditRestoringActive, student, db.students, editClassId, editRollNumber]
+  );
+
   if (!student) {
     return (
       <div className="card p-8 text-center">
@@ -511,19 +527,6 @@ export const StudentProfilePage: React.FC = () => {
   const studentStatusMeta = getStudentStatusBadgeMeta(student);
   const feeDot = getFeeDotMeta(result?.fee.status);
   const isTaggedTransferred = isStudentTaggedTransferred(student.id, db.classHistory);
-  const isEditRestoringActive = !isActiveRosterStudent(student) && editStatus === 'active';
-  const editRestoreResolution = useMemo(
-    () =>
-      isEditRestoringActive
-        ? resolveRestoreRollNumber({
-            student,
-            students: db.students,
-            targetClassId: editClassId || student.classId,
-            targetRollNumber: editRollNumber,
-          })
-        : null,
-    [isEditRestoringActive, student, db.students, editClassId, editRollNumber]
-  );
 
   const openQuickExamModal = (slotType: ExamType) => {
     setQuickExamSlot(slotType);

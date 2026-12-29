@@ -66,17 +66,22 @@ export const DeleteStudentModal: React.FC<DeleteStudentModalProps> = ({
     });
   }, [student, db.feePayments, db.examResults, db.studentMarks, db.attendanceRecords, db.classHistory]);
 
-  if (!student) return null;
-
-  const isCurrentlyArchived = getStudentStatusBadgeMeta(student).statusKey === 'archived';
-  const isRestoringToActive = !isActiveRosterStudent(student) && manageStatus === 'active';
+  const isCurrentlyArchived = student
+    ? getStudentStatusBadgeMeta(student).statusKey === 'archived'
+    : false;
+  const isRestoringToActive = Boolean(
+    student && !isActiveRosterStudent(student) && manageStatus === 'active'
+  );
   const restoreResolution = useMemo(
     () =>
-      isRestoringToActive
+      student && isRestoringToActive
         ? resolveRestoreRollNumber({ student, students: db.students })
         : null,
     [isRestoringToActive, student, db.students]
   );
+
+  if (!student) return null;
+
   const permanentUnlocked =
     deleteGuard.canHardDelete || confirmText.trim().toUpperCase() === 'DELETE';
 

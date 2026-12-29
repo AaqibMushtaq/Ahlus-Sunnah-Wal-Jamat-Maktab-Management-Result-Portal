@@ -43,8 +43,11 @@ export function applyDocumentLocale(locale: Locale): void {
   }
 }
 
-export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [locale, setLocaleState] = useState<Locale>(() => readStoredLocale());
+export const LanguageProvider: React.FC<{ children: React.ReactNode; initialLocale?: Locale }> = ({
+  children,
+  initialLocale,
+}) => {
+  const [locale, setLocaleState] = useState<Locale>(() => initialLocale ?? readStoredLocale());
 
   useEffect(() => {
     applyDocumentLocale(locale);

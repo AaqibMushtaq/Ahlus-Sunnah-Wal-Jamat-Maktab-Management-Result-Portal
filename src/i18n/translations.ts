@@ -123,14 +123,14 @@ export const TRANSLATIONS = {
   'profile.tabClassHistory': { en: 'Class History', ur: 'کلاس ہسٹری' },
 
   // Class Transfer & History + Delete Modal
-  'transfer.title': { en: 'Transfer to Next Class', ur: 'اگلی کلاس میں منتقلی' },
+  'transfer.title': { en: 'Transfer Class', ur: 'کلاس منتقلی' },
   'transfer.currentClass': { en: 'Current Class', ur: 'موجودہ کلاس' },
   'transfer.currentSession': { en: 'Current Session', ur: 'موجودہ تعلیمی سال' },
-  'transfer.targetClass': { en: 'Target / Next Class', ur: 'نئی / اگلی کلاس' },
+  'transfer.targetClass': { en: 'Target Class', ur: 'مطلوبہ کلاس' },
   'transfer.targetSession': { en: 'Target Session', ur: 'نیا تعلیمی سال' },
   'transfer.newRoll': { en: 'New Roll Number', ur: 'نیا رول نمبر' },
   'transfer.date': { en: 'Transfer Date', ur: 'تاریخِ منتقلی' },
-  'transfer.reason': { en: 'Promotion / Transfer Reason', ur: 'ترقی / منتقلی کی وجہ' },
+  'transfer.reason': { en: 'Transfer Reason', ur: 'منتقلی کی وجہ' },
   'transfer.reasonPlaceholder': {
     en: 'e.g. Annual Promotion, Mid-term transfer...',
     ur: 'مثلاً سالانہ ترقی، درمیانی منتقلی...',
@@ -139,7 +139,6 @@ export const TRANSLATIONS = {
     en: 'Previous class & marks remain preserved in Class History and will never be overwritten.',
     ur: 'سابقہ کلاس اور امتحانی نمبرات کلاس ہسٹری میں محفوظ رہیں گے اور کبھی ضائع نہیں ہوں گے۔',
   },
-  'transfer.confirm': { en: 'Confirm Transfer', ur: 'منتقلی کی تصدیق کریں' },
   'transfer.transferType': { en: 'Transfer Type', ur: 'منتقلی کی قسم' },
   'transfer.promotion': { en: 'Promotion', ur: 'ترقی' },
   'transfer.demotion': { en: 'Demotion', ur: 'تنزلی' },
@@ -172,8 +171,6 @@ export const TRANSLATIONS = {
     ur: 'رول نمبر #{roll} اس کلاس میں فعال طالب علم {name} کے پاس پہلے سے موجود ہے۔',
   },
   'transfer.useNextFree': { en: 'Use next free (#{roll})', ur: 'اگلا خالی نمبر استعمال کریں (#{roll})' },
-  'transfer.directionForward': { en: 'Next Class', ur: 'اگلی کلاس' },
-  'transfer.directionBack': { en: 'Previous Class', ur: 'پچھلی کلاس' },
   'restore.conflictNotice': {
     en: 'Roll #{roll} is active for {name}. Restoring assigns Roll #{nextFree} while keeping permanent ID {code} and past marks intact.',
     ur: 'رول نمبر #{roll} فعال طالب علم {name} کے پاس ہے۔ بحالی پر نیا رول نمبر #{nextFree} ملے گا جبکہ مستقل آئی ڈی {code} اور سابقہ نمبرات محفوظ رہیں گے۔',

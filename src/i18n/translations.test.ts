@@ -128,6 +128,8 @@ describe('Bilingual i18n & RTL Urdu support', () => {
       expect(getTranslation('en', k).trim().length).toBeGreaterThan(0);
       expect(getTranslation('ur', k).trim().length).toBeGreaterThan(0);
     }
+    expect(getTranslation('en', 'transfer.title')).toBe('Transfer Class');
+    expect(getTranslation('en', 'transfer.targetClass')).toBe('Target Class');
     expect(getTranslation('en', 'class.deleteNotEnabledError')).not.toMatch(/\.sql/i);
     expect(getTranslation('ur', 'class.deleteNotEnabledError')).not.toMatch(/\.sql/i);
   });

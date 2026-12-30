@@ -12,8 +12,10 @@ import {
 } from '@/lib/examEntry';
 import {
   isClassArchived,
+  normalizeExamBasis,
   resolveEffectiveExamTemplate,
   sortClassesNaturally,
+  type CanonicalDbExamType,
   type ExamType,
 } from '@/lib/maktabModel';
 import {
@@ -79,7 +81,7 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
 
   const [selectedMaktab, setSelectedMaktab] = useState<string>('all');
   const [selectedClassId, setSelectedClassId] = useState<string>('');
-  const [examType, setExamType] = useState<ExamType>(initialExamType);
+  const [examType, setExamType] = useState<CanonicalDbExamType>(() => normalizeExamBasis(initialExamType));
   const [drafts, setDrafts] = useState<Record<string, BatchExamDraftInput>>({});
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
   const [submitErrors, setSubmitErrors] = useState<string[]>([]);
@@ -88,7 +90,7 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
   // Sync defaults cleanly on open
   useEffect(() => {
     if (!open) return;
-    setExamType(initialExamType);
+    setExamType(normalizeExamBasis(initialExamType));
     const defaultMaktab = resolveEffectiveMaktabFilter({
       isSuperAdmin,
       requestedFilter: activeMaktabId || 'all',
@@ -167,7 +169,7 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
           ex.studentId === student.id &&
           ex.sessionId === student.sessionId &&
           (!ex.classId || ex.classId === student.classId) &&
-          ex.examType === examType
+          normalizeExamBasis(ex.examType) === normalizeExamBasis(examType)
       );
       next[student.id] = match
         ? {
@@ -320,7 +322,7 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
             <select
               id="batch-exam-select"
               value={examType}
-              onChange={(e) => setExamType(e.target.value as ExamType)}
+              onChange={(e) => setExamType(normalizeExamBasis(e.target.value))}
               className="input py-2"
             >
               <option value="monthly">{t('exam.monthly')}</option>

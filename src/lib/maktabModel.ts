@@ -30,7 +30,8 @@ import type {
 } from '@/types/database';
 import { generateId } from '@/lib/utils';
 
-export type ExamType = 'monthly' | 'six_month' | 'yearly';
+export type CanonicalDbExamType = 'monthly' | 'six_month' | 'yearly';
+export type ExamType = CanonicalDbExamType | 'semester' | 'annual';
 export type ExamStatus = 'draft' | 'published' | 'pending';
 export type ExpenseCategory =
   | 'salary'
@@ -921,10 +922,57 @@ export function resolveStudentExamRow(params: {
   };
 }
 
-export function formatExamBasisLabel(examType: ExamType): string {
-  if (examType === 'six_month') return '6-Month Exam';
-  if (examType === 'yearly') return 'Yearly Exam';
+export function normalizeExamBasis(examType?: string | null): CanonicalDbExamType {
+  const clean = (examType || '').trim().toLowerCase();
+  if (
+    clean === 'yearly' ||
+    clean === 'annual' ||
+    clean === 'annual exam' ||
+    clean === 'annual marks card' ||
+    clean === 'annual / yearly exam' ||
+    clean === 'yearly exam'
+  ) {
+    return 'yearly';
+  }
+  if (
+    clean === 'six_month' ||
+    clean === 'semester' ||
+    clean === '6-month' ||
+    clean === '6-month exam' ||
+    clean === 'half-yearly' ||
+    clean === 'half_yearly' ||
+    clean === 'semester marks card' ||
+    clean === 'semester / 6-month exam'
+  ) {
+    return 'six_month';
+  }
+  return 'monthly';
+}
+
+export function formatExamBasisLabel(examType: ExamType | string): string {
+  const basis = normalizeExamBasis(examType);
+  if (basis === 'six_month') return 'Semester / 6-Month Exam';
+  if (basis === 'yearly') return 'Annual / Yearly Exam';
   return 'Monthly Exam';
+}
+
+export function formatExamCardTitle(examType?: ExamType | string | null): string {
+  const basis = normalizeExamBasis(examType);
+  if (basis === 'six_month') return 'Semester Marks Card';
+  if (basis === 'yearly') return 'Annual Marks Card';
+  return 'Monthly Marks Card';
+}
+
+export function formatExamShortLabel(examType: ExamType | string): string {
+  const basis = normalizeExamBasis(examType);
+  if (basis === 'six_month') return 'Semester';
+  if (basis === 'yearly') return 'Annual';
+  return 'Monthly';
+}
+
+export function formatRollNoPlain(rollNumber?: string | null): string {
+  const stripped = (rollNumber ?? '').trim().replace(/^#+\s*/, '');
+  return stripped || '—';
 }
 
 export function formatMonthShortLabel(monthKey: string): string {
@@ -1333,7 +1381,7 @@ export interface CombinedExamsSummary {
   hasExams: boolean;
 }
 
-const STANDARD_EXAM_TYPES: ExamType[] = ['monthly', 'six_month', 'yearly'];
+const STANDARD_EXAM_TYPES: CanonicalDbExamType[] = ['monthly', 'six_month', 'yearly'];
 
 export function calculateCombinedExamsSummary(
   examResults: readonly Pick<SavedExamResultRecord, 'examType' | 'grandObtained' | 'grandMax'>[]
@@ -1354,12 +1402,12 @@ export function calculateCombinedExamsSummary(
     };
   }
 
-  const typeSet = new Set<ExamType>();
+  const typeSet = new Set<CanonicalDbExamType>();
   let sumObtained = 0;
   let sumMax = 0;
 
   for (const ex of examResults) {
-    typeSet.add(ex.examType);
+    typeSet.add(normalizeExamBasis(ex.examType));
     sumObtained += Number.isFinite(ex.grandObtained) ? ex.grandObtained : 0;
     sumMax += Number.isFinite(ex.grandMax) ? ex.grandMax : 0;
   }

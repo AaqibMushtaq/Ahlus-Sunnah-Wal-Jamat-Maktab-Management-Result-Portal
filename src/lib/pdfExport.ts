@@ -10,12 +10,13 @@ import type {
 } from '@/types/database';
 import {
   buildDynamicResultsTableExport,
-  formatExamBasisLabel,
+  formatExamCardTitle,
+  formatRollNoPlain,
   resolveDisplayExamTemplate,
   resolveScopedResultRowBadge,
 } from '@/lib/maktabModel';
 import { UMBRELLA_NAME } from '@/lib/seedData';
-import { formatDate, getFeeStatusLabel, ordinalSuffix } from '@/lib/utils';
+import { formatCompactMark, formatDate, getFeeStatusLabel, ordinalSuffix } from '@/lib/utils';
 
 export function downloadStudentResultPdf(
   result: ComputedStudentResult,
@@ -26,109 +27,88 @@ export function downloadStudentResultPdf(
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
 
-  // Header band
-  doc.setFillColor(11, 30, 51); // navy-800
-  doc.rect(0, 0, pageWidth, 38, 'F');
-  doc.setDrawColor(201, 151, 34); // gold-500
-  doc.setLineWidth(1);
-  doc.line(0, 38, pageWidth, 38);
+  // 1. Clean Navy Masthead (NO pills, NO exam type badges, NO date chips)
+  doc.setFillColor(15, 30, 54); // #0F1E36
+  doc.rect(0, 0, pageWidth, 34, 'F');
+  doc.setDrawColor(197, 155, 39); // #C59B27
+  doc.setLineWidth(0.9);
+  doc.line(0, 34, pageWidth, 34);
 
   doc.setFontSize(8.5);
   doc.setFont('helvetica', 'bold');
-  doc.setTextColor(223, 176, 59);
+  doc.setTextColor(197, 155, 39);
   doc.text(UMBRELLA_NAME.toUpperCase(), pageWidth / 2, 8.5, { align: 'center' });
 
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(16);
-  doc.text(settings.organizationName.toUpperCase(), pageWidth / 2, 16.5, { align: 'center' });
+  doc.setFontSize(15);
+  doc.text(settings.organizationName.toUpperCase(), pageWidth / 2, 16, { align: 'center' });
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(235, 226, 200);
+  doc.text('OFFICIAL ACADEMIC RESULT CARD', pageWidth / 2, 22.5, { align: 'center' });
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10.5);
-  doc.setTextColor(223, 176, 59);
-  const examMeta = result.savedExam
-    ? `  •  ${formatExamBasisLabel(result.savedExam.examType)} (${result.savedExam.examStatus.toUpperCase()})`
-    : '';
-  doc.text(`${settings.appName}  •  Student Result Card${examMeta}`, pageWidth / 2, 24, { align: 'center' });
-
   doc.setFontSize(8.5);
   doc.setTextColor(220, 228, 236);
-  const datePart = result.savedExam ? `  •  Exam Date: ${formatDate(result.savedExam.examDate)}` : '';
-  doc.text(`Academic Session: ${session.name}${datePart}`, pageWidth / 2, 31.5, { align: 'center' });
+  doc.text(`Session: ${session.name}`, pageWidth / 2, 29, { align: 'center' });
 
-  // Student info box
-  doc.setTextColor(11, 30, 51);
-  doc.setFillColor(248, 246, 241);
-  doc.roundedRect(14, 44, pageWidth - 28, 42, 3, 3, 'F');
+  // 2. Student Details Box (No Student ID, No Fee Status, Plain Roll No.)
+  const quranStudiedText = (
+    result.savedExam?.quranSyllabusCovered ||
+    result.student.quranProgress ||
+    ''
+  ).trim();
+  const boxHeight = quranStudiedText ? 34 : 27;
+
+  doc.setTextColor(15, 30, 54);
+  doc.setFillColor(250, 248, 243);
+  doc.roundedRect(14, 40, pageWidth - 28, boxHeight, 2.5, 2.5, 'F');
   doc.setDrawColor(227, 220, 201);
-  doc.roundedRect(14, 44, pageWidth - 28, 42, 3, 3, 'S');
+  doc.roundedRect(14, 40, pageWidth - 28, boxHeight, 2.5, 2.5, 'S');
+  doc.setFillColor(197, 155, 39);
+  doc.rect(14, 40, 1.5, boxHeight, 'F');
 
-  doc.setFontSize(10);
+  doc.setFontSize(9.5);
   doc.setFont('helvetica', 'bold');
-  doc.text('Student Name:', 20, 54);
-  doc.text("Father's Name:", 20, 62);
-  doc.text('Class:', 20, 70);
-  doc.text('Quran Studied:', 20, 78);
+  doc.text('Student Name:', 19, 48);
+  doc.text('Class:', 19, 55.5);
+  doc.text('Exam Type:', 19, 63);
 
   doc.setFont('helvetica', 'normal');
-  doc.text(result.student.fullName, 54, 54);
-  doc.text(result.student.fatherName, 54, 62);
-  doc.text(result.className, 54, 70);
-  doc.text(result.savedExam?.quranSyllabusCovered || result.student.quranProgress || '—', 54, 78);
+  doc.text(result.student.fullName, 50, 48);
+  doc.text(result.className, 50, 55.5);
+  doc.text(formatExamCardTitle(result.savedExam?.examType ?? 'monthly'), 50, 63);
 
   doc.setFont('helvetica', 'bold');
-  doc.text('Student ID:', 114, 54);
-  doc.text('Roll Number:', 114, 62);
-  doc.text('Fee Status:', 114, 70);
-  doc.text('Official Rank:', 114, 78);
+  doc.text("Father's Name:", 112, 48);
+  doc.text('Roll No.:', 112, 55.5);
+  doc.text('Exam Date:', 112, 63);
 
   doc.setFont('helvetica', 'normal');
-  doc.text(result.student.studentCode, 144, 54);
-  doc.text(result.student.rollNumber, 144, 62);
-  doc.text(getFeeStatusLabel(result.fee.status), 144, 70);
+  doc.text(result.student.fatherName, 144, 48);
+  doc.text(formatRollNoPlain(result.student.rollNumber), 144, 55.5);
+  doc.text(result.savedExam?.examDate ? formatDate(result.savedExam.examDate) : '—', 144, 63);
+
+  if (quranStudiedText) {
+    doc.setFont('helvetica', 'bold');
+    doc.text('Quran Studied:', 19, 70);
+    doc.setFont('helvetica', 'normal');
+    doc.text(quranStudiedText, 50, 70);
+  }
+
+  let currentY = 40 + boxHeight + 7;
+
+  // 3. Academic Performance Table (6 columns, grouped highlights, NO progress bars)
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.setTextColor(15, 30, 54);
   doc.text(
-    result.isRankingEligible ? ordinalSuffix(result.officialRank) : 'Withheld',
-    144,
-    78
+    `ACADEMIC PERFORMANCE   •   Max Marks: ${formatCompactMark(result.grandMaxMarks)}`,
+    14,
+    currentY
   );
-
-  let currentY = 94;
-
-  // Attendance Breakdown Table
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
-  doc.setTextColor(11, 30, 51);
-  doc.text('Attendance Summary', 14, currentY);
-
-  autoTable(doc, {
-    startY: currentY + 3,
-    head: [['Period', 'Working Days', 'Present Days', 'Absent Days']],
-    body: [
-      ...result.attendance.breakdown.map((p) => [
-        p.label,
-        String(p.workingDays),
-        p.presentDays !== null ? String(p.presentDays) : 'Missing',
-        p.absentDays !== null ? String(p.absentDays) : '—',
-      ]),
-      [
-        'TOTAL',
-        String(result.attendance.totalWorkingDays),
-        String(result.attendance.totalPresentDays),
-        String(result.attendance.totalAbsentDays),
-      ],
-    ],
-    theme: 'grid',
-    headStyles: { fillColor: [11, 30, 51], textColor: 255, fontSize: 9 },
-    bodyStyles: { fontSize: 9, textColor: [11, 30, 51] },
-    margin: { left: 14, right: 14 },
-  });
-
-  currentY = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 8;
-
-  // Examination Marks Table (matching scoped Passed badges + Remarks column)
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
-  doc.text('Examination Marks', 14, currentY);
 
   const displayTpl = resolveDisplayExamTemplate(result.savedExam, activeTemplate);
   const quranRows = result.exam.breakdown.filter((b) => b.groupId === 'quran');
@@ -166,7 +146,8 @@ export function downloadStudentResultPdf(
 
     examRowsBody.push([
       s.subjectName,
-      `${s.isAbsent ? 'AB' : s.obtainedMarks !== null ? s.obtainedMarks : '—'} / ${s.maxMarks}`,
+      s.isAbsent ? 'AB' : s.obtainedMarks !== null ? formatCompactMark(s.obtainedMarks) : '—',
+      formatCompactMark(s.maxMarks),
       pctText,
       statusText,
       s.remarks || '—',
@@ -183,7 +164,8 @@ export function downloadStudentResultPdf(
       });
       examRowsBody.push([
         displayTpl.firstAssessmentTotalLabel,
-        `${quranSubObt.toFixed(2)} / ${quranSubMax}`,
+        formatCompactMark(quranSubObt),
+        formatCompactMark(quranSubMax),
         quranSubMax > 0 ? `${((quranSubObt / quranSubMax) * 100).toFixed(2)}%` : '—',
         subBadge.statusKey === 'passed' ? 'Passed' : 'Failed',
         result.savedExam?.subjectRemarks?.quran_subtotal || '—',
@@ -192,15 +174,17 @@ export function downloadStudentResultPdf(
   });
 
   examRowsBody.push([
-    displayTpl.attendanceLabel,
-    `${result.attendance.attendanceMarks.toFixed(2)} / ${result.attendance.attendanceMaxMarks}`,
+    `${displayTpl.attendanceLabel} (Total: ${formatCompactMark(result.attendance.totalWorkingDays)} · P: ${formatCompactMark(result.attendance.totalPresentDays)} · A: ${formatCompactMark(result.attendance.totalAbsentDays)})`,
+    result.attendance.attendanceMarks.toFixed(2),
+    formatCompactMark(result.attendance.attendanceMaxMarks),
     `${result.attendance.attendancePercentage.toFixed(2)}%`,
     '—',
     result.savedExam?.subjectRemarks?.attendance || '—',
   ]);
   examRowsBody.push([
     'Grand Total',
-    `${result.grandTotal.toFixed(2)} / ${result.grandMaxMarks}`,
+    result.grandTotal.toFixed(2),
+    formatCompactMark(result.grandMaxMarks),
     `${result.percentage.toFixed(2)}%`,
     `Grade ${result.grade}`,
     result.savedExam?.remarks || result.gradeRemarks || '—',
@@ -208,16 +192,17 @@ export function downloadStudentResultPdf(
 
   autoTable(doc, {
     startY: currentY + 3,
-    head: [['Subject / Component', 'Marks', '%', 'Status', 'Remarks']],
+    head: [['Subject / Component', 'Obtained', 'Out Of', '%', 'Result', 'Remarks']],
     body: examRowsBody,
     theme: 'grid',
-    headStyles: { fillColor: [11, 30, 51], textColor: 255, fontSize: 9 },
-    bodyStyles: { fontSize: 8.5, textColor: [11, 30, 51] },
+    headStyles: { fillColor: [15, 30, 54], textColor: 255, fontSize: 8.5 },
+    bodyStyles: { fontSize: 8.5, textColor: [15, 30, 54] },
     margin: { left: 14, right: 14 },
   });
 
-  currentY = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 8;
+  currentY = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 7;
 
+  // 4. Two Outcome Cards Only (Result & Official Rank — NO Fee Status, NO Duplicate Totals)
   const resultLabel =
     result.savedExam?.examStatus === 'draft'
       ? 'Draft'
@@ -226,59 +211,81 @@ export function downloadStudentResultPdf(
         : !result.isComplete
           ? 'Incomplete'
           : result.isPass
-            ? 'PASS'
-            : 'FAIL';
+            ? 'Passed'
+            : 'Failed';
+  const rankLabel = result.isRankingEligible ? ordinalSuffix(result.officialRank) : 'Withheld';
+  const halfWidth = (pageWidth - 34) / 2;
 
-  // Grand Total Summary
-  autoTable(doc, {
-    startY: currentY,
-    head: [['Exam Total', 'Attendance Marks', 'Grand Total', 'Percentage', 'Grade', 'Result']],
-    body: [
-      [
-        `${result.exam.examObtained} / ${result.exam.examMaxMarks}`,
-        `${result.attendance.attendanceMarks.toFixed(2)} / ${result.attendance.attendanceMaxMarks}`,
-        `${result.grandTotal.toFixed(2)} / ${result.grandMaxMarks}`,
-        `${result.percentage.toFixed(2)}%`,
-        result.grade,
-        resultLabel,
-      ],
-    ],
-    theme: 'grid',
-    headStyles: { fillColor: [201, 151, 34], textColor: [11, 30, 51], fontSize: 9, fontStyle: 'bold' },
-    bodyStyles: { fontSize: 9.5, fontStyle: 'bold', textColor: [11, 30, 51], halign: 'center' },
-    margin: { left: 14, right: 14 },
-  });
+  doc.setFillColor(250, 248, 243);
+  doc.setDrawColor(217, 210, 193);
+  doc.roundedRect(14, currentY, halfWidth, 16, 2, 2, 'FD');
+  doc.setFontSize(7.5);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(100, 116, 139);
+  doc.text('RESULT', 18, currentY + 5.5);
+  doc.setFontSize(11);
+  doc.setTextColor(21, 128, 61);
+  doc.text(resultLabel, 18, currentY + 12.5);
 
-  currentY = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 8;
+  doc.setFillColor(254, 249, 232);
+  doc.setDrawColor(197, 155, 39);
+  doc.roundedRect(14 + halfWidth + 6, currentY, halfWidth, 16, 2, 2, 'FD');
+  doc.setFontSize(7.5);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(146, 112, 20);
+  doc.text('OFFICIAL RANK', 18 + halfWidth + 6, currentY + 5.5);
+  doc.setFontSize(11);
+  doc.setTextColor(15, 30, 54);
+  doc.text(rankLabel, 18 + halfWidth + 6, currentY + 12.5);
+
+  currentY += 22;
 
   if (!result.isRankingEligible && result.ineligibilityReason) {
     doc.setFillColor(254, 242, 242);
     doc.setDrawColor(239, 68, 68);
-    doc.roundedRect(14, currentY, pageWidth - 28, 12, 2, 2, 'FD');
+    doc.roundedRect(14, currentY, pageWidth - 28, 10, 2, 2, 'FD');
     doc.setTextColor(153, 27, 27);
-    doc.setFontSize(9);
+    doc.setFontSize(8);
     doc.setFont('helvetica', 'bold');
-    doc.text(result.ineligibilityReason, pageWidth / 2, currentY + 7.5, { align: 'center' });
-    currentY += 18;
+    doc.text(result.ineligibilityReason, pageWidth / 2, currentY + 6.5, { align: 'center' });
+    currentY += 14;
   }
 
-  // Signature lines
-  const sigY = Math.max(currentY + 22, 255);
+  // 5. Four Signatures & Marks/Grade Scale Footer
+  const sigY = Math.max(currentY + 18, 250);
+  const sigLabels = ['Class Teacher 1', 'Class Teacher 2', 'Controller of Exams', 'Head of Maktab'];
+  const colSpan = (pageWidth - 28) / 4;
   doc.setDrawColor(100, 116, 139);
-  doc.setTextColor(71, 85, 105);
+  doc.setTextColor(51, 65, 85);
+  doc.setFontSize(8);
+  doc.setFont('helvetica', 'bold');
+
+  sigLabels.forEach((label, idx) => {
+    const startX = 14 + idx * colSpan + 3;
+    const endX = 14 + (idx + 1) * colSpan - 3;
+    doc.line(startX, sigY, endX, sigY);
+    doc.text(label, (startX + endX) / 2, sigY + 4.5, { align: 'center' });
+  });
+
+  const sortedScale = [...(settings.gradeBoundaries ?? [])].sort(
+    (a, b) => b.minPercentage - a.minPercentage
+  );
+  const scaleText = sortedScale
+    .map((g, i) =>
+      g.minPercentage > 0
+        ? `${g.grade} >=${g.minPercentage}%`
+        : `${g.grade} <${sortedScale[i - 1]?.minPercentage ?? 33}%`
+    )
+    .join('  |  ');
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
+  doc.setFontSize(7);
+  doc.setTextColor(100, 116, 139);
+  doc.text(`Marks & Grade Scale: ${scaleText}`, 14, 286);
+  doc.text(`${UMBRELLA_NAME} · Official Academic Record`, pageWidth - 14, 286, { align: 'right' });
 
-  doc.line(20, sigY, 68, sigY);
-  doc.text('Class Teacher', 44, sigY + 5, { align: 'center' });
-
-  doc.line(pageWidth / 2 - 24, sigY, pageWidth / 2 + 24, sigY);
-  doc.text('Controller of Exams', pageWidth / 2, sigY + 5, { align: 'center' });
-
-  doc.line(pageWidth - 68, sigY, pageWidth - 20, sigY);
-  doc.text('Head of Maktab', pageWidth - 44, sigY + 5, { align: 'center' });
-
-  doc.save(`${result.student.studentCode}_${result.student.fullName.replace(/\s+/g, '_')}_Result.pdf`);
+  doc.save(
+    `${formatRollNoPlain(result.student.rollNumber)}_${result.student.fullName.replace(/\s+/g, '_')}_Result.pdf`
+  );
 }
 
 export function downloadClassResultsPdf(

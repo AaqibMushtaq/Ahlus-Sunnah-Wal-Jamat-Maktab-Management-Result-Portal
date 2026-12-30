@@ -11,6 +11,10 @@ import {
   calculateStandardizedTotals,
   countSundaysInMonth,
   createDefaultExamFieldTemplate,
+  formatExamBasisLabel,
+  formatExamCardTitle,
+  formatExamShortLabel,
+  formatRollNoPlain,
   getClassDeleteGuard,
   getDaysInMonth,
   getNextMonthKey,
@@ -21,6 +25,7 @@ import {
   isStudentWithoutSession,
   matchLegacyBucketKind,
   moveExamField,
+  normalizeExamBasis,
   rankStandardizedExamResults,
   resolveAddStudentInitialClass,
   resolveDisplayExamTemplate,
@@ -981,5 +986,29 @@ describe('Add Student Class Selection Fidelity & Guardrails', () => {
     });
     expect(waiverGuard.canHardDelete).toBe(false);
     expect(waiverGuard.feeWaiverCount).toBe(1);
+  });
+
+  it('standardizes canonical exam basis aliases (monthly / semester / annual) and plain Roll No formatting', () => {
+    expect(normalizeExamBasis('monthly')).toBe('monthly');
+    expect(normalizeExamBasis('semester')).toBe('six_month');
+    expect(normalizeExamBasis('six_month')).toBe('six_month');
+    expect(normalizeExamBasis('Half-Yearly')).toBe('six_month');
+    expect(normalizeExamBasis('annual')).toBe('yearly');
+    expect(normalizeExamBasis('yearly')).toBe('yearly');
+
+    expect(formatExamCardTitle('monthly')).toBe('Monthly Marks Card');
+    expect(formatExamCardTitle('semester')).toBe('Semester Marks Card');
+    expect(formatExamCardTitle('six_month')).toBe('Semester Marks Card');
+    expect(formatExamCardTitle('annual')).toBe('Annual Marks Card');
+    expect(formatExamCardTitle('yearly')).toBe('Annual Marks Card');
+
+    expect(formatExamBasisLabel('six_month')).toBe('Semester / 6-Month Exam');
+    expect(formatExamBasisLabel('yearly')).toBe('Annual / Yearly Exam');
+    expect(formatExamShortLabel('six_month')).toBe('Semester');
+    expect(formatExamShortLabel('yearly')).toBe('Annual');
+
+    expect(formatRollNoPlain('#1')).toBe('1');
+    expect(formatRollNoPlain('  # 12 ')).toBe('12');
+    expect(formatRollNoPlain('')).toBe('—');
   });
 });

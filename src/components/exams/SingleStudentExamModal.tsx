@@ -7,8 +7,11 @@ import { splitQuranMarksIntoBuckets } from '@/lib/examEntry';
 import {
   calculateDynamicExamTotals,
   formatExamBasisLabel,
+  formatExamCardTitle,
   matchLegacyBucketKind,
+  normalizeExamBasis,
   resolveEffectiveExamTemplate,
+  type CanonicalDbExamType,
   type ExamType,
 } from '@/lib/maktabModel';
 import { formatCompactMark, formatNumber, generateId } from '@/lib/utils';
@@ -40,13 +43,13 @@ export const SingleStudentExamModal: React.FC<SingleStudentExamModalProps> = ({
   onSave,
 }) => {
   const { t, tTerm } = useLanguage();
-  const [examType, setExamType] = useState<ExamType>(initialExamType);
+  const [examType, setExamType] = useState<CanonicalDbExamType>(() => normalizeExamBasis(initialExamType));
   const [scoresByFieldId, setScoresByFieldId] = useState<Record<string, string>>({});
   const [attendanceInput, setAttendanceInput] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
 
   const existingForSlot = useMemo(
-    () => studentExams.find((ex) => ex.examType === examType),
+    () => studentExams.find((ex) => normalizeExamBasis(ex.examType) === normalizeExamBasis(examType)),
     [studentExams, examType]
   );
 
@@ -60,12 +63,12 @@ export const SingleStudentExamModal: React.FC<SingleStudentExamModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    setExamType(initialExamType);
+    setExamType(normalizeExamBasis(initialExamType));
   }, [open, initialExamType]);
 
   useEffect(() => {
     if (!open) return;
-    const match = studentExams.find((ex) => ex.examType === examType);
+    const match = studentExams.find((ex) => normalizeExamBasis(ex.examType) === normalizeExamBasis(examType));
     const tpl = resolveEffectiveExamTemplate(match?.fieldSchemaSnapshot ?? template);
     if (match) {
       const nextScores: Record<string, string> = {};
@@ -231,7 +234,7 @@ export const SingleStudentExamModal: React.FC<SingleStudentExamModalProps> = ({
           <div className="min-w-0">
             <p className="text-xs font-extrabold text-[#0F1E36] truncate">{student.fullName}</p>
             <p className="text-[11px] text-navy-500 ltr-num">
-              {tTerm(formatExamBasisLabel(examType))} • /{formatCompactMark(liveComputation.grandMax)}
+              {tTerm(formatExamCardTitle(examType))} • {tTerm(formatExamBasisLabel(examType))} • /{formatCompactMark(liveComputation.grandMax)}
             </p>
           </div>
           <Badge variant={isRecorded ? 'green' : 'amber'}>
@@ -254,7 +257,7 @@ export const SingleStudentExamModal: React.FC<SingleStudentExamModalProps> = ({
           <select
             id="single-exam-type"
             value={examType}
-            onChange={(e) => setExamType(e.target.value as ExamType)}
+            onChange={(e) => setExamType(normalizeExamBasis(e.target.value))}
             className="input py-2"
           >
             <option value="monthly">{t('exam.monthly')}</option>

@@ -1,0 +1,275 @@
+import React from 'react';
+import { describe, expect, it, vi } from 'vitest';
+import { StaticRouter } from 'react-router-dom/server';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { LanguageProvider, LOCALE_STORAGE_KEY } from '@/context/LanguageContext';
+import { applySavedExamResultsToClassResults, createDefaultExamFieldTemplate } from '@/lib/maktabModel';
+import { createInitialDatabase } from '@/lib/seedData';
+import type { ComputedStudentResult, PortalDatabase, SavedExamResultRecord, Student } from '@/types/database';
+
+const stateHolder: {
+  db: PortalDatabase;
+  results: ComputedStudentResult[];
+} = {
+  db: createInitialDatabase(),
+  results: [],
+};
+
+vi.mock('@/context/PortalContext', () => ({
+  usePortal: () => ({
+    db: stateHolder.db,
+    currentSession: stateHolder.db.sessions[0],
+    activeMaktab: stateHolder.db.maktabs?.[0] ?? null,
+    assignedMaktabId: null,
+    getClassResults: () => stateHolder.results,
+  }),
+}));
+
+import { StudentResultPage } from './StudentResultPage';
+import { Route, Routes } from 'react-router-dom';
+
+function setupCardFixture(options: {
+  examType?: SavedExamResultRecord['examType'];
+  quranSyllabusCovered?: string;
+  studentQuranProgress?: string;
+  examStatus?: SavedExamResultRecord['examStatus'];
+  rollNumber?: string;
+}) {
+  const db = createInitialDatabase();
+  const session = db.sessions[0];
+  const tpl = createDefaultExamFieldTemplate();
+  const student: Student = {
+    id: 'st-card-1',
+    maktabId: 'maktab-lone-masjid',
+    studentCode: 'ASWJ-2026-0001',
+    rollNumber: options.rollNumber ?? '#1',
+    fullName: 'Ikhlas Riyaz',
+    fatherName: 'Riyaz Ahmad Bhat',
+    classId: db.classes[0].id,
+    sessionId: session.id,
+    admissionDate: '2026-09-01',
+    quranProgress: options.studentQuranProgress ?? '',
+    status: 'active',
+    createdAt: '2026-09-01T00:00:00Z',
+    updatedAt: '2026-09-01T00:00:00Z',
+  };
+
+  const savedExam: SavedExamResultRecord = {
+    id: 'er-card-1',
+    sessionId: session.id,
+    classId: db.classes[0].id,
+    studentId: student.id,
+    examType: options.examType ?? 'yearly',
+    examDate: '2026-12-30',
+    examStatus: options.examStatus ?? 'published',
+    quranAdayegi: 45,
+    quranRawanee: 27,
+    quranLehja: 18,
+    quranObtained: 90,
+    quranMax: 100,
+    deeniyaatObtained: 85,
+    deeniyaatMax: 100,
+    attendanceObtained: 90,
+    attendanceMax: 100,
+    attendancePresentDays: 81,
+    attendanceWorkingDays: 90,
+    attendanceSundaysCount: 12,
+    attendanceMonths: [
+      { monthKey: '2026-10', workingDays: 31, presentDays: 28 },
+      { monthKey: '2026-11', workingDays: 29, presentDays: 26 },
+      { monthKey: '2026-12', workingDays: 30, presentDays: 27 },
+    ],
+    grandObtained: 265,
+    grandMax: 300,
+    percentage: 88.33,
+    quranSyllabusCovered: options.quranSyllabusCovered ?? '',
+    deeniyaatSyllabusCovered: '',
+    remarks: 'Ma sha Allah very consistent',
+    subjectRemarks: {
+      'qf-adayegi': 'Clear pronunciation',
+      quran_subtotal: 'Strong recitation',
+      'df-deeniyaat': 'Neat responses',
+      attendance: 'Regular attendance',
+    },
+    customScoresByFieldId: {
+      'qf-adayegi': 45,
+      'qf-rawanee': 27,
+      'qf-lehja': 18,
+      'df-deeniyaat': 85,
+    },
+    fieldSchemaSnapshot: tpl,
+    updatedAt: '2026-12-30T10:00:00Z',
+  };
+
+  db.students = [student];
+  db.examResults = [savedExam];
+  db.examFieldTemplate = tpl;
+
+  const baseResult: ComputedStudentResult = {
+    student,
+    className: db.classes[0].name,
+    attendance: {
+      totalWorkingDays: 90,
+      totalPresentDays: 81,
+      totalAbsentDays: 9,
+      attendancePercentage: 90,
+      attendanceMarks: 90,
+      attendanceMaxMarks: 100,
+      enteredPeriodsCount: 3,
+      totalPeriodsCount: 3,
+      hasMissingEntries: false,
+      breakdown: [],
+    },
+    exam: {
+      examObtained: 0,
+      examMaxMarks: 200,
+      configuredExamMaxMarks: 200,
+      examPercentage: 0,
+      hasMaxMarksMismatch: false,
+      enteredSubjectsCount: 0,
+      totalSubjectsCount: 0,
+      hasMissingMarks: true,
+      breakdown: [],
+    },
+    fee: {
+      totalApplicableFee: 200,
+      totalPaid: 200,
+      totalWaived: 0,
+      outstandingFee: 0,
+      status: 'CLEARED',
+      paymentCount: 1,
+    },
+    grandTotal: 0,
+    grandMaxMarks: 300,
+    percentage: 0,
+    grade: 'F',
+    gradeRemarks: '',
+    isComplete: false,
+    isPass: false,
+    isRankingEligible: false,
+    ineligibilityReason: null,
+    officialRank: null,
+  };
+
+  const results = applySavedExamResultsToClassResults({
+    baseResults: [baseResult],
+    examResults: [savedExam],
+    session,
+    settings: db.settings,
+  });
+
+  stateHolder.db = db;
+  stateHolder.results = results;
+}
+
+function renderCard(url = '/results/st-card-1?examId=er-card-1') {
+  return renderToStaticMarkup(
+    <StaticRouter location={url}>
+      <LanguageProvider>
+        <Routes>
+          <Route path="/results/:studentId" element={<StudentResultPage />} />
+        </Routes>
+      </LanguageProvider>
+    </StaticRouter>
+  );
+}
+
+describe('Redesigned A4 Official Academic Result Card', () => {
+  it('renders clean Navy header without pills/dates, plain Roll No., Annual Marks Card, no Student ID/Fee Status, and 4 signatures', () => {
+    setupCardFixture({ examType: 'annual', rollNumber: '#1' });
+    const html = renderCard();
+
+    // Extract clean <header> element
+    const headerMatch = html.match(/<header[\s\S]*?<\/header>/i);
+    expect(headerMatch).toBeTruthy();
+    const headerHtml = headerMatch![0];
+    expect(headerHtml).toContain('Ihya-ul-Makatib Khrew');
+    expect(headerHtml).toContain('OFFICIAL ACADEMIC RESULT CARD');
+    expect(headerHtml).toContain('Session:');
+    // Header has zero exam type pills, zero status chips, zero exam date
+    expect(headerHtml).not.toContain('Annual Marks Card');
+    expect(headerHtml).not.toContain('Published');
+    expect(headerHtml).not.toContain('30 Dec 2026');
+
+    // Student Details: plain Roll No (no '#'), Exam Date + Annual Marks Card, no Student ID, no blank Quran row
+    const detailsMatch = html.match(/<section aria-label="Student Details"[\s\S]*?<\/section>/i);
+    expect(detailsMatch).toBeTruthy();
+    const detailsHtml = detailsMatch![0];
+    expect(detailsHtml).toContain('Roll No.');
+    expect(detailsHtml).not.toMatch(/#1\b/);
+    expect(detailsHtml).toContain('>1<');
+    expect(detailsHtml).toContain('Annual Marks Card');
+    expect(detailsHtml).toContain('30 Dec 2026');
+    expect(html).not.toContain('ASWJ-2026-0001');
+    expect(html).not.toContain('Quran Memorised / Studied');
+
+    // 6-col Academic Performance table without progress bars
+    expect(html).toContain('Academic Performance');
+    expect(html).toContain('Max Marks: 300');
+    expect(html).toContain('Obtained');
+    expect(html).toContain('Out Of');
+    expect(html).toContain('1st Assess. Total');
+    expect(html).toContain('Deeniyat');
+    expect(html).toContain('Total: 90');
+    expect(html).toContain('P: 81');
+    expect(html).toContain('A: 9');
+    expect(html).not.toContain('progressbar');
+
+    // Two Outcome Cards ONLY (NO Fee Status, NO duplicate Grand Total cards)
+    expect(html).toContain('Official Rank');
+    expect(html).not.toContain('Fee Status');
+    expect(html).not.toContain('Official Class Merit List');
+
+    // 4 Signature Lines + Marks & Grade Scale Footer
+    expect(html).toContain('Official Verification &amp; Signatures');
+    expect(html).toContain('Class Teacher 1');
+    expect(html).toContain('Class Teacher 2');
+    expect(html).toContain('Controller of Exams');
+    expect(html).toContain('Head of Maktab');
+    expect(html).toContain('Marks &amp; Grade Scale');
+    expect(html).toContain('Ihya-ul-Makatib Khrew · Official Academic Record');
+  });
+
+  it('switches card label cleanly between Semester Marks Card and Monthly Marks Card and shows Quran Studied only when non-empty', () => {
+    setupCardFixture({ examType: 'semester', quranSyllabusCovered: 'Para 2 Completed' });
+    const semesterHtml = renderCard();
+    expect(semesterHtml).toContain('Semester Marks Card');
+    expect(semesterHtml).toContain('Quran Memorised / Studied');
+    expect(semesterHtml).toContain('Para 2 Completed');
+
+    setupCardFixture({ examType: 'monthly', quranSyllabusCovered: '' });
+    const monthlyHtml = renderCard();
+    expect(monthlyHtml).toContain('Monthly Marks Card');
+    expect(monthlyHtml).not.toContain('Quran Memorised / Studied');
+  });
+
+  it('renders complete Urdu RTL labels when locale is set to ur', () => {
+    const origWindow = globalThis.window;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        localStorage: {
+          getItem: (k: string) => (k === LOCALE_STORAGE_KEY ? 'ur' : null),
+          setItem: () => {},
+        },
+      },
+    });
+
+    try {
+      setupCardFixture({ examType: 'yearly' });
+      const html = renderCard();
+      expect(html).toContain('سالانہ نمبرات کارڈ');
+      expect(html).toContain('تعلیمی کارکردگی');
+      expect(html).toContain('کلاس ٹیچر ۱');
+      expect(html).toContain('کلاس ٹیچر ۲');
+      expect(html).toContain('ناظم امتحانات');
+      expect(html).toContain('مہتمم مکتب');
+      expect(html).toContain('نمبرات و درجہ بندی کا پیمانہ');
+    } finally {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: origWindow,
+      });
+    }
+  });
+});

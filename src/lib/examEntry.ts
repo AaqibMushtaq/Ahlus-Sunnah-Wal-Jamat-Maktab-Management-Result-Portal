@@ -1,5 +1,6 @@
 import { isActiveRosterStudent } from '@/lib/calculations';
 import {
+  normalizeExamBasis,
   resolveEffectiveExamTemplate,
   type ExamStatus,
   type ExamType,
@@ -430,7 +431,7 @@ export function validateAndBuildBatchExamRecords(params: {
       (ex) =>
         ex.studentId === student.id &&
         ex.sessionId === student.sessionId &&
-        ex.examType === examType
+        normalizeExamBasis(ex.examType) === normalizeExamBasis(examType)
     );
 
     records.push(
@@ -482,7 +483,7 @@ export function mergeExamResultRecords(
         (r) =>
           r.studentId === record.studentId &&
           r.sessionId === record.sessionId &&
-          r.examType === record.examType
+          normalizeExamBasis(r.examType) === normalizeExamBasis(record.examType)
       );
       if (idxBySlot >= 0) {
         nextList[idxBySlot] = record;

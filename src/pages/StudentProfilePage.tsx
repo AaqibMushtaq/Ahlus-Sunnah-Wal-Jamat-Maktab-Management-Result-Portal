@@ -41,6 +41,7 @@ import {
   calculateMultiMonthAttendance,
   enumerateExamMonths,
   formatExamBasisLabel,
+  formatExamShortLabel,
   formatMonthShortLabel,
   getHistoryEntryExams,
   getMonthDateBounds,
@@ -52,11 +53,13 @@ import {
   isStudentTaggedTransferred,
   isSuspendedStudent,
   matchLegacyBucketKind,
+  normalizeExamBasis,
   resolveDisplayExamTemplate,
   resolveEffectiveExamTemplate,
   resolveEffectiveStudentApplicableFee,
   resolveRestoreRollNumber,
   sortClassesNaturally,
+  type CanonicalDbExamType,
   type ExamAttendanceMonth,
   type ExamStatus,
   type ExamType,
@@ -355,7 +358,7 @@ export const StudentProfilePage: React.FC = () => {
 
   const resetExamForm = (presetType: ExamType = 'monthly') => {
     setEditingExamId(null);
-    setExamType(presetType);
+    setExamType(normalizeExamBasis(presetType));
     setExamDate(new Date().toISOString().slice(0, 10));
     setExamStatus('draft');
     setPeriodFrom('2026-10-01');
@@ -375,7 +378,7 @@ export const StudentProfilePage: React.FC = () => {
 
   const loadExamIntoForm = (ex: SavedExamResultRecord) => {
     setEditingExamId(ex.id);
-    setExamType(ex.examType);
+    setExamType(normalizeExamBasis(ex.examType));
     setExamDate(ex.examDate);
     setExamStatus(ex.examStatus);
     setPeriodFrom(ex.periodFromDate || '');
@@ -572,13 +575,25 @@ export const StudentProfilePage: React.FC = () => {
   // Derived data for Overview cards
   const latestSavedExam = studentExams[0];
   const latestAttExam = studentExams.find((ex) => ex.attendanceMonths && ex.attendanceMonths.length > 0) ?? latestSavedExam;
-  const standardSlots: { type: ExamType; label: string; exam?: SavedExamResultRecord }[] = [
-    { type: 'monthly', label: 'Monthly Exam', exam: studentExams.find((e) => e.examType === 'monthly') },
-    { type: 'six_month', label: '6-Month Exam', exam: studentExams.find((e) => e.examType === 'six_month') },
-    { type: 'yearly', label: 'Yearly Exam', exam: studentExams.find((e) => e.examType === 'yearly') },
+  const standardSlots: { type: CanonicalDbExamType; label: string; exam?: SavedExamResultRecord }[] = [
+    {
+      type: 'monthly',
+      label: t('exam.monthly'),
+      exam: studentExams.find((e) => normalizeExamBasis(e.examType) === 'monthly'),
+    },
+    {
+      type: 'six_month',
+      label: t('exam.sixMonth'),
+      exam: studentExams.find((e) => normalizeExamBasis(e.examType) === 'six_month'),
+    },
+    {
+      type: 'yearly',
+      label: t('exam.yearly'),
+      exam: studentExams.find((e) => normalizeExamBasis(e.examType) === 'yearly'),
+    },
   ];
   const extraMonthlyExams = studentExams.filter(
-    (e) => e.examType === 'monthly' && e.id !== standardSlots[0].exam?.id
+    (e) => normalizeExamBasis(e.examType) === 'monthly' && e.id !== standardSlots[0].exam?.id
   );
   const feePaidManual = studentPayments
     .filter((p) => p.entrySource !== 'auto_deduct' && p.amount > 0)
@@ -864,10 +879,10 @@ export const StudentProfilePage: React.FC = () => {
               </p>
               <p className="mt-1 text-xs text-navy-600">
                 {combinedExams.recordedTypes.length > 0
-                  ? `${combinedExams.recordedTypes.map((t) => (t === 'six_month' ? '6-Month' : t.charAt(0).toUpperCase() + t.slice(1))).join(', ')}`
+                  ? `${combinedExams.recordedTypes.map((slot) => tTerm(formatExamShortLabel(slot))).join(', ')}`
                   : 'None recorded'}
                 {combinedExams.missingTypes.length > 0
-                  ? ` • ${combinedExams.missingTypes.map((t) => (t === 'six_month' ? '6-Month' : t.charAt(0).toUpperCase() + t.slice(1))).join(', ')} Pending`
+                  ? ` • ${combinedExams.missingTypes.map((slot) => tTerm(formatExamShortLabel(slot))).join(', ')} ${t('exam.pending')}`
                   : ''}
               </p>
             </div>
@@ -1118,7 +1133,9 @@ export const StudentProfilePage: React.FC = () => {
                       })}
                       {extraMonthlyExams.map((ex) => (
                         <tr key={ex.id} className="hover:bg-cream-50/70">
-                          <td className="px-3 py-2.5 font-bold text-navy-900 whitespace-nowrap">Monthly Exam (Extra)</td>
+                          <td className="px-3 py-2.5 font-bold text-navy-900 whitespace-nowrap">
+                            {t('exam.monthly')} (Extra)
+                          </td>
                           <td className="px-3 py-2.5 text-center text-navy-600 whitespace-nowrap">{formatDate(ex.examDate)}</td>
                           <td className="px-3 py-2.5 text-center font-semibold whitespace-nowrap">{ex.quranObtained}/{ex.quranMax}</td>
                           <td className="px-3 py-2.5 text-center font-semibold whitespace-nowrap">{ex.deeniyaatObtained}/{ex.deeniyaatMax}</td>
@@ -1256,7 +1273,9 @@ export const StudentProfilePage: React.FC = () => {
                   <tbody className="divide-y divide-cream-200">
                     {studentExams.map((ex) => (
                       <tr key={ex.id} className={editingExamId === ex.id ? 'bg-gold-50/60' : 'hover:bg-cream-50/70'}>
-                        <td className="px-4 py-2.5 font-bold text-navy-900 whitespace-nowrap">{formatExamBasisLabel(ex.examType)}</td>
+                        <td className="px-4 py-2.5 font-bold text-navy-900 whitespace-nowrap">
+                          {tTerm(formatExamBasisLabel(ex.examType))}
+                        </td>
                         <td className="px-3 py-2.5 text-center whitespace-nowrap">{formatDate(ex.examDate)}</td>
                         <td className="px-3 py-2.5 text-center whitespace-nowrap">{ex.quranObtained}/{ex.quranMax}</td>
                         <td className="px-3 py-2.5 text-center whitespace-nowrap">{ex.deeniyaatObtained}/{ex.deeniyaatMax}</td>
@@ -1329,11 +1348,15 @@ export const StudentProfilePage: React.FC = () => {
             {/* 4-Column Exam Header */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 rounded-xl bg-cream-50 border border-cream-200 p-4">
               <div>
-                <label className="label">Exam Basis</label>
-                <select value={examType} onChange={(e) => setExamType(e.target.value as ExamType)} className="input py-2">
-                  <option value="monthly">Monthly Exam</option>
-                  <option value="six_month">6-Month Exam</option>
-                  <option value="yearly">Yearly Exam</option>
+                <label className="label">{t('exam.basis')}</label>
+                <select
+                  value={normalizeExamBasis(examType)}
+                  onChange={(e) => setExamType(normalizeExamBasis(e.target.value))}
+                  className="input py-2"
+                >
+                  <option value="monthly">{t('exam.monthly')}</option>
+                  <option value="six_month">{t('exam.sixMonth')}</option>
+                  <option value="yearly">{t('exam.yearly')}</option>
                 </select>
               </div>
               <div>
@@ -1982,7 +2005,7 @@ export const StudentProfilePage: React.FC = () => {
                 <div key={ex.id} className="card overflow-hidden">
                   <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 bg-navy-800 text-white">
                     <span className="text-sm font-bold">
-                      {formatExamBasisLabel(ex.examType)} — {formatDate(ex.examDate)}
+                      {tTerm(formatExamBasisLabel(ex.examType))} — {formatDate(ex.examDate)}
                     </span>
                     <Badge variant="gold">
                       {formatNumber(ex.attendanceObtained)} / {ex.attendanceMax} Marks

@@ -61,7 +61,7 @@ export const ClassDetailPage: React.FC = () => {
       `aswj_syllabus_${maktabClass.id}_${currentSession?.id}_${scope}_${key}`,
       JSON.stringify({ quranSyllabus, deeniyaatSyllabus, notes, updatedAt: new Date().toISOString() })
     );
-    notify('success', 'Class syllabus saved', `${maktabClass.name} — ${scope === 'yearly' ? 'Yearly Target' : monthKey}`);
+    notify('success', 'Class syllabus saved', `${maktabClass.name} — ${scope === 'yearly' ? 'Annual / Yearly Target' : monthKey}`);
   };
 
   return (
@@ -118,9 +118,9 @@ export const ClassDetailPage: React.FC = () => {
       {tab === 'syllabus' && (
         <form onSubmit={handleSaveSyllabus} className="card p-6 space-y-5 max-w-3xl">
           <div className="flex flex-wrap items-center gap-3">
-            <select value={scope} onChange={(e) => setScope(e.target.value as 'monthly' | 'yearly')} className="input w-44">
+            <select value={scope} onChange={(e) => setScope(e.target.value as 'monthly' | 'yearly')} className="input w-48">
               <option value="monthly">Monthly Target</option>
-              <option value="yearly">Yearly Target</option>
+              <option value="yearly">Annual / Yearly Target</option>
             </select>
             {scope === 'monthly' && (
               <input type="month" value={monthKey} onChange={(e) => setMonthKey(e.target.value)} className="input w-48" />

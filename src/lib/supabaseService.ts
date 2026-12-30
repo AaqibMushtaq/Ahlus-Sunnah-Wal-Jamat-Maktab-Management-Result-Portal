@@ -24,7 +24,7 @@ import type {
   UserRole,
 } from '@/types/database';
 import { splitQuranMarksIntoBuckets } from '@/lib/examEntry';
-import { formatExamBasisLabel, type ExamStatus, type ExamType } from '@/lib/maktabModel';
+import { formatExamBasisLabel, normalizeExamBasis, type ExamStatus, type ExamType } from '@/lib/maktabModel';
 import { UMBRELLA_NAME, createInitialDatabase } from '@/lib/seedData';
 
 export const STUDENT_PHOTOS_BUCKET = 'student-photos';
@@ -1865,7 +1865,7 @@ export async function upsertExamSupabase(
     maktabId: string;
     sessionId: string;
     classId: string;
-    examType: 'monthly' | 'six_month' | 'yearly';
+    examType: 'monthly' | 'six_month' | 'yearly' | 'semester' | 'annual';
     title: string;
     examMonth: string;
     examDate?: string | null;
@@ -1877,13 +1877,14 @@ export async function upsertExamSupabase(
 ): Promise<{ ok: boolean; error?: string }> {
   const client = clientOverride ?? getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const dbExamType = normalizeExamBasis(input.examType);
   const { error } = await client.from('exams').upsert(
     {
       ...(input.id ? { id: input.id } : {}),
       maktab_id: input.maktabId,
       session_id: input.sessionId,
       class_id: input.classId,
-      exam_type: input.examType,
+      exam_type: dbExamType,
       title: input.title,
       exam_month: input.examMonth,
       exam_date: input.examDate ?? null,
@@ -1938,8 +1939,9 @@ export async function upsertExamResultSupabase(
 }
 
 function resolveExamMonthKey(record: Pick<SavedExamResultRecord, 'examType' | 'examDate'>): string {
-  if (record.examType === 'yearly') return 'ANNUAL';
-  if (record.examType === 'six_month') return 'H1';
+  const basis = normalizeExamBasis(record.examType);
+  if (basis === 'yearly') return 'ANNUAL';
+  if (basis === 'six_month') return 'H1';
   return record.examDate?.slice(0, 7) || new Date().toISOString().slice(0, 7);
 }
 
@@ -1949,11 +1951,12 @@ async function ensureParentExamIdSupabase(
   client: SupabaseClient
 ): Promise<{ ok: boolean; examId?: string; error?: string }> {
   const examMonth = resolveExamMonthKey(record);
+  const dbExamType = normalizeExamBasis(record.examType);
   const examPayload = {
     maktab_id: maktabId,
     session_id: record.sessionId ?? null,
     class_id: record.classId,
-    exam_type: record.examType,
+    exam_type: dbExamType,
     title: `${formatExamBasisLabel(record.examType)} (${examMonth})`,
     exam_month: examMonth,
     exam_date: record.examDate || null,
@@ -1969,7 +1972,7 @@ async function ensureParentExamIdSupabase(
       .eq('maktab_id', maktabId)
       .is('session_id', null)
       .eq('class_id', record.classId)
-      .eq('exam_type', record.examType)
+      .eq('exam_type', dbExamType)
       .eq('exam_month', examMonth)
       .limit(1)
       .maybeSingle();

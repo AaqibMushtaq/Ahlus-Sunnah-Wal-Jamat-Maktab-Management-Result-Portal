@@ -333,7 +333,7 @@ export interface SavedExamResultRecord {
   sessionId: string | null;
   classId: string;
   studentId: string;
-  examType: 'monthly' | 'six_month' | 'yearly';
+  examType: 'monthly' | 'six_month' | 'yearly' | 'semester' | 'annual';
   examDate: string; // YYYY-MM-DD
   examStatus: 'draft' | 'published' | 'pending';
   periodFromDate?: string | null;

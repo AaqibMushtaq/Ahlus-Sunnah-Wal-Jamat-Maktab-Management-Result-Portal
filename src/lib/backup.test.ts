@@ -142,4 +142,62 @@ describe('Backup & Restore Validation (V2)', () => {
     expect(validated.bundle?.data.examFieldTemplate?.quranFields[1].maxMarks).toBe(32.5);
     expect(validated.bundle?.data.examFieldTemplate?.attendanceLabel).toBe('Hazri');
   });
+
+  it('preserves monthly, semester/six_month, and annual/yearly exam results cleanly in backup round-trips', () => {
+    const db = createInitialDatabase();
+    const session = db.sessions[0];
+    db.examResults = [
+      {
+        id: 'er-b-1',
+        sessionId: session.id,
+        classId: db.classes[0].id,
+        studentId: 'st-b-1',
+        examType: 'semester',
+        examDate: '2026-12-20',
+        examStatus: 'published',
+        quranAdayegi: 40,
+        quranRawanee: 25,
+        quranLehja: 15,
+        quranObtained: 80,
+        quranMax: 100,
+        deeniyaatObtained: 85,
+        deeniyaatMax: 100,
+        attendanceObtained: 90,
+        attendanceMax: 100,
+        grandObtained: 255,
+        grandMax: 300,
+        percentage: 85,
+        updatedAt: '2026-12-20T00:00:00Z',
+      },
+      {
+        id: 'er-b-2',
+        sessionId: session.id,
+        classId: db.classes[0].id,
+        studentId: 'st-b-1',
+        examType: 'annual',
+        examDate: '2026-12-30',
+        examStatus: 'published',
+        quranAdayegi: 45,
+        quranRawanee: 28,
+        quranLehja: 18,
+        quranObtained: 91,
+        quranMax: 100,
+        deeniyaatObtained: 92,
+        deeniyaatMax: 100,
+        attendanceObtained: 95,
+        attendanceMax: 100,
+        grandObtained: 278,
+        grandMax: 300,
+        percentage: 92.67,
+        updatedAt: '2026-12-30T00:00:00Z',
+      },
+    ];
+
+    const bundle = buildBackupBundle(db, '2026-12-30T12:00:00Z');
+    const validated = validateBackupJson(JSON.stringify(bundle));
+    expect(validated.ok).toBe(true);
+    expect(validated.bundle?.checksumValid).toBe(true);
+    expect(validated.bundle?.counts.examResults).toBe(2);
+    expect(validated.bundle?.data.examResults?.map((e) => e.examType)).toEqual(['semester', 'annual']);
+  });
 });

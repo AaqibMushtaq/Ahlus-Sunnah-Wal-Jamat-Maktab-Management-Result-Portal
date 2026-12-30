@@ -312,9 +312,16 @@ export const TRANSLATIONS = {
 
   // Exam Basis & Subjects
   'exam.monthly': { en: 'Monthly Exam', ur: 'ماہانہ امتحان' },
-  'exam.sixMonth': { en: '6-Month Exam', ur: 'ششماہی امتحان' },
-  'exam.yearly': { en: 'Yearly Exam', ur: 'سالانہ امتحان' },
+  'exam.sixMonth': { en: 'Semester / 6-Month Exam', ur: 'سمسٹر / ششماہی امتحان' },
+  'exam.yearly': { en: 'Annual / Yearly Exam', ur: 'سالانہ امتحان' },
+  'exam.cardMonthly': { en: 'Monthly Marks Card', ur: 'ماہانہ نمبرات کارڈ' },
+  'exam.cardSemester': { en: 'Semester Marks Card', ur: 'سمسٹر نمبرات کارڈ' },
+  'exam.cardAnnual': { en: 'Annual Marks Card', ur: 'سالانہ نمبرات کارڈ' },
+  'exam.shortMonthly': { en: 'Monthly', ur: 'ماہانہ' },
+  'exam.shortSemester': { en: 'Semester', ur: 'سمسٹر' },
+  'exam.shortAnnual': { en: 'Annual', ur: 'سالانہ' },
   'exam.basis': { en: 'Exam Basis', ur: 'امتحان کی قسم' },
+  'exam.type': { en: 'Exam Type', ur: 'امتحان کی نوعیت' },
   'exam.date': { en: 'Exam Date', ur: 'تاریخِ امتحان' },
   'exam.status': { en: 'Status', ur: 'حالت' },
   'exam.period': { en: 'Period (From → Till)', ur: 'مدت (از ← تا)' },
@@ -378,13 +385,18 @@ export const TRANSLATIONS = {
   'result.officialCardTitle': { en: 'OFFICIAL ACADEMIC RESULT CARD', ur: 'سرکاری تعلیمی نتیجہ کارڈ' },
   'result.studentName': { en: 'Student Name', ur: 'نام طالب علم' },
   'result.fatherName': { en: "Father's Name", ur: 'ولدیت' },
+  'result.rollNo': { en: 'Roll No.', ur: 'رول نمبر' },
   'result.quranMemorised': { en: 'Quran Memorised / Studied', ur: 'حفظ / ناظرہ مقدار' },
   'result.totalAttendance': { en: 'Total Attendance', ur: 'کل حاضری' },
   'result.marksTableTitle': { en: 'Examination Marks', ur: 'امتحانی نمبرات' },
+  'result.academicPerformance': { en: 'Academic Performance', ur: 'تعلیمی کارکردگی' },
+  'result.maxMarks': { en: 'Max Marks', ur: 'کل نمبرات' },
   'result.colSubject': { en: 'Subject / Component', ur: 'مضمون / جزو' },
+  'result.colObtained': { en: 'Obtained', ur: 'حاصل کردہ' },
+  'result.colOutOf': { en: 'Out Of', ur: 'کل' },
   'result.colMarks': { en: 'Marks', ur: 'نمبرات' },
   'result.colPct': { en: '%', ur: 'فیصد' },
-  'result.colStatus': { en: 'Status', ur: 'کیفیتِ کامیابی' },
+  'result.colStatus': { en: 'Result', ur: 'نتیجہ' },
   'result.colRemarks': { en: 'Remarks', ur: 'کیفیت' },
   'result.passed': { en: 'Passed', ur: 'کامیاب' },
   'result.failed': { en: 'Failed', ur: 'ناکام' },
@@ -397,9 +409,20 @@ export const TRANSLATIONS = {
     en: 'Actual marks and grade are shown below. Official rank is withheld until eligibility criteria are satisfied.',
     ur: 'حقیقی نمبرات اور گریڈ نیچے درج ہیں۔ اہلیت مکمل ہونے تک سرکاری پوزیشن روکی گئی ہے۔',
   },
+  'result.signaturesTitle': { en: 'Official Verification & Signatures', ur: 'سرکاری تصدیق و دستخط' },
   'result.sigTeacher': { en: 'Class Teacher', ur: 'کلاس ٹیچر' },
+  'result.sigTeacher1': { en: 'Class Teacher 1', ur: 'کلاس ٹیچر ۱' },
+  'result.sigTeacher2': { en: 'Class Teacher 2', ur: 'کلاس ٹیچر ۲' },
   'result.sigController': { en: 'Controller of Exams', ur: 'ناظم امتحانات' },
   'result.sigHead': { en: 'Head of Maktab', ur: 'مہتمم مکتب' },
+  'result.marksGradeScale': { en: 'Marks & Grade Scale', ur: 'نمبرات و درجہ بندی کا پیمانہ' },
+  'result.officialRecordFooter': {
+    en: 'Ihya-ul-Makatib Khrew · Official Academic Record',
+    ur: 'احیاء المکاتب کھریو · سرکاری تعلیمی ریکارڈ',
+  },
+  'result.attTotalShort': { en: 'Total', ur: 'کل' },
+  'result.attPresentShort': { en: 'P', ur: 'حاضر' },
+  'result.attAbsentShort': { en: 'A', ur: 'غیر حاضر' },
 } as const;
 
 export type TranslationKey = keyof typeof TRANSLATIONS;
@@ -451,7 +474,13 @@ export function translateDynamicTerm(text: string, locale: Locale): string {
   if (lower === 'quran & qaida') return TRANSLATIONS['exam.quranQaida'].ur;
   if (lower === 'attendance') return TRANSLATIONS['exam.attendance'].ur;
   if (lower === 'monthly exam') return TRANSLATIONS['exam.monthly'].ur;
-  if (lower === '6-month exam') return TRANSLATIONS['exam.sixMonth'].ur;
-  if (lower === 'yearly exam') return TRANSLATIONS['exam.yearly'].ur;
+  if (lower === '6-month exam' || lower === 'semester / 6-month exam') return TRANSLATIONS['exam.sixMonth'].ur;
+  if (lower === 'yearly exam' || lower === 'annual / yearly exam') return TRANSLATIONS['exam.yearly'].ur;
+  if (lower === 'monthly marks card') return TRANSLATIONS['exam.cardMonthly'].ur;
+  if (lower === 'semester marks card') return TRANSLATIONS['exam.cardSemester'].ur;
+  if (lower === 'annual marks card') return TRANSLATIONS['exam.cardAnnual'].ur;
+  if (lower === 'monthly') return TRANSLATIONS['exam.shortMonthly'].ur;
+  if (lower === 'semester') return TRANSLATIONS['exam.shortSemester'].ur;
+  if (lower === 'annual') return TRANSLATIONS['exam.shortAnnual'].ur;
   return text;
 }

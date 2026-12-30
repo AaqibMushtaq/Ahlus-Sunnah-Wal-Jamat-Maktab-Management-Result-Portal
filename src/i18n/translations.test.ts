@@ -101,12 +101,40 @@ describe('Bilingual i18n & RTL Urdu support', () => {
     expect(translateDynamicTerm('Deeniyaat', 'ur')).toBe('دینیات');
     expect(translateDynamicTerm('Attendance', 'ur')).toBe('حاضری');
     expect(translateDynamicTerm('Adayigi', 'en')).toBe('Adayigi');
+    expect(translateDynamicTerm('Monthly Marks Card', 'ur')).toBe('ماہانہ نمبرات کارڈ');
+    expect(translateDynamicTerm('Semester Marks Card', 'ur')).toBe('سمسٹر نمبرات کارڈ');
+    expect(translateDynamicTerm('Annual Marks Card', 'ur')).toBe('سالانہ نمبرات کارڈ');
+    expect(translateDynamicTerm('Semester / 6-Month Exam', 'ur')).toBe('سمسٹر / ششماہی امتحان');
+    expect(translateDynamicTerm('Annual / Yearly Exam', 'ur')).toBe('سالانہ امتحان');
     expect(translateDynamicTerm('Custom Seerah Field', 'ur')).toBe('Custom Seerah Field');
   });
 
   it('includes complete English and Urdu keys for class transfer, delete confirmation, and class history', () => {
     const requiredKeys: TranslationKey[] = [
       'common.delete',
+      'exam.monthly',
+      'exam.sixMonth',
+      'exam.yearly',
+      'exam.cardMonthly',
+      'exam.cardSemester',
+      'exam.cardAnnual',
+      'exam.shortMonthly',
+      'exam.shortSemester',
+      'exam.shortAnnual',
+      'exam.type',
+      'result.rollNo',
+      'result.academicPerformance',
+      'result.maxMarks',
+      'result.colObtained',
+      'result.colOutOf',
+      'result.colStatus',
+      'result.signaturesTitle',
+      'result.sigTeacher1',
+      'result.sigTeacher2',
+      'result.sigController',
+      'result.sigHead',
+      'result.marksGradeScale',
+      'result.officialRecordFooter',
       'exam.firstAssessment',
       'exam.firstAssessmentTotal',
       'exam.secondAssessment',

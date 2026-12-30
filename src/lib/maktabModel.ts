@@ -20,6 +20,7 @@ import type {
   FeeWaiver,
   MaktabClass,
   PeriodAttendanceBreakdown,
+  SavedExamFieldTemplate,
   SavedExamResultRecord,
   Student,
   StudentClassHistory,
@@ -419,6 +420,9 @@ export interface ExamFieldTemplate {
   id: string;
   maktabId: string;
   scopeKey: string; // 'default' or classId
+  firstAssessmentLabel?: string;
+  firstAssessmentTotalLabel?: string;
+  secondAssessmentLabel?: string;
   quranFields: ExamFieldDefinition[];
   deeniyaatFields: ExamFieldDefinition[];
   attendanceLabel: string;
@@ -426,44 +430,324 @@ export interface ExamFieldTemplate {
   updatedAt: string;
 }
 
+export interface ResolvedExamFieldTemplate extends SavedExamFieldTemplate {
+  firstAssessmentLabel: string;
+  firstAssessmentTotalLabel: string;
+  secondAssessmentLabel: string;
+}
+
+export const DEFAULT_FIRST_ASSESSMENT_LABEL = 'First Assessment';
+export const DEFAULT_FIRST_ASSESSMENT_TOTAL_LABEL = '1st Assess. Total';
+export const DEFAULT_SECOND_ASSESSMENT_LABEL = 'Second Assessment';
+export const DEFAULT_ATTENDANCE_LABEL = 'Attendance';
+
 export const DEFAULT_QURAN_FIELDS: ExamFieldDefinition[] = [
-  { id: 'qf-adayegi', key: 'adayegi', group: 'quran', label: 'Adayegi', maxMarks: 30, order: 1 },
-  { id: 'qf-rawanee', key: 'rawanee', group: 'quran', label: 'Rawanee', maxMarks: 25, order: 2 },
-  { id: 'qf-makharij', key: 'makharij', group: 'quran', label: 'Makharij', maxMarks: 25, order: 3 },
-  { id: 'qf-lehja', key: 'lehja', group: 'quran', label: 'Lehja', maxMarks: 20, order: 4 },
+  { id: 'qf-adayegi', key: 'adayigi', group: 'quran', label: 'Adayigi', maxMarks: 50, order: 0 },
+  { id: 'qf-rawanee', key: 'rawani', group: 'quran', label: 'Rawani', maxMarks: 30, order: 1 },
+  { id: 'qf-lehja', key: 'tajweed_qawaid', group: 'quran', label: 'Tajweed & Qawaid', maxMarks: 20, order: 2 },
 ];
 
 export const DEFAULT_DEENIYAAT_FIELDS: ExamFieldDefinition[] = [
-  { id: 'df-deeniyaat', key: 'deeniyaat', group: 'deeniyaat', label: 'Deeniyaat', maxMarks: 100, order: 1 },
+  { id: 'df-deeniyaat', key: 'deeniyat', group: 'deeniyaat', label: 'Deeniyat', maxMarks: 100, order: 0 },
 ];
+
+export function createDefaultExamFieldTemplate(): ResolvedExamFieldTemplate {
+  return {
+    firstAssessmentLabel: DEFAULT_FIRST_ASSESSMENT_LABEL,
+    firstAssessmentTotalLabel: DEFAULT_FIRST_ASSESSMENT_TOTAL_LABEL,
+    secondAssessmentLabel: DEFAULT_SECOND_ASSESSMENT_LABEL,
+    quranFields: DEFAULT_QURAN_FIELDS.map((f) => ({ ...f })),
+    deeniyaatFields: DEFAULT_DEENIYAAT_FIELDS.map((f) => ({ ...f })),
+    attendanceLabel: DEFAULT_ATTENDANCE_LABEL,
+    attendanceMaxMarks: 100,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Resolves the active customizable exam template without ever mutating or dropping
+ * custom fields/labels already saved for a Maktab.
+ */
+export function resolveEffectiveExamTemplate(
+  tpl?: SavedExamFieldTemplate | null
+): ResolvedExamFieldTemplate {
+  const defaults = createDefaultExamFieldTemplate();
+  const qFields =
+    tpl?.quranFields && tpl.quranFields.length > 0
+      ? tpl.quranFields.map((f, idx) => ({ ...f, order: idx }))
+      : defaults.quranFields;
+  const dFields =
+    tpl?.deeniyaatFields && tpl.deeniyaatFields.length > 0
+      ? tpl.deeniyaatFields.map((f, idx) => ({ ...f, order: idx }))
+      : defaults.deeniyaatFields;
+
+  return {
+    firstAssessmentLabel:
+      tpl?.firstAssessmentLabel?.trim() || DEFAULT_FIRST_ASSESSMENT_LABEL,
+    firstAssessmentTotalLabel:
+      tpl?.firstAssessmentTotalLabel?.trim() || DEFAULT_FIRST_ASSESSMENT_TOTAL_LABEL,
+    secondAssessmentLabel:
+      tpl?.secondAssessmentLabel?.trim() || DEFAULT_SECOND_ASSESSMENT_LABEL,
+    quranFields: qFields,
+    deeniyaatFields: dFields,
+    attendanceLabel: tpl?.attendanceLabel?.trim() || DEFAULT_ATTENDANCE_LABEL,
+    attendanceMaxMarks:
+      Number.isFinite(tpl?.attendanceMaxMarks) && Number(tpl?.attendanceMaxMarks) > 0
+        ? round2(Number(tpl?.attendanceMaxMarks))
+        : 100,
+    updatedAt: tpl?.updatedAt || defaults.updatedAt,
+  };
+}
+
+/**
+ * Maps both historical (Adayegi/Rawanee/Lehja) and current (Adayigi/Rawani/Tajweed & Qawaid)
+ * field keys/labels cleanly onto the legacy Postgres 005 columns for backwards compatibility.
+ */
+export function matchLegacyBucketKind(
+  field: Pick<ExamFieldDefinition, 'id' | 'key' | 'label'>
+): 'adayegi' | 'rawanee' | 'lehja' | null {
+  const sig = `${field.id} ${field.key} ${field.label}`.toLowerCase();
+  if (sig.includes('adayeg') || sig.includes('adayig')) return 'adayegi';
+  if (sig.includes('rawan')) return 'rawanee';
+  if (sig.includes('lehja') || sig.includes('tajweed') || sig.includes('qawaid')) return 'lehja';
+  return null;
+}
+
+/**
+ * Resolves header & subtotal labels when displaying or exporting a saved exam result,
+ * preserving historical snapshot labels (e.g. Adayegi/Rawanee/Makharij/Lehja) while
+ * using the new Assessment labels for current & customized templates.
+ */
+export function resolveDisplayExamTemplate(
+  savedExam?: Pick<SavedExamResultRecord, 'fieldSchemaSnapshot'> | null,
+  activeTemplate?: SavedExamFieldTemplate | null
+): ResolvedExamFieldTemplate {
+  const snap = savedExam?.fieldSchemaSnapshot;
+  const resolved = resolveEffectiveExamTemplate(snap ?? activeTemplate);
+  const isLegacyRecordOrSnapshot =
+    Boolean(savedExam && !snap) ||
+    Boolean(
+      snap &&
+        !snap.firstAssessmentLabel &&
+        !snap.firstAssessmentTotalLabel &&
+        snap.quranFields?.some((f) => /rawanee|makharij|lehja/i.test(f.label))
+    );
+
+  if (isLegacyRecordOrSnapshot) {
+    return {
+      ...resolved,
+      firstAssessmentLabel: snap?.firstAssessmentLabel?.trim() || 'Quran & Qaida',
+      firstAssessmentTotalLabel: snap?.firstAssessmentTotalLabel?.trim() || 'Quran & Qaida Subtotal',
+      secondAssessmentLabel: snap?.secondAssessmentLabel?.trim() || 'Deeniyaat',
+    };
+  }
+  return resolved;
+}
+
+/**
+ * Extracts a single template field's obtained & max marks for a ComputedStudentResult row,
+ * supporting customScoresByFieldId snapshots, legacy buckets, and Subjects/Marks breakdowns.
+ */
+export function resolveTemplateFieldScore(
+  result: ComputedStudentResult,
+  field: ExamFieldDefinition,
+  deeniyaatFieldCount = 1
+): { obtained: number | null; maxMarks: number } {
+  const saved = result.savedExam;
+  const snapList =
+    field.group === 'quran'
+      ? saved?.fieldSchemaSnapshot?.quranFields
+      : saved?.fieldSchemaSnapshot?.deeniyaatFields;
+  const snapField = snapList?.find((sf) => sf.id === field.id);
+  const effectiveMax = snapField?.maxMarks ?? field.maxMarks;
+
+  if (saved?.customScoresByFieldId && Object.prototype.hasOwnProperty.call(saved.customScoresByFieldId, field.id)) {
+    const val = saved.customScoresByFieldId[field.id];
+    return {
+      obtained: val !== null && val !== undefined ? round2(Number(val) || 0) : null,
+      maxMarks: effectiveMax,
+    };
+  }
+
+  if (saved && !saved.fieldSchemaSnapshot) {
+    if (field.group === 'quran') {
+      const bucket = matchLegacyBucketKind(field);
+      if (bucket === 'adayegi') return { obtained: round2(saved.quranAdayegi ?? 0), maxMarks: 50 };
+      if (bucket === 'rawanee') return { obtained: round2(saved.quranRawanee ?? 0), maxMarks: 30 };
+      if (bucket === 'lehja') return { obtained: round2(saved.quranLehja ?? 0), maxMarks: 20 };
+    } else if (field.group === 'deeniyaat' && deeniyaatFieldCount === 1) {
+      return { obtained: round2(saved.deeniyaatObtained ?? 0), maxMarks: saved.deeniyaatMax || field.maxMarks };
+    }
+  }
+
+  const byBreakdown = result.exam.breakdown.find(
+    (b) =>
+      b.subjectId === field.id ||
+      b.subjectName.trim().toLowerCase() === field.label.trim().toLowerCase()
+  );
+  if (byBreakdown) {
+    return {
+      obtained: byBreakdown.obtainedMarks,
+      maxMarks: byBreakdown.maxMarks || field.maxMarks,
+    };
+  }
+
+  return { obtained: null, maxMarks: field.maxMarks };
+}
+
+/**
+ * Builds dynamic headers and rows for Class-wise Results CSV/PDF exports using
+ * the active customized assessment template.
+ */
+export function buildDynamicResultsTableExport(
+  results: readonly ComputedStudentResult[],
+  template?: SavedExamFieldTemplate | null,
+  feeStatusLabelFn: (status: string) => string = (s) => s,
+  ordinalFn: (n: number | null) => string = (n) => (n === null ? '' : String(n))
+): { headers: string[]; rows: (string | number)[][] } {
+  const tpl = resolveEffectiveExamTemplate(template);
+  const qMax = round2(tpl.quranFields.reduce((s, f) => s + (Number(f.maxMarks) || 0), 0));
+  const headers: string[] = [
+    'Roll',
+    'Student ID',
+    'Name',
+    'Father Name',
+    'Class',
+    ...tpl.quranFields.map((f) => `${tpl.firstAssessmentLabel} — ${f.label} (/${f.maxMarks})`),
+    `${tpl.firstAssessmentTotalLabel} (/${qMax})`,
+    ...tpl.deeniyaatFields.map((f) => `${tpl.secondAssessmentLabel} — ${f.label} (/${f.maxMarks})`),
+    `${tpl.attendanceLabel} (/${tpl.attendanceMaxMarks})`,
+    'Exam Total',
+    'Exam Max',
+    'Grand Total',
+    'Grand Max',
+    'Percentage',
+    'Grade',
+    'Fee Status',
+    'Eligibility',
+    'Official Rank',
+    'Result',
+  ];
+
+  const rows = results.map((r) => {
+    const qCells = tpl.quranFields.map((f) => {
+      const cell = resolveTemplateFieldScore(r, f, tpl.deeniyaatFields.length);
+      return cell.obtained !== null ? cell.obtained : '—';
+    });
+    const subtotalVal = r.savedExam
+      ? r.savedExam.quranObtained
+      : r.exam.breakdown.some((b) => b.groupId === 'quran')
+        ? round2(r.exam.breakdown.filter((b) => b.groupId === 'quran').reduce((s, b) => s + (b.obtainedMarks ?? 0), 0))
+        : '—';
+    const dCells = tpl.deeniyaatFields.map((f) => {
+      const cell = resolveTemplateFieldScore(r, f, tpl.deeniyaatFields.length);
+      return cell.obtained !== null ? cell.obtained : '—';
+    });
+
+    return [
+      r.student.rollNumber,
+      r.student.studentCode,
+      r.student.fullName,
+      r.student.fatherName,
+      r.className,
+      ...qCells,
+      subtotalVal,
+      ...dCells,
+      r.attendance.attendanceMarks,
+      r.exam.examObtained,
+      r.exam.examMaxMarks,
+      r.grandTotal,
+      r.grandMaxMarks,
+      `${r.percentage}%`,
+      r.grade,
+      feeStatusLabelFn(r.fee.status),
+      r.isRankingEligible ? 'Eligible' : 'Not Eligible',
+      r.officialRank !== null ? ordinalFn(r.officialRank) : '',
+      !r.isComplete ? 'Incomplete' : r.isPass ? 'Pass' : 'Fail',
+    ];
+  });
+
+  return { headers, rows };
+}
+
+/**
+ * Swaps adjacent items in an assessment group array and normalizes `order` indices.
+ */
+export function moveExamField(
+  fields: readonly ExamFieldDefinition[],
+  index: number,
+  direction: 'up' | 'down'
+): ExamFieldDefinition[] {
+  const nextIndex = direction === 'up' ? index - 1 : index + 1;
+  if (index < 0 || index >= fields.length || nextIndex < 0 || nextIndex >= fields.length) {
+    return fields.map((f, idx) => ({ ...f, order: idx }));
+  }
+  const copy = fields.map((f) => ({ ...f }));
+  const [moved] = copy.splice(index, 1);
+  copy.splice(nextIndex, 0, moved);
+  return copy.map((f, idx) => ({ ...f, order: idx }));
+}
 
 export function validateExamFieldTemplate(
   quranFields: ExamFieldDefinition[],
   deeniyaatFields: ExamFieldDefinition[],
-  attendanceMaxMarks: number
+  attendanceMaxMarks: number,
+  labels?: {
+    firstAssessmentLabel?: string;
+    firstAssessmentTotalLabel?: string;
+    secondAssessmentLabel?: string;
+    attendanceLabel?: string;
+  }
 ): { ok: boolean; errors: string[] } {
   const errors: string[] = [];
-  if (quranFields.length === 0) errors.push('Quran & Qaida must have at least one field.');
-  if (deeniyaatFields.length === 0) errors.push('Deeniyaat must have at least one field.');
+  const firstName =
+    labels?.firstAssessmentLabel !== undefined
+      ? labels.firstAssessmentLabel.trim()
+      : DEFAULT_FIRST_ASSESSMENT_LABEL;
+  const subtotalName =
+    labels?.firstAssessmentTotalLabel !== undefined
+      ? labels.firstAssessmentTotalLabel.trim()
+      : DEFAULT_FIRST_ASSESSMENT_TOTAL_LABEL;
+  const secondName =
+    labels?.secondAssessmentLabel !== undefined
+      ? labels.secondAssessmentLabel.trim()
+      : DEFAULT_SECOND_ASSESSMENT_LABEL;
+  const attName =
+    labels?.attendanceLabel !== undefined
+      ? labels.attendanceLabel.trim()
+      : DEFAULT_ATTENDANCE_LABEL;
+
+  if (labels) {
+    if (!firstName) errors.push('Group 1 assessment header label cannot be empty.');
+    if (!subtotalName) errors.push('Group 1 subtotal label cannot be empty.');
+    if (!secondName) errors.push('Group 2 assessment header label cannot be empty.');
+    if (!attName) errors.push('Attendance section label cannot be empty.');
+  }
+
+  const g1 = firstName || DEFAULT_FIRST_ASSESSMENT_LABEL;
+  const g2 = secondName || DEFAULT_SECOND_ASSESSMENT_LABEL;
+
+  if (quranFields.length === 0) errors.push(`${g1} must have at least one field.`);
+  if (deeniyaatFields.length === 0) errors.push(`${g2} must have at least one field.`);
   if (!Number.isFinite(attendanceMaxMarks) || attendanceMaxMarks <= 0) {
-    errors.push('Attendance max marks must be greater than 0.');
+    errors.push(`${attName || DEFAULT_ATTENDANCE_LABEL} max marks must be greater than 0.`);
   }
 
   const checkGroup = (groupName: string, fields: ExamFieldDefinition[]) => {
-    const labels = new Set<string>();
+    const seenLabels = new Set<string>();
     for (const f of fields) {
       const clean = f.label.trim().toLowerCase();
       if (!clean) errors.push(`${groupName}: field label cannot be empty.`);
-      else if (labels.has(clean)) errors.push(`${groupName}: duplicate field label "${f.label}".`);
-      labels.add(clean);
+      else if (seenLabels.has(clean)) errors.push(`${groupName}: duplicate field label "${f.label}".`);
+      seenLabels.add(clean);
       if (!Number.isFinite(f.maxMarks) || f.maxMarks <= 0) {
         errors.push(`${groupName} ("${f.label || 'Unnamed'}"): max marks must be greater than 0.`);
       }
     }
   };
 
-  checkGroup('Quran & Qaida', quranFields);
-  checkGroup('Deeniyaat', deeniyaatFields);
+  checkGroup(g1, quranFields);
+  checkGroup(g2, deeniyaatFields);
   return { ok: errors.length === 0, errors };
 }
 
@@ -809,7 +1093,11 @@ export function applySavedExamResultsToClassResults(params: {
             groupId: 'deeniyaat' as const,
             maxMarks: f.maxMarks,
             obtainedMarks:
-              val !== undefined && val !== null ? round2(Number(val) || 0) : deeniyaatObtained,
+              val !== undefined && val !== null
+                ? round2(Number(val) || 0)
+                : tplSnapshot.deeniyaatFields.length === 1
+                  ? deeniyaatObtained
+                  : null,
             isAbsent: false,
             remarks: lookupRemark(f.id, f.key, 'deeniyaat', f.label),
           };

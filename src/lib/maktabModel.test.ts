@@ -3,12 +3,14 @@ import {
   DEFAULT_DEENIYAAT_FIELDS,
   DEFAULT_QURAN_FIELDS,
   applySavedExamResultsToClassResults,
+  buildDynamicResultsTableExport,
   calculateCombinedExamTotals,
   calculateDynamicExamTotals,
   calculateMonthlyFinanceSummary,
   calculateMultiMonthAttendance,
   calculateStandardizedTotals,
   countSundaysInMonth,
+  createDefaultExamFieldTemplate,
   getClassDeleteGuard,
   getDaysInMonth,
   getNextMonthKey,
@@ -17,8 +19,12 @@ import {
   getStudentDeleteGuard,
   isClassArchived,
   isStudentWithoutSession,
+  matchLegacyBucketKind,
+  moveExamField,
   rankStandardizedExamResults,
   resolveAddStudentInitialClass,
+  resolveDisplayExamTemplate,
+  resolveEffectiveExamTemplate,
   resolveNextActiveSessionAfterDelete,
   resolveStudentExamRow,
   simulateMonthlyAutoDeduct,
@@ -187,42 +193,266 @@ describe('Multi-Month Attendance Calculator Incl. Sundays (007)', () => {
   });
 });
 
-describe('Customizable Exam Fields Engine (008)', () => {
-  it('defaults Quran fields to Adayegi(30) + Rawanee(25) + Makharij(25) + Lehja(20) = 100', () => {
-    const check = validateExamFieldTemplate(DEFAULT_QURAN_FIELDS, DEFAULT_DEENIYAAT_FIELDS, 100);
+describe('Customizable Exam Fields Engine (008 & Default Assessment Structure)', () => {
+  it('defaults First Assessment to Adayigi(50) + Rawani(30) + Tajweed & Qawaid(20) = 100 and Second Assessment to Deeniyat(100)', () => {
+    const def = createDefaultExamFieldTemplate();
+    expect(def.firstAssessmentLabel).toBe('First Assessment');
+    expect(def.firstAssessmentTotalLabel).toBe('1st Assess. Total');
+    expect(def.secondAssessmentLabel).toBe('Second Assessment');
+    expect(def.attendanceLabel).toBe('Attendance');
+    expect(def.attendanceMaxMarks).toBe(100);
+    expect(DEFAULT_QURAN_FIELDS.map((f) => [f.label, f.maxMarks])).toEqual([
+      ['Adayigi', 50],
+      ['Rawani', 30],
+      ['Tajweed & Qawaid', 20],
+    ]);
+    expect(DEFAULT_DEENIYAAT_FIELDS.map((f) => [f.label, f.maxMarks])).toEqual([
+      ['Deeniyat', 100],
+    ]);
+    const check = validateExamFieldTemplate(DEFAULT_QURAN_FIELDS, DEFAULT_DEENIYAAT_FIELDS, 100, {
+      firstAssessmentLabel: def.firstAssessmentLabel,
+      firstAssessmentTotalLabel: def.firstAssessmentTotalLabel,
+      secondAssessmentLabel: def.secondAssessmentLabel,
+      attendanceLabel: def.attendanceLabel,
+    });
     expect(check.ok).toBe(true);
     expect(DEFAULT_QURAN_FIELDS.reduce((s, f) => s + f.maxMarks, 0)).toBe(100);
   });
 
-  it('computes dynamic totals for custom out-of marks and flags out-of-range scores', () => {
+  it('computes dynamic totals with decimal max marks, renamed group headers, extra fields in both groups, and field reordering', () => {
+    const reorderedQuran = moveExamField(
+      [
+        ...DEFAULT_QURAN_FIELDS,
+        { id: 'qf-hifz', key: 'hifz', group: 'quran', label: 'Hifz Bonus', maxMarks: 12.5, order: 3 },
+      ],
+      3,
+      'up'
+    );
+    expect(reorderedQuran[2].label).toBe('Hifz Bonus');
+    expect(reorderedQuran[3].label).toBe('Tajweed & Qawaid');
+
     const customTotals = calculateDynamicExamTotals({
-      quranFields: DEFAULT_QURAN_FIELDS,
-      deeniyaatFields: [{ id: 'd1', key: 'fiqh', group: 'deeniyaat', label: 'Fiqh', maxMarks: 50, order: 1 }],
-      attendanceMaxMarks: 100,
+      quranFields: reorderedQuran,
+      deeniyaatFields: [
+        { id: 'df-deeniyaat', key: 'deeniyat', group: 'deeniyaat', label: 'Deeniyat', maxMarks: 80, order: 0 },
+        { id: 'df-fiqh', key: 'fiqh', group: 'deeniyaat', label: 'Fiqh Practical', maxMarks: 27.5, order: 1 },
+      ],
+      attendanceMaxMarks: 50,
       scoresByFieldId: {
-        'qf-adayegi': 25,
-        'qf-rawanee': 20,
-        'qf-makharij': 22,
+        'qf-adayegi': 45,
+        'qf-rawanee': 28,
+        'qf-hifz': 11.5,
         'qf-lehja': 18,
-        d1: 45,
+        'df-deeniyaat': 74,
+        'df-fiqh': 25.5,
       },
-      attendanceObtained: 70,
+      attendanceObtained: 44,
     });
     expect(customTotals.errors).toHaveLength(0);
-    expect(customTotals.quranObtained).toBe(85);
-    expect(customTotals.deeniyaatObtained).toBe(45);
-    expect(customTotals.grandObtained).toBe(200);
-    expect(customTotals.grandMax).toBe(250);
-    expect(customTotals.percentage).toBe(80);
+    expect(customTotals.quranObtained).toBe(102.5);
+    expect(customTotals.quranMax).toBe(112.5);
+    expect(customTotals.deeniyaatObtained).toBe(99.5);
+    expect(customTotals.deeniyaatMax).toBe(107.5);
+    expect(customTotals.grandObtained).toBe(246);
+    expect(customTotals.grandMax).toBe(270);
+    expect(customTotals.percentage).toBe(91.11);
 
     const invalid = calculateDynamicExamTotals({
       quranFields: DEFAULT_QURAN_FIELDS,
       deeniyaatFields: DEFAULT_DEENIYAAT_FIELDS,
       attendanceMaxMarks: 100,
-      scoresByFieldId: { 'qf-adayegi': 35 }, // max 30!
+      scoresByFieldId: { 'qf-adayegi': 55 }, // max 50!
       attendanceObtained: 80,
     });
-    expect(invalid.errors.some((e) => e.includes('Adayegi'))).toBe(true);
+    expect(invalid.errors.some((e) => e.includes('Adayigi'))).toBe(true);
+
+    // Validation blocks empty groups, empty headers, <= 0 marks, and duplicate labels
+    expect(
+      validateExamFieldTemplate([], DEFAULT_DEENIYAAT_FIELDS, 100, {
+        firstAssessmentLabel: 'Oral Check',
+        firstAssessmentTotalLabel: 'Oral Total',
+        secondAssessmentLabel: 'Written',
+        attendanceLabel: 'Attendance',
+      }).errors[0]
+    ).toContain('Oral Check must have at least one field');
+    expect(
+      validateExamFieldTemplate(DEFAULT_QURAN_FIELDS, [], 100, {
+        firstAssessmentLabel: 'Oral Check',
+        firstAssessmentTotalLabel: 'Oral Total',
+        secondAssessmentLabel: 'Written Test',
+        attendanceLabel: 'Attendance',
+      }).errors[0]
+    ).toContain('Written Test must have at least one field');
+    expect(
+      validateExamFieldTemplate(DEFAULT_QURAN_FIELDS, DEFAULT_DEENIYAAT_FIELDS, 100, {
+        firstAssessmentLabel: '   ',
+        firstAssessmentTotalLabel: 'Total',
+        secondAssessmentLabel: 'Written',
+        attendanceLabel: 'Att',
+      }).ok
+    ).toBe(false);
+  });
+
+  it('preserves historical 4-field (Adayegi 30, Rawanee 25, Makharij 25, Lehja 20) snapshots and exports dynamic CSV headers', () => {
+    const db = createInitialDatabase();
+    const session = db.sessions[0];
+    const student: Student = {
+      id: 'st-hist-snap',
+      maktabId: 'mkt-1',
+      studentCode: 'ASWJ-2026-0099',
+      rollNumber: '9',
+      fullName: 'Historian Student',
+      fatherName: 'Father Name',
+      classId: db.classes[0].id,
+      sessionId: session.id,
+      admissionDate: '2026-09-01',
+      quranProgress: '',
+      status: 'active',
+      createdAt: '',
+      updatedAt: '',
+    };
+    const historicalSnapshot = {
+      quranFields: [
+        { id: 'qf-adayegi', key: 'adayegi', group: 'quran' as const, label: 'Adayegi', maxMarks: 30, order: 1 },
+        { id: 'qf-rawanee', key: 'rawanee', group: 'quran' as const, label: 'Rawanee', maxMarks: 25, order: 2 },
+        { id: 'qf-makharij', key: 'makharij', group: 'quran' as const, label: 'Makharij', maxMarks: 25, order: 3 },
+        { id: 'qf-lehja', key: 'lehja', group: 'quran' as const, label: 'Lehja', maxMarks: 20, order: 4 },
+      ],
+      deeniyaatFields: [
+        { id: 'df-deeniyaat', key: 'deeniyaat', group: 'deeniyaat' as const, label: 'Deeniyaat', maxMarks: 100, order: 1 },
+      ],
+      attendanceLabel: 'Attendance',
+      attendanceMaxMarks: 100,
+      updatedAt: '2026-11-01T00:00:00Z',
+    };
+    const savedOldExam = {
+      id: 'er-hist-1',
+      sessionId: session.id,
+      classId: db.classes[0].id,
+      studentId: student.id,
+      examType: 'monthly' as const,
+      examDate: '2026-11-15',
+      examStatus: 'published' as const,
+      quranAdayegi: 28,
+      quranRawanee: 22,
+      quranLehja: 18,
+      quranObtained: 91,
+      quranMax: 100,
+      deeniyaatObtained: 88,
+      deeniyaatMax: 100,
+      attendanceObtained: 90,
+      attendanceMax: 100,
+      grandObtained: 269,
+      grandMax: 300,
+      percentage: 89.67,
+      customScoresByFieldId: {
+        'qf-adayegi': 28,
+        'qf-rawanee': 22,
+        'qf-makharij': 23,
+        'qf-lehja': 18,
+        'df-deeniyaat': 88,
+      },
+      fieldSchemaSnapshot: historicalSnapshot,
+      updatedAt: '2026-11-15T00:00:00Z',
+    };
+
+    const disp = resolveDisplayExamTemplate(savedOldExam, createDefaultExamFieldTemplate());
+    expect(disp.firstAssessmentLabel).toBe('Quran & Qaida');
+    expect(disp.firstAssessmentTotalLabel).toBe('Quran & Qaida Subtotal');
+    expect(disp.quranFields.map((f) => [f.label, f.maxMarks])).toEqual([
+      ['Adayegi', 30],
+      ['Rawanee', 25],
+      ['Makharij', 25],
+      ['Lehja', 20],
+    ]);
+
+    const [hydratedResult] = applySavedExamResultsToClassResults({
+      baseResults: [
+        {
+          student,
+          className: db.classes[0].name,
+          attendance: {
+            totalWorkingDays: 30,
+            totalPresentDays: 27,
+            totalAbsentDays: 3,
+            attendancePercentage: 90,
+            attendanceMarks: 90,
+            attendanceMaxMarks: 100,
+            enteredPeriodsCount: 1,
+            totalPeriodsCount: 1,
+            hasMissingEntries: false,
+            breakdown: [],
+          },
+          exam: {
+            examObtained: 0,
+            examMaxMarks: 200,
+            configuredExamMaxMarks: 200,
+            examPercentage: 0,
+            hasMaxMarksMismatch: false,
+            enteredSubjectsCount: 0,
+            totalSubjectsCount: 0,
+            hasMissingMarks: true,
+            breakdown: [],
+          },
+          fee: {
+            totalApplicableFee: 0,
+            totalPaid: 0,
+            totalWaived: 0,
+            outstandingFee: 0,
+            status: 'CLEARED',
+            paymentCount: 0,
+          },
+          grandTotal: 90,
+          grandMaxMarks: 300,
+          percentage: 30,
+          grade: 'F',
+          gradeRemarks: '',
+          isComplete: false,
+          isPass: false,
+          isRankingEligible: false,
+          ineligibilityReason: null,
+          officialRank: null,
+        },
+      ],
+      examResults: [savedOldExam],
+      session,
+      settings: db.settings,
+    });
+
+    expect(hydratedResult.exam.breakdown.map((b) => [b.subjectName, b.obtainedMarks, b.maxMarks])).toEqual([
+      ['Adayegi', 28, 30],
+      ['Rawanee', 22, 25],
+      ['Makharij', 23, 25],
+      ['Lehja', 18, 20],
+      ['Deeniyaat', 88, 100],
+    ]);
+
+    // Dynamic CSV export uses active customized template labels & extra columns cleanly
+    const customTpl = resolveEffectiveExamTemplate({
+      firstAssessmentLabel: 'Oral Check',
+      firstAssessmentTotalLabel: 'Oral Subtotal',
+      secondAssessmentLabel: 'Written Exam',
+      quranFields: DEFAULT_QURAN_FIELDS,
+      deeniyaatFields: [
+        { id: 'df-deeniyaat', key: 'deeniyat', group: 'deeniyaat', label: 'Deeniyat', maxMarks: 70, order: 0 },
+        { id: 'df-aqeedah', key: 'aqeedah', group: 'deeniyaat', label: 'Aqeedah', maxMarks: 30, order: 1 },
+      ],
+      attendanceLabel: 'Hazri',
+      attendanceMaxMarks: 100,
+      updatedAt: '2026-12-30T00:00:00Z',
+    });
+    const csv = buildDynamicResultsTableExport([hydratedResult], customTpl);
+    expect(csv.headers).toContain('Oral Check — Adayigi (/50)');
+    expect(csv.headers).toContain('Oral Check — Tajweed & Qawaid (/20)');
+    expect(csv.headers).toContain('Oral Subtotal (/100)');
+    expect(csv.headers).toContain('Written Exam — Deeniyat (/70)');
+    expect(csv.headers).toContain('Written Exam — Aqeedah (/30)');
+    expect(csv.headers).toContain('Hazri (/100)');
+
+    // Legacy bucket mapper handles both old and new field naming
+    expect(matchLegacyBucketKind(DEFAULT_QURAN_FIELDS[0])).toBe('adayegi');
+    expect(matchLegacyBucketKind(DEFAULT_QURAN_FIELDS[1])).toBe('rawanee');
+    expect(matchLegacyBucketKind(DEFAULT_QURAN_FIELDS[2])).toBe('lehja');
   });
 });
 

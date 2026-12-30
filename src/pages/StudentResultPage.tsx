@@ -8,6 +8,7 @@ import { downloadStudentResultPdf } from '@/lib/pdfExport';
 import {
   applySavedExamResultsToClassResults,
   formatExamBasisLabel,
+  resolveDisplayExamTemplate,
   resolveScopedResultRowBadge,
 } from '@/lib/maktabModel';
 import { getFeeDotMeta, resolveStudentMaktab } from '@/lib/studentDirectory';
@@ -184,6 +185,7 @@ export const StudentResultPage: React.FC = () => {
   }
 
   const savedExam = result.savedExam;
+  const displayTpl = resolveDisplayExamTemplate(savedExam, db.examFieldTemplate);
   const isDraftOrPending = savedExam && (savedExam.examStatus === 'draft' || savedExam.examStatus === 'pending');
   const feeWithheld = result.fee.status !== 'CLEARED' && result.fee.status !== 'WAIVED';
   const quranRows = result.exam.breakdown.filter((b) => b.groupId === 'quran');
@@ -254,7 +256,7 @@ export const StudentResultPage: React.FC = () => {
           </Link>
           <button
             type="button"
-            onClick={() => downloadStudentResultPdf(result, session, db.settings)}
+            onClick={() => downloadStudentResultPdf(result, session, db.settings, db.examFieldTemplate)}
             className="btn-gold px-3 py-1.5 text-xs"
           >
             <Download className="h-3.5 w-3.5" /> {t('common.downloadPdf')}
@@ -462,7 +464,9 @@ export const StudentResultPage: React.FC = () => {
                     {isLastQuranRow && (
                       <div className="p-3 bg-emerald-50/70 flex items-start justify-between gap-3">
                         <div className="min-w-0">
-                          <p className="text-xs font-extrabold text-[#0F1E36]">{t('exam.quranSubtotal')}</p>
+                          <p className="text-xs font-extrabold text-[#0F1E36]">
+                            {tTerm(displayTpl.firstAssessmentTotalLabel)}
+                          </p>
                           {quranSubtotalRemark && (
                             <p className="text-[11px] text-emerald-800/80 mt-0.5 break-words">{quranSubtotalRemark}</p>
                           )}
@@ -485,7 +489,7 @@ export const StudentResultPage: React.FC = () => {
               {/* Attendance Row (Mobile) */}
               <div className="p-3 bg-cream-50/60 flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="text-xs font-bold text-[#0F1E36]">{t('exam.attendance')}</p>
+                  <p className="text-xs font-bold text-[#0F1E36]">{tTerm(displayTpl.attendanceLabel)}</p>
                   {attendanceRemark && (
                     <p className="text-[11px] text-navy-500 mt-0.5 break-words">{attendanceRemark}</p>
                   )}
@@ -565,7 +569,7 @@ export const StudentResultPage: React.FC = () => {
                         </tr>
                         {isLastQuranRow && (
                           <tr className="bg-emerald-50/75 font-bold text-[#0F1E36]">
-                            <td className="px-4 py-2.5">{t('exam.quranSubtotal')}</td>
+                            <td className="px-4 py-2.5">{tTerm(displayTpl.firstAssessmentTotalLabel)}</td>
                             <td className="px-3 py-2.5 text-center ltr-num">
                               {formatNumber(quranSubtotalObtained)} / {quranSubtotalMax}
                             </td>
@@ -584,7 +588,7 @@ export const StudentResultPage: React.FC = () => {
                     );
                   })}
                   <tr className="bg-cream-50 font-semibold text-[#0F1E36]">
-                    <td className="px-4 py-2.5">{t('exam.attendance')}</td>
+                    <td className="px-4 py-2.5">{tTerm(displayTpl.attendanceLabel)}</td>
                     <td className="px-3 py-2.5 text-center ltr-num">
                       {formatNumber(result.attendance.attendanceMarks)} / {result.attendance.attendanceMaxMarks}
                     </td>
@@ -684,7 +688,7 @@ export const StudentResultPage: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => downloadStudentResultPdf(result, session, db.settings)}
+              onClick={() => downloadStudentResultPdf(result, session, db.settings, db.examFieldTemplate)}
               className="btn-gold py-2 text-xs"
             >
               <Download className="h-4 w-4" /> {t('common.downloadPdf')}

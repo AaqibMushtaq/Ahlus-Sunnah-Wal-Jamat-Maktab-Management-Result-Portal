@@ -18,6 +18,8 @@ import {
   setActiveAcademicSessionSupabase,
   uploadStudentPhotoToSupabase,
   upsertAttendanceRecordSupabase,
+  upsertExamFieldTemplateSupabase,
+  upsertSavedExamResultRecordSupabase,
   upsertStudentMarkSupabase,
   upsertStudentSupabase,
   validatePhotoFile,
@@ -688,5 +690,113 @@ describe('Supabase Write Mutations (Mocked)', () => {
     const cleanFallbackRes = await deleteStudentSupabase(studentUuid, fallbackDeleteClient, maktabUuid);
     expect(cleanFallbackRes.ok).toBe(true);
     expect(studentDeleteAttempts).toBe(2);
+  });
+
+  it('persists exam_field_templates with 018 group headers and falls back gracefully if 018 columns are pending', async () => {
+    const maktabUuid = '550e8400-e29b-41d4-a716-446655440000';
+    const upsertPayloads: Record<string, unknown>[] = [];
+    let attempt = 0;
+
+    const mockClient = {
+      from: vi.fn((table: string) => {
+        if (table !== 'exam_field_templates') return {};
+        return {
+          upsert: vi.fn(async (payload: Record<string, unknown>) => {
+            attempt += 1;
+            upsertPayloads.push(payload);
+            if (attempt === 1) {
+              return { error: { message: 'column "first_assessment_label" of relation "exam_field_templates" does not exist' } };
+            }
+            return { error: null };
+          }),
+        };
+      }),
+    } as unknown as SupabaseClient;
+
+    const res = await upsertExamFieldTemplateSupabase(
+      {
+        firstAssessmentLabel: 'Oral Eval',
+        firstAssessmentTotalLabel: 'Oral Subtotal',
+        secondAssessmentLabel: 'Written Test',
+        quranFields: [
+          { id: 'qf-adayegi', key: 'adayigi', group: 'quran', label: 'Adayigi', maxMarks: 50, order: 0 },
+          { id: 'qf-rawanee', key: 'rawani', group: 'quran', label: 'Rawani', maxMarks: 30, order: 1 },
+          { id: 'qf-lehja', key: 'tajweed_qawaid', group: 'quran', label: 'Tajweed & Qawaid', maxMarks: 20, order: 2 },
+        ],
+        deeniyaatFields: [
+          { id: 'df-deeniyaat', key: 'deeniyat', group: 'deeniyaat', label: 'Deeniyat', maxMarks: 100, order: 0 },
+        ],
+        attendanceLabel: 'Hazri',
+        attendanceMaxMarks: 100,
+        updatedAt: '2026-12-30T10:00:00Z',
+      },
+      maktabUuid,
+      mockClient
+    );
+
+    expect(res.ok).toBe(true);
+    expect(attempt).toBe(2);
+    expect(upsertPayloads[0].first_assessment_label).toBe('Oral Eval');
+    expect(upsertPayloads[0].first_assessment_total_label).toBe('Oral Subtotal');
+    expect(upsertPayloads[0].second_assessment_label).toBe('Written Test');
+    expect(upsertPayloads[1].first_assessment_label).toBeUndefined();
+    expect(upsertPayloads[1].attendance_label).toBe('Hazri');
+  });
+
+  it('safely clamps legacy 005 exam_results scalar columns while storing custom max totals > 100', async () => {
+    const maktabUuid = '550e8400-e29b-41d4-a716-446655440000';
+    const examUuid = '660e8400-e29b-41d4-a716-446655440001';
+    const studentUuid = '770e8400-e29b-41d4-a716-446655440002';
+    const classUuid = '880e8400-e29b-41d4-a716-446655440003';
+    const sessionUuid = '990e8400-e29b-41d4-a716-446655440004';
+    const payloads: Record<string, unknown>[] = [];
+
+    const client = {
+      from: vi.fn(() => ({
+        upsert: vi.fn(async (payload: Record<string, unknown>) => {
+          payloads.push(payload);
+          return { error: null };
+        }),
+      })),
+    } as unknown as SupabaseClient;
+
+    const saveRes = await upsertSavedExamResultRecordSupabase(
+      {
+        id: 'er-custom-big',
+        sessionId: sessionUuid,
+        classId: classUuid,
+        studentId: studentUuid,
+        examType: 'yearly',
+        examDate: '2026-12-30',
+        examStatus: 'published',
+        quranAdayegi: 75,
+        quranRawanee: 45,
+        quranLehja: 30,
+        quranObtained: 140,
+        quranMax: 150,
+        deeniyaatObtained: 115,
+        deeniyaatMax: 120,
+        attendanceObtained: 108,
+        attendanceMax: 120,
+        grandObtained: 363,
+        grandMax: 390,
+        percentage: 93.08,
+        updatedAt: '2026-12-30T10:00:00Z',
+      },
+      maktabUuid,
+      client,
+      examUuid
+    );
+
+    expect(saveRes.ok).toBe(true);
+    expect(Number(payloads[0].quran_adayegi)).toBeLessThanOrEqual(50);
+    expect(Number(payloads[0].quran_rawanee)).toBeLessThanOrEqual(30);
+    expect(Number(payloads[0].quran_lehja)).toBeLessThanOrEqual(20);
+    expect(Number(payloads[0].deeniyaat_marks)).toBeLessThanOrEqual(100);
+    expect(Number(payloads[0].attendance_marks)).toBeLessThanOrEqual(100);
+    expect(payloads[0].custom_quran_total).toBe(140);
+    expect(payloads[0].custom_deeniyaat_total).toBe(115);
+    expect(payloads[0].custom_grand_total).toBe(363);
+    expect(payloads[0].overall_max_total).toBe(390);
   });
 });

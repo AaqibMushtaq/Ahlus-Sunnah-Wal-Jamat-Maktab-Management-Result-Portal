@@ -74,6 +74,47 @@ describe('examEntry 0-100 validation and /300 computation', () => {
     const invalid = computeQuickExamTotals({ quran: '105', deeniyaat: '90', attendance: '80' });
     expect(invalid.ok).toBe(false);
     expect(invalid.errors[0]).toContain('between 0 and 100');
+
+    // Supports customized group totals > 100 cleanly while keeping legacy buckets 005-safe
+    const customTpl = {
+      firstAssessmentLabel: 'Oral Evaluation',
+      firstAssessmentTotalLabel: 'Oral Total',
+      secondAssessmentLabel: 'Written Exam',
+      quranFields: [
+        { id: 'qf-adayegi', key: 'adayigi', group: 'quran' as const, label: 'Adayigi', maxMarks: 70, order: 0 },
+        { id: 'qf-rawanee', key: 'rawani', group: 'quran' as const, label: 'Rawani', maxMarks: 50, order: 1 },
+      ],
+      deeniyaatFields: [
+        { id: 'df-deeniyaat', key: 'deeniyat', group: 'deeniyaat' as const, label: 'Deeniyat', maxMarks: 150, order: 0 },
+      ],
+      attendanceLabel: 'Hazri',
+      attendanceMaxMarks: 50,
+      updatedAt: '2026-12-30T00:00:00Z',
+    };
+    const customCalc = computeQuickExamTotals(
+      { quran: '110', deeniyaat: '140', attendance: '45' },
+      customTpl
+    );
+    expect(customCalc.ok).toBe(true);
+    expect(customCalc.grandObtained).toBe(295);
+    expect(customCalc.grandMax).toBe(320);
+
+    const builtCustom = buildSavedExamResultFromQuickEntry({
+      student: makeStudent(),
+      examType: 'yearly',
+      quranObtained: customCalc.quranObtained,
+      deeniyaatObtained: customCalc.deeniyaatObtained,
+      attendanceObtained: customCalc.attendanceObtained,
+      template: customTpl,
+    });
+    expect(builtCustom.quranMax).toBe(120);
+    expect(builtCustom.deeniyaatMax).toBe(150);
+    expect(builtCustom.attendanceMax).toBe(50);
+    expect(builtCustom.grandMax).toBe(320);
+    expect(builtCustom.quranAdayegi).toBeLessThanOrEqual(50);
+    expect(builtCustom.quranRawanee).toBeLessThanOrEqual(30);
+    expect(builtCustom.quranLehja).toBeLessThanOrEqual(20);
+    expect(builtCustom.fieldSchemaSnapshot?.firstAssessmentLabel).toBe('Oral Evaluation');
   });
 
   it('splits aggregate 0..100 Quran mark into Postgres 005 CHECK-safe buckets', () => {

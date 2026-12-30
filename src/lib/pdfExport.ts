@@ -5,16 +5,23 @@ import type {
   ApplicationSettings,
   ComputedStudentResult,
   FeePayment,
+  SavedExamFieldTemplate,
   Student,
 } from '@/types/database';
-import { formatExamBasisLabel, resolveScopedResultRowBadge } from '@/lib/maktabModel';
+import {
+  buildDynamicResultsTableExport,
+  formatExamBasisLabel,
+  resolveDisplayExamTemplate,
+  resolveScopedResultRowBadge,
+} from '@/lib/maktabModel';
 import { UMBRELLA_NAME } from '@/lib/seedData';
 import { formatDate, getFeeStatusLabel, ordinalSuffix } from '@/lib/utils';
 
 export function downloadStudentResultPdf(
   result: ComputedStudentResult,
   session: AcademicSession,
-  settings: ApplicationSettings
+  settings: ApplicationSettings,
+  activeTemplate?: SavedExamFieldTemplate
 ): void {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
@@ -123,6 +130,7 @@ export function downloadStudentResultPdf(
   doc.setFontSize(11);
   doc.text('Examination Marks', 14, currentY);
 
+  const displayTpl = resolveDisplayExamTemplate(result.savedExam, activeTemplate);
   const quranRows = result.exam.breakdown.filter((b) => b.groupId === 'quran');
   const hasMultipleQuranRows = quranRows.length > 1;
   const quranSubObt = quranRows.reduce((s, r) => s + (r.obtainedMarks ?? 0), 0);
@@ -135,7 +143,7 @@ export function downloadStudentResultPdf(
       ? hasMultipleQuranRows
         ? 'quran_component'
         : 'quran_subtotal'
-      : s.groupId === 'deeniyaat' || s.subjectName.toLowerCase().includes('deeniyaat')
+      : s.groupId === 'deeniyaat' || s.subjectName.toLowerCase().includes('deen')
         ? 'deeniyaat'
         : 'other_subject';
     const badge = resolveScopedResultRowBadge({
@@ -174,7 +182,7 @@ export function downloadStudentResultPdf(
         passingPercentage: session.passingPercentage,
       });
       examRowsBody.push([
-        'Quran & Qaida Subtotal',
+        displayTpl.firstAssessmentTotalLabel,
         `${quranSubObt.toFixed(2)} / ${quranSubMax}`,
         quranSubMax > 0 ? `${((quranSubObt / quranSubMax) * 100).toFixed(2)}%` : '—',
         subBadge.statusKey === 'passed' ? 'Passed' : 'Failed',
@@ -184,7 +192,7 @@ export function downloadStudentResultPdf(
   });
 
   examRowsBody.push([
-    'Attendance',
+    displayTpl.attendanceLabel,
     `${result.attendance.attendanceMarks.toFixed(2)} / ${result.attendance.attendanceMaxMarks}`,
     `${result.attendance.attendancePercentage.toFixed(2)}%`,
     '—',
@@ -278,7 +286,8 @@ export function downloadClassResultsPdf(
   sessionName: string,
   results: ComputedStudentResult[],
   settings: ApplicationSettings,
-  title: string = 'Class Result Sheet'
+  title: string = 'Class Result Sheet',
+  activeTemplate?: SavedExamFieldTemplate
 ): void {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
@@ -294,26 +303,36 @@ export function downloadClassResultsPdf(
   doc.setTextColor(223, 176, 59);
   doc.text(`${className}  •  Session: ${sessionName}`, pageWidth / 2, 18, { align: 'center' });
 
+  const exported = buildDynamicResultsTableExport(
+    results,
+    activeTemplate,
+    (status) => getFeeStatusLabel(status as Parameters<typeof getFeeStatusLabel>[0]),
+    ordinalSuffix
+  );
+  // Drop Student ID, Father Name, Exam Max, Grand Max columns in compact landscape PDF table
+  const skipIndices = new Set([1, 3, exported.headers.indexOf('Exam Max'), exported.headers.indexOf('Grand Max')]);
+  const pdfHead = exported.headers.filter((_, idx) => !skipIndices.has(idx));
+  const examTotalIdx = exported.headers.indexOf('Exam Total');
+  const grandTotalIdx = exported.headers.indexOf('Grand Total');
+  const pdfBody = results.map((r, rIdx) => {
+    const rawRow = exported.rows[rIdx];
+    return rawRow
+      .map((val, cIdx) => {
+        if (cIdx === examTotalIdx) return `${r.exam.examObtained}/${r.exam.examMaxMarks}`;
+        if (cIdx === grandTotalIdx) return `${r.grandTotal.toFixed(2)}/${r.grandMaxMarks}`;
+        return String(val ?? '—');
+      })
+      .filter((_, cIdx) => !skipIndices.has(cIdx));
+  });
+
   autoTable(doc, {
     startY: 30,
-    head: [['Roll', 'Student Name', 'Class', 'Exam Marks', 'Attendance', 'Grand Total', '%', 'Grade', 'Fee Status', 'Eligibility', 'Rank']],
-    body: results.map((r) => [
-      r.student.rollNumber,
-      r.student.fullName,
-      r.className,
-      `${r.exam.examObtained}/${r.exam.examMaxMarks}`,
-      `${r.attendance.attendanceMarks.toFixed(2)}/${r.attendance.attendanceMaxMarks}`,
-      `${r.grandTotal.toFixed(2)}/${r.grandMaxMarks}`,
-      `${r.percentage.toFixed(2)}%`,
-      r.grade,
-      getFeeStatusLabel(r.fee.status),
-      r.isRankingEligible ? 'Eligible' : 'Ineligible',
-      r.isRankingEligible ? ordinalSuffix(r.officialRank) : '—',
-    ]),
+    head: [pdfHead],
+    body: pdfBody,
     theme: 'grid',
-    headStyles: { fillColor: [11, 30, 51], textColor: 255, fontSize: 8.5 },
-    bodyStyles: { fontSize: 8.5, textColor: [11, 30, 51] },
-    margin: { left: 10, right: 10 },
+    headStyles: { fillColor: [11, 30, 51], textColor: 255, fontSize: 7.5 },
+    bodyStyles: { fontSize: 7.5, textColor: [11, 30, 51] },
+    margin: { left: 8, right: 8 },
   });
 
   doc.save(`${className.replace(/\s+/g, '_')}_${title.replace(/\s+/g, '_')}.pdf`);

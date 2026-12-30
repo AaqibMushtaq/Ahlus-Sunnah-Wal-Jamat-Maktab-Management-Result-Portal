@@ -627,11 +627,18 @@ export async function loadPortalDatabaseFromSupabase(
         r.custom_quran_total ?? r.quran_total ?? Math.round((qAdayegi + qRawanee + qLehja) * 100) / 100
       );
       const dObtained = Number(r.custom_deeniyaat_total ?? r.deeniyaat_marks ?? 0);
-      const aObtained = Number(r.attendance_marks ?? 0);
       const grandMax = Number(r.overall_max_total ?? qMax + dMax + aMax) || 300;
+      const hasUncappedGrand =
+        r.custom_grand_total !== null && r.custom_grand_total !== undefined;
       const grandObtained = Number(
-        r.custom_grand_total ?? r.grand_total ?? Math.round((qObtained + dObtained + aObtained) * 100) / 100
+        r.custom_grand_total ??
+          r.grand_total ??
+          Math.round((qObtained + dObtained + Number(r.attendance_marks ?? 0)) * 100) / 100
       );
+      const aObtained =
+        aMax > 100 && hasUncappedGrand
+          ? Math.max(0, Math.round((grandObtained - qObtained - dObtained) * 100) / 100)
+          : Number(r.attendance_marks ?? 0);
       const percentage =
         grandMax > 0 ? Math.round((grandObtained / grandMax) * 10000) / 100 : 0;
 
@@ -740,6 +747,21 @@ export async function loadPortalDatabaseFromSupabase(
   const tplRow = (examTemplatesRes.data ?? [])[0] as Record<string, unknown> | undefined;
   const examFieldTemplate: SavedExamFieldTemplate | undefined = tplRow
     ? {
+        firstAssessmentLabel:
+          typeof tplRow.first_assessment_label === 'string' &&
+          tplRow.first_assessment_label.trim()
+            ? tplRow.first_assessment_label.trim()
+            : undefined,
+        firstAssessmentTotalLabel:
+          typeof tplRow.first_assessment_total_label === 'string' &&
+          tplRow.first_assessment_total_label.trim()
+            ? tplRow.first_assessment_total_label.trim()
+            : undefined,
+        secondAssessmentLabel:
+          typeof tplRow.second_assessment_label === 'string' &&
+          tplRow.second_assessment_label.trim()
+            ? tplRow.second_assessment_label.trim()
+            : undefined,
         quranFields: Array.isArray(tplRow.quran_fields)
           ? (tplRow.quran_fields as SavedExamFieldTemplate['quranFields'])
           : [],
@@ -2154,17 +2176,38 @@ export async function upsertExamFieldTemplateSupabase(
   if (!maktabId || !isValidUuid(maktabId)) {
     return { ok: false, error: 'Select a specific Maktab before saving custom exam fields.' };
   }
-  const { error } = await client.from('exam_field_templates').upsert(
-    {
-      maktab_id: maktabId,
-      scope_key: 'default',
-      quran_fields: template.quranFields,
-      deeniyaat_fields: template.deeniyaatFields,
-      attendance_label: template.attendanceLabel,
-      attendance_max_marks: template.attendanceMaxMarks,
-    },
-    { onConflict: 'maktab_id,scope_key' }
-  );
+  const basePayload = {
+    maktab_id: maktabId,
+    scope_key: 'default',
+    quran_fields: template.quranFields,
+    deeniyaat_fields: template.deeniyaatFields,
+    attendance_label: template.attendanceLabel,
+    attendance_max_marks: template.attendanceMaxMarks,
+  };
+  const extendedPayload = {
+    ...basePayload,
+    first_assessment_label: template.firstAssessmentLabel || 'First Assessment',
+    first_assessment_total_label: template.firstAssessmentTotalLabel || '1st Assess. Total',
+    second_assessment_label: template.secondAssessmentLabel || 'Second Assessment',
+  };
+
+  let { error } = await client
+    .from('exam_field_templates')
+    .upsert(extendedPayload, { onConflict: 'maktab_id,scope_key' });
+
+  // Tolerant fallback if migration 018 group-label columns are not yet applied in SQL Editor
+  if (
+    error &&
+    /first_assessment_label|first_assessment_total_label|second_assessment_label/i.test(
+      error.message
+    )
+  ) {
+    const retry = await client
+      .from('exam_field_templates')
+      .upsert(basePayload, { onConflict: 'maktab_id,scope_key' });
+    error = retry.error;
+  }
+
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 

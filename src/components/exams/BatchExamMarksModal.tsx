@@ -10,13 +10,18 @@ import {
   validateAndBuildBatchExamRecords,
   type BatchExamDraftInput,
 } from '@/lib/examEntry';
-import { isClassArchived, sortClassesNaturally, type ExamType } from '@/lib/maktabModel';
+import {
+  isClassArchived,
+  resolveEffectiveExamTemplate,
+  sortClassesNaturally,
+  type ExamType,
+} from '@/lib/maktabModel';
 import {
   getMaktabBadgeMeta,
   resolveEffectiveMaktabFilter,
   resolveStudentMaktab,
 } from '@/lib/studentDirectory';
-import { cn, formatNumber } from '@/lib/utils';
+import { cn, formatCompactMark, formatNumber } from '@/lib/utils';
 
 interface BatchExamMarksModalProps {
   open: boolean;
@@ -40,7 +45,31 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
     activeMaktab,
     batchUpsertExamResults,
   } = usePortal();
-  const { t } = useLanguage();
+  const { t, tTerm } = useLanguage();
+
+  const activeTemplate = useMemo(
+    () => resolveEffectiveExamTemplate(db.examFieldTemplate),
+    [db.examFieldTemplate]
+  );
+  const qMax = useMemo(
+    () =>
+      Math.round(
+        activeTemplate.quranFields.reduce((s, f) => s + (Number(f.maxMarks) || 0), 0) * 100
+      ) / 100 || 100,
+    [activeTemplate]
+  );
+  const dMax = useMemo(
+    () =>
+      Math.round(
+        activeTemplate.deeniyaatFields.reduce((s, f) => s + (Number(f.maxMarks) || 0), 0) * 100
+      ) / 100 || 100,
+    [activeTemplate]
+  );
+  const aMax = useMemo(
+    () => Math.round((Number(activeTemplate.attendanceMaxMarks) || 100) * 100) / 100,
+    [activeTemplate]
+  );
+  const grandMax = useMemo(() => Math.round((qMax + dMax + aMax) * 100) / 100, [qMax, dMax, aMax]);
 
   const maktabs = useMemo(() => db.maktabs ?? [], [db.maktabs]);
   const activeClasses = useMemo(
@@ -201,7 +230,7 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
       existingExams: db.examResults ?? [],
       examType,
       examStatus: 'published',
-      template: db.examFieldTemplate,
+      template: activeTemplate,
     });
 
     if (!validation.ok) {
@@ -228,7 +257,7 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
       open={open}
       onClose={onClose}
       title="Add Exam Marks for All Students"
-      subtitle="Enter 0–100 marks for active students cleanly. Total /300 recalculates live and syncs across Results & Merit List."
+      subtitle={`Enter section marks (${tTerm(activeTemplate.firstAssessmentLabel)} 0–${formatCompactMark(qMax)}, ${tTerm(activeTemplate.secondAssessmentLabel)} 0–${formatCompactMark(dMax)}, ${tTerm(activeTemplate.attendanceLabel)} 0–${formatCompactMark(aMax)}). Total /${formatCompactMark(grandMax)} recalculates live and syncs across Results & Merit List.`}
       size="xl"
     >
       <form onSubmit={handleSaveAll} className="space-y-4">
@@ -336,11 +365,14 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
                   draft.deeniyaat.trim() !== '' ||
                   draft.attendance.trim() !== '';
                 const calc = touched
-                  ? computeQuickExamTotals({
-                      quran: draft.quran,
-                      deeniyaat: draft.deeniyaat,
-                      attendance: draft.attendance,
-                    })
+                  ? computeQuickExamTotals(
+                      {
+                        quran: draft.quran,
+                        deeniyaat: draft.deeniyaat,
+                        attendance: draft.attendance,
+                      },
+                      activeTemplate
+                    )
                   : null;
                 const studentMaktab = resolveStudentMaktab(s, maktabs, activeMaktab, assignedMaktabId);
                 const maktabMeta = getMaktabBadgeMeta(studentMaktab, 'Current');
@@ -364,55 +396,57 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
                           </Badge>
                         </div>
                       </div>
-                      <Badge variant={calc?.ok ? 'green' : rowErr ? 'red' : 'slate'}>
-                        {calc?.ok ? `${formatNumber(calc.grandObtained)} / 300` : '— / 300'}
+                      <Badge variant={calc?.ok ? 'green' : rowErr ? 'red' : 'slate'} className="ltr-num">
+                        {calc?.ok
+                          ? `${formatNumber(calc.grandObtained)} / ${formatCompactMark(grandMax)}`
+                          : `— / ${formatCompactMark(grandMax)}`}
                       </Badge>
                     </div>
 
                     <div className="grid grid-cols-3 gap-2">
                       <div>
-                        <label className="block text-[10px] font-bold uppercase text-navy-500 mb-1">
-                          Quran /100
+                        <label className="block text-[10px] font-bold uppercase text-navy-500 mb-1 truncate">
+                          {tTerm(activeTemplate.firstAssessmentLabel)} /{formatCompactMark(qMax)}
                         </label>
                         <input
                           type="number"
                           min={0}
-                          max={100}
-                          step="0.01"
+                          max={qMax}
+                          step="any"
                           value={draft.quran}
                           onChange={(e) => updateCell(s.id, 'quran', e.target.value)}
-                          placeholder="0–100"
-                          className="input px-2 py-1.5 text-center text-xs font-bold"
+                          placeholder={`0–${formatCompactMark(qMax)}`}
+                          className="input px-2 py-1.5 text-center text-xs font-bold ltr-num"
                         />
                       </div>
                       <div>
-                        <label className="block text-[10px] font-bold uppercase text-navy-500 mb-1">
-                          Deen /100
+                        <label className="block text-[10px] font-bold uppercase text-navy-500 mb-1 truncate">
+                          {tTerm(activeTemplate.secondAssessmentLabel)} /{formatCompactMark(dMax)}
                         </label>
                         <input
                           type="number"
                           min={0}
-                          max={100}
-                          step="0.01"
+                          max={dMax}
+                          step="any"
                           value={draft.deeniyaat}
                           onChange={(e) => updateCell(s.id, 'deeniyaat', e.target.value)}
-                          placeholder="0–100"
-                          className="input px-2 py-1.5 text-center text-xs font-bold"
+                          placeholder={`0–${formatCompactMark(dMax)}`}
+                          className="input px-2 py-1.5 text-center text-xs font-bold ltr-num"
                         />
                       </div>
                       <div>
-                        <label className="block text-[10px] font-bold uppercase text-navy-500 mb-1">
-                          Attend /100
+                        <label className="block text-[10px] font-bold uppercase text-navy-500 mb-1 truncate">
+                          {tTerm(activeTemplate.attendanceLabel)} /{formatCompactMark(aMax)}
                         </label>
                         <input
                           type="number"
                           min={0}
-                          max={100}
-                          step="0.01"
+                          max={aMax}
+                          step="any"
                           value={draft.attendance}
                           onChange={(e) => updateCell(s.id, 'attendance', e.target.value)}
-                          placeholder="0–100"
-                          className="input px-2 py-1.5 text-center text-xs font-bold"
+                          placeholder={`0–${formatCompactMark(aMax)}`}
+                          className="input px-2 py-1.5 text-center text-xs font-bold ltr-num"
                         />
                       </div>
                     </div>
@@ -429,10 +463,18 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
                   <thead className="sticky top-0 z-10 bg-[#0F1E36] text-cream-100 uppercase">
                     <tr>
                       <th className="px-3 py-2.5 text-left">Student</th>
-                      <th className="px-3 py-2.5 text-center w-28">Quran /100</th>
-                      <th className="px-3 py-2.5 text-center w-28">Deeniyaat /100</th>
-                      <th className="px-3 py-2.5 text-center w-28">Attendance /100</th>
-                      <th className="px-3 py-2.5 text-center w-32">Total /300</th>
+                      <th className="px-3 py-2.5 text-center w-36">
+                        {tTerm(activeTemplate.firstAssessmentLabel)} /{formatCompactMark(qMax)}
+                      </th>
+                      <th className="px-3 py-2.5 text-center w-36">
+                        {tTerm(activeTemplate.secondAssessmentLabel)} /{formatCompactMark(dMax)}
+                      </th>
+                      <th className="px-3 py-2.5 text-center w-32">
+                        {tTerm(activeTemplate.attendanceLabel)} /{formatCompactMark(aMax)}
+                      </th>
+                      <th className="px-3 py-2.5 text-center w-32">
+                        Total /{formatCompactMark(grandMax)}
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-cream-200 bg-white">
@@ -444,11 +486,14 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
                         draft.deeniyaat.trim() !== '' ||
                         draft.attendance.trim() !== '';
                       const calc = touched
-                        ? computeQuickExamTotals({
-                            quran: draft.quran,
-                            deeniyaat: draft.deeniyaat,
-                            attendance: draft.attendance,
-                          })
+                        ? computeQuickExamTotals(
+                            {
+                              quran: draft.quran,
+                              deeniyaat: draft.deeniyaat,
+                              attendance: draft.attendance,
+                            },
+                            activeTemplate
+                          )
                         : null;
                       const studentMaktab = resolveStudentMaktab(s, maktabs, activeMaktab, assignedMaktabId);
                       const maktabMeta = getMaktabBadgeMeta(studentMaktab, 'Current');
@@ -479,14 +524,14 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
                             <input
                               type="number"
                               min={0}
-                              max={100}
-                              step="0.01"
-                              aria-label={`${s.fullName} Quran marks`}
+                              max={qMax}
+                              step="any"
+                              aria-label={`${s.fullName} ${activeTemplate.firstAssessmentLabel} marks`}
                               value={draft.quran}
                               onChange={(e) => updateCell(s.id, 'quran', e.target.value)}
-                              placeholder="0–100"
+                              placeholder={`0–${formatCompactMark(qMax)}`}
                               className={cn(
-                                'input px-2 py-1.5 text-center font-bold',
+                                'input px-2 py-1.5 text-center font-bold ltr-num',
                                 rowErr ? 'border-red-400 focus:border-red-500' : ''
                               )}
                             />
@@ -495,14 +540,14 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
                             <input
                               type="number"
                               min={0}
-                              max={100}
-                              step="0.01"
-                              aria-label={`${s.fullName} Deeniyaat marks`}
+                              max={dMax}
+                              step="any"
+                              aria-label={`${s.fullName} ${activeTemplate.secondAssessmentLabel} marks`}
                               value={draft.deeniyaat}
                               onChange={(e) => updateCell(s.id, 'deeniyaat', e.target.value)}
-                              placeholder="0–100"
+                              placeholder={`0–${formatCompactMark(dMax)}`}
                               className={cn(
-                                'input px-2 py-1.5 text-center font-bold',
+                                'input px-2 py-1.5 text-center font-bold ltr-num',
                                 rowErr ? 'border-red-400 focus:border-red-500' : ''
                               )}
                             />
@@ -511,14 +556,14 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
                             <input
                               type="number"
                               min={0}
-                              max={100}
-                              step="0.01"
-                              aria-label={`${s.fullName} Attendance marks`}
+                              max={aMax}
+                              step="any"
+                              aria-label={`${s.fullName} ${activeTemplate.attendanceLabel} marks`}
                               value={draft.attendance}
                               onChange={(e) => updateCell(s.id, 'attendance', e.target.value)}
-                              placeholder="0–100"
+                              placeholder={`0–${formatCompactMark(aMax)}`}
                               className={cn(
-                                'input px-2 py-1.5 text-center font-bold',
+                                'input px-2 py-1.5 text-center font-bold ltr-num',
                                 rowErr ? 'border-red-400 focus:border-red-500' : ''
                               )}
                             />
@@ -526,15 +571,15 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
                           <td className="px-3 py-2 text-center whitespace-nowrap">
                             {calc ? (
                               calc.ok ? (
-                                <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1 font-extrabold text-emerald-800">
+                                <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1 font-extrabold text-emerald-800 ltr-num">
                                   <CheckCircle2 className="h-3.5 w-3.5" />
-                                  {formatNumber(calc.grandObtained)} / 300
+                                  {formatNumber(calc.grandObtained)} / {formatCompactMark(grandMax)}
                                 </span>
                               ) : (
                                 <Badge variant="red">Invalid</Badge>
                               )
                             ) : (
-                              <span className="text-navy-400 font-semibold">— / 300</span>
+                              <span className="text-navy-400 font-semibold ltr-num">— / {formatCompactMark(grandMax)}</span>
                             )}
                           </td>
                         </tr>

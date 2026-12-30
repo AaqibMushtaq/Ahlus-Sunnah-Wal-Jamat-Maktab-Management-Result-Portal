@@ -1,5 +1,9 @@
 import { isActiveRosterStudent } from '@/lib/calculations';
-import { DEFAULT_DEENIYAAT_FIELDS, DEFAULT_QURAN_FIELDS, type ExamStatus, type ExamType } from '@/lib/maktabModel';
+import {
+  resolveEffectiveExamTemplate,
+  type ExamStatus,
+  type ExamType,
+} from '@/lib/maktabModel';
 import { resolveEffectiveMaktabFilter, resolveStudentMaktab } from '@/lib/studentDirectory';
 import { generateId } from '@/lib/utils';
 import type {
@@ -21,23 +25,35 @@ export interface MarkValidationResult {
 }
 
 /**
+ * Validates a numeric exam or attendance mark in range `0 .. maxMarks`.
+ */
+export function validateMarkInRange(
+  raw: string | number,
+  fieldLabel: string,
+  maxMarks = 100
+): MarkValidationResult {
+  const ceiling = Number.isFinite(maxMarks) && maxMarks > 0 ? round2(maxMarks) : 100;
+  if (typeof raw === 'string' && raw.trim() === '') {
+    return { ok: false, value: 0, error: `${fieldLabel} marks are required (0–${ceiling}).` };
+  }
+  const num = typeof raw === 'number' ? raw : Number(raw.trim());
+  if (!Number.isFinite(num)) {
+    return { ok: false, value: 0, error: `${fieldLabel} must be a valid number.` };
+  }
+  if (num < 0 || num > ceiling) {
+    return { ok: false, value: 0, error: `${fieldLabel} must be between 0 and ${ceiling}.` };
+  }
+  return { ok: true, value: round2(num) };
+}
+
+/**
  * Validates a numeric exam or attendance mark on the 0–100 scale.
  */
 export function validateHundredScaleMark(
   raw: string | number,
   fieldLabel: string
 ): MarkValidationResult {
-  if (typeof raw === 'string' && raw.trim() === '') {
-    return { ok: false, value: 0, error: `${fieldLabel} marks are required (0–100).` };
-  }
-  const num = typeof raw === 'number' ? raw : Number(raw.trim());
-  if (!Number.isFinite(num)) {
-    return { ok: false, value: 0, error: `${fieldLabel} must be a valid number.` };
-  }
-  if (num < 0 || num > 100) {
-    return { ok: false, value: 0, error: `${fieldLabel} must be between 0 and 100.` };
-  }
-  return { ok: true, value: round2(num) };
+  return validateMarkInRange(raw, fieldLabel, 100);
 }
 
 /**
@@ -87,8 +103,9 @@ export function mapSimpleMarksToCustomScores(
   deeniyaatObtained: number,
   template?: SavedExamFieldTemplate
 ): Record<string, number> {
-  const qFields = template?.quranFields?.length ? template.quranFields : DEFAULT_QURAN_FIELDS;
-  const dFields = template?.deeniyaatFields?.length ? template.deeniyaatFields : DEFAULT_DEENIYAAT_FIELDS;
+  const effective = resolveEffectiveExamTemplate(template);
+  const qFields = effective.quranFields;
+  const dFields = effective.deeniyaatFields;
   const scores: Record<string, number> = {};
 
   const qMax = qFields.reduce((s, f) => s + (f.maxMarks || 0), 0) || 100;
@@ -124,40 +141,70 @@ export interface QuickExamComputation {
   ok: boolean;
   errors: string[];
   quranObtained: number;
+  quranMax: number;
   deeniyaatObtained: number;
+  deeniyaatMax: number;
   attendanceObtained: number;
+  attendanceMax: number;
   grandObtained: number;
   grandMax: number;
   percentage: number;
 }
 
 /**
- * Validates Quran (0–100), Deeniyaat (0–100), and Attendance (0–100)
- * and computes Total / 300.
+ * Validates First Assessment (`0..quranMax`), Second Assessment (`0..deeniyaatMax`),
+ * and Attendance (`0..attendanceMax`) using the active template (defaults to 100/100/100 = 300).
  */
-export function computeQuickExamTotals(input: {
-  quran: string | number;
-  deeniyaat: string | number;
-  attendance: string | number;
-}): QuickExamComputation {
-  const qCheck = validateHundredScaleMark(input.quran, 'Quran');
-  const dCheck = validateHundredScaleMark(input.deeniyaat, 'Deeniyaat');
-  const aCheck = validateHundredScaleMark(input.attendance, 'Attendance');
+export function computeQuickExamTotals(
+  input: {
+    quran: string | number;
+    deeniyaat: string | number;
+    attendance: string | number;
+  },
+  template?: SavedExamFieldTemplate
+): QuickExamComputation {
+  const effective = resolveEffectiveExamTemplate(template);
+  const qMax = template
+    ? round2(effective.quranFields.reduce((s, f) => s + (Number(f.maxMarks) || 0), 0)) || 100
+    : 100;
+  const dMax = template
+    ? round2(effective.deeniyaatFields.reduce((s, f) => s + (Number(f.maxMarks) || 0), 0)) || 100
+    : 100;
+  const aMax = template ? round2(effective.attendanceMaxMarks) || 100 : 100;
+
+  const qCheck = validateMarkInRange(
+    input.quran,
+    template ? effective.firstAssessmentLabel : 'Quran',
+    qMax
+  );
+  const dCheck = validateMarkInRange(
+    input.deeniyaat,
+    template ? effective.secondAssessmentLabel : 'Deeniyaat',
+    dMax
+  );
+  const aCheck = validateMarkInRange(
+    input.attendance,
+    template ? effective.attendanceLabel : 'Attendance',
+    aMax
+  );
 
   const errors = [qCheck.error, dCheck.error, aCheck.error].filter((e): e is string => Boolean(e));
   const q = qCheck.ok ? qCheck.value : 0;
   const d = dCheck.ok ? dCheck.value : 0;
   const a = aCheck.ok ? aCheck.value : 0;
   const grandObtained = round2(q + d + a);
-  const grandMax = 300;
-  const percentage = round2((grandObtained / grandMax) * 100);
+  const grandMax = round2(qMax + dMax + aMax);
+  const percentage = grandMax > 0 ? round2((grandObtained / grandMax) * 100) : 0;
 
   return {
     ok: errors.length === 0,
     errors,
     quranObtained: q,
+    quranMax: qMax,
     deeniyaatObtained: d,
+    deeniyaatMax: dMax,
     attendanceObtained: a,
+    attendanceMax: aMax,
     grandObtained,
     grandMax,
     percentage,
@@ -165,7 +212,7 @@ export function computeQuickExamTotals(input: {
 }
 
 /**
- * Builds a complete SavedExamResultRecord from single-student or batch 300-mark entry.
+ * Builds a complete SavedExamResultRecord from single-student or batch exam entry.
  */
 export function buildSavedExamResultFromQuickEntry(params: {
   existingRecord?: SavedExamResultRecord | null;
@@ -194,14 +241,25 @@ export function buildSavedExamResultFromQuickEntry(params: {
     template,
   } = params;
 
-  const q = round2(Math.max(0, Math.min(100, quranObtained)));
-  const d = round2(Math.max(0, Math.min(100, deeniyaatObtained)));
-  const a = round2(Math.max(0, Math.min(100, attendanceObtained)));
+  const effective = resolveEffectiveExamTemplate(template ?? existingRecord?.fieldSchemaSnapshot);
+  const qMax = template || existingRecord?.fieldSchemaSnapshot
+    ? round2(effective.quranFields.reduce((s, f) => s + (Number(f.maxMarks) || 0), 0)) || 100
+    : 100;
+  const dMax = template || existingRecord?.fieldSchemaSnapshot
+    ? round2(effective.deeniyaatFields.reduce((s, f) => s + (Number(f.maxMarks) || 0), 0)) || 100
+    : 100;
+  const aMax = template || existingRecord?.fieldSchemaSnapshot
+    ? round2(effective.attendanceMaxMarks) || 100
+    : 100;
+
+  const q = round2(Math.max(0, Math.min(qMax, quranObtained)));
+  const d = round2(Math.max(0, Math.min(dMax, deeniyaatObtained)));
+  const a = round2(Math.max(0, Math.min(aMax, attendanceObtained)));
   const grandObtained = round2(q + d + a);
-  const grandMax = 300;
-  const percentage = round2((grandObtained / grandMax) * 100);
-  const buckets = splitQuranMarksIntoBuckets(q);
-  const customScores = mapSimpleMarksToCustomScores(q, d, template);
+  const grandMax = round2(qMax + dMax + aMax);
+  const percentage = grandMax > 0 ? round2((grandObtained / grandMax) * 100) : 0;
+  const buckets = splitQuranMarksIntoBuckets(Math.min(100, q));
+  const customScores = mapSimpleMarksToCustomScores(q, d, effective);
 
   return {
     id: existingRecord?.id || generateId(),
@@ -217,11 +275,11 @@ export function buildSavedExamResultFromQuickEntry(params: {
     quranRawanee: buckets.quranRawanee,
     quranLehja: buckets.quranLehja,
     quranObtained: q,
-    quranMax: 100,
+    quranMax: qMax,
     deeniyaatObtained: d,
-    deeniyaatMax: 100,
+    deeniyaatMax: dMax,
     attendanceObtained: a,
-    attendanceMax: 100,
+    attendanceMax: aMax,
     attendancePresentDays: null,
     attendanceWorkingDays: null,
     attendanceSundaysCount: null,
@@ -234,7 +292,7 @@ export function buildSavedExamResultFromQuickEntry(params: {
     remarks: remarks ?? existingRecord?.remarks ?? '',
     subjectRemarks: subjectRemarks ?? existingRecord?.subjectRemarks ?? {},
     customScoresByFieldId: customScores,
-    fieldSchemaSnapshot: template ?? existingRecord?.fieldSchemaSnapshot,
+    fieldSchemaSnapshot: effective,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -352,15 +410,18 @@ export function validateAndBuildBatchExamRecords(params: {
       continue;
     }
 
-    const computed = computeQuickExamTotals({
-      quran: draft.quran,
-      deeniyaat: draft.deeniyaat,
-      attendance: draft.attendance,
-    });
+    const computed = computeQuickExamTotals(
+      {
+        quran: draft.quran,
+        deeniyaat: draft.deeniyaat,
+        attendance: draft.attendance,
+      },
+      template
+    );
 
     if (!computed.ok) {
       const msg = `${student.fullName} (Roll #${student.rollNumber}): ${computed.errors.join(' ')}`;
-      rowErrors[student.id] = computed.errors[0] || 'Invalid marks (0–100)';
+      rowErrors[student.id] = computed.errors[0] || 'Invalid marks';
       errors.push(msg);
       continue;
     }

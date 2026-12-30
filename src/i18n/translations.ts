@@ -61,6 +61,7 @@ export const TRANSLATIONS = {
   'common.cancel': { en: 'Cancel', ur: 'منسوخ' },
   'common.save': { en: 'Save', ur: 'محفوظ کریں' },
   'common.edit': { en: 'Edit', ur: 'ترمیم' },
+  'common.delete': { en: 'Delete', ur: 'حذف کریں' },
   'common.change': { en: 'Change', ur: 'تبدیل کریں' },
   'common.add': { en: '+ Add', ur: '+ شامل کریں' },
   'common.print': { en: 'Print', ur: 'پرنٹ' },
@@ -323,12 +324,44 @@ export const TRANSLATIONS = {
   'exam.recorded': { en: 'Recorded', ur: 'درج شدہ' },
   'exam.quranQaida': { en: 'Quran & Qaida', ur: 'قرآن و قاعدہ' },
   'exam.quranSubtotal': { en: 'Quran & Qaida Subtotal', ur: 'قرآن و قاعدہ کل' },
+  'exam.firstAssessment': { en: 'First Assessment', ur: 'پہلا جائزہ' },
+  'exam.firstAssessmentTotal': { en: '1st Assess. Total', ur: 'پہلا جائزہ کل' },
+  'exam.secondAssessment': { en: 'Second Assessment', ur: 'دوسرا جائزہ' },
   'exam.adayegi': { en: 'Adayegi', ur: 'ادائیگی' },
+  'exam.adayigi': { en: 'Adayigi', ur: 'ادائیگی' },
   'exam.rawanee': { en: 'Rawanee', ur: 'روانی' },
+  'exam.rawani': { en: 'Rawani', ur: 'روانی' },
   'exam.lehja': { en: 'Lehja', ur: 'لہجہ' },
+  'exam.tajweedQawaid': { en: 'Tajweed & Qawaid', ur: 'تجوید و قواعد' },
   'exam.makharij': { en: 'Makharij', ur: 'مخارج' },
   'exam.deeniyaat': { en: 'Deeniyaat', ur: 'دینیات' },
+  'exam.deeniyat': { en: 'Deeniyat', ur: 'دینیات' },
   'exam.attendance': { en: 'Attendance', ur: 'حاضری' },
+  'template.customizeTitle': { en: 'Customize Exam Fields & Out-Of Marks', ur: 'امتحانی خانے اور کل نمبرات کی ترتیب' },
+  'template.customizeSubtitle': {
+    en: 'Rename assessment headers and subjects, edit max marks, reorder, add extra fields, or reset to default.',
+    ur: 'جائزے کے عنوانات اور مضامین بدلیں، کل نمبرات مقرر کریں، ترتیب دیں یا ڈیفالٹ پر بحال کریں۔',
+  },
+  'template.customizeButton': { en: 'Customize Exam Fields', ur: 'امتحانی خانے ترتیب دیں' },
+  'template.groupHeaderLabel': { en: 'Section Header Label', ur: 'سیکشن کا عنوان' },
+  'template.subtotalLabel': { en: 'Subtotal Column Label', ur: 'ذیلی کل کا عنوان' },
+  'template.attendanceLabel': { en: 'Attendance Section Label', ur: 'حاضری سیکشن کا عنوان' },
+  'template.attendanceOutOf': { en: 'Attendance Out Of', ur: 'حاضری کل نمبرات' },
+  'template.addField': { en: 'Add Field', ur: 'نیا فیلڈ شامل کریں' },
+  'template.resetDefault': { en: 'Reset to Default', ur: 'ڈیفالٹ پر بحال کریں' },
+  'template.confirmReset': {
+    en: 'Reset headers and fields to the standard 300-mark default? Historical saved exams stay untouched.',
+    ur: 'کیا آپ عنوانات اور فیلڈز کو معیاری 300 نمبرات کے ڈیفالٹ پر بحال کرنا چاہتے ہیں؟ پرانے نتائج محفوظ رہیں گے۔',
+  },
+  'template.confirmResetBtn': { en: 'Confirm Reset', ur: 'بحالی کی تصدیق کریں' },
+  'template.saveTemplate': { en: 'Save Field Template', ur: 'ٹیمپلیٹ محفوظ کریں' },
+  'template.overallTotal': { en: 'Overall Total', ur: 'مجموعی کل' },
+  'template.totalOutOf': { en: 'Total Out Of', ur: 'کل نمبرات' },
+  'template.moveUp': { en: 'Move up', ur: 'اوپر لے جائیں' },
+  'template.moveDown': { en: 'Move down', ur: 'نیچے لے جائیں' },
+  'template.minOneField': { en: 'Keep at least one field in this section', ur: 'اس سیکشن میں کم از کم ایک فیلڈ رکھنا ضروری ہے' },
+  'template.fieldName': { en: 'Field Name', ur: 'فیلڈ کا نام' },
+  'template.maxMarks': { en: 'Max Marks', ur: 'کل نمبرات' },
   'exam.remarks': { en: 'Remarks', ur: 'کیفیت' },
   'exam.overallRemark': { en: 'Overall Remark', ur: 'مجموعی کیفیت' },
   'exam.teacherRemark': { en: 'Teacher remark...', ur: 'استاد کی رائے / کیفیت...' },
@@ -383,6 +416,17 @@ export function getTranslation(locale: Locale, key: TranslationKey, fallback?: s
 export function translateDynamicTerm(text: string, locale: Locale): string {
   if (locale === 'en' || !text) return text;
   const lower = text.toLowerCase();
+  if (lower === 'first assessment') return TRANSLATIONS['exam.firstAssessment'].ur;
+  if (lower === '1st assess. total') return TRANSLATIONS['exam.firstAssessmentTotal'].ur;
+  if (lower === 'second assessment') return TRANSLATIONS['exam.secondAssessment'].ur;
+  if (lower === 'adayigi') return TRANSLATIONS['exam.adayigi'].ur;
+  if (lower === 'rawani') return TRANSLATIONS['exam.rawani'].ur;
+  if (lower === 'tajweed & qawaid' || lower === 'first assessment — tajweed & qawaid') {
+    return lower.includes('—')
+      ? `${TRANSLATIONS['exam.firstAssessment'].ur} — ${TRANSLATIONS['exam.tajweedQawaid'].ur}`
+      : TRANSLATIONS['exam.tajweedQawaid'].ur;
+  }
+  if (lower === 'deeniyat') return TRANSLATIONS['exam.deeniyat'].ur;
   if (lower === 'adayegi' || lower === 'quran & qaida — adayegi') {
     return lower.includes('—')
       ? `${TRANSLATIONS['exam.quranQaida'].ur} — ${TRANSLATIONS['exam.adayegi'].ur}`

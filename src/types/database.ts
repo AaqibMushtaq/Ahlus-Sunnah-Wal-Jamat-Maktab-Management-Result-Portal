@@ -392,6 +392,9 @@ export interface StudentClassHistory {
 }
 
 export interface SavedExamFieldTemplate {
+  firstAssessmentLabel?: string;
+  firstAssessmentTotalLabel?: string;
+  secondAssessmentLabel?: string;
   quranFields: { id: string; key: string; group: 'quran' | 'deeniyaat' | 'attendance'; label: string; maxMarks: number; order: number }[];
   deeniyaatFields: { id: string; key: string; group: 'quran' | 'deeniyaat' | 'attendance'; label: string; maxMarks: number; order: number }[];
   attendanceLabel: string;

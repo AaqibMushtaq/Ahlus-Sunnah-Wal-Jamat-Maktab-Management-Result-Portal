@@ -89,15 +89,48 @@ describe('Bilingual i18n & RTL Urdu support', () => {
   });
 
   it('translates dynamic subject and exam component names into Urdu accurately', () => {
+    expect(translateDynamicTerm('First Assessment', 'ur')).toBe('پہلا جائزہ');
+    expect(translateDynamicTerm('1st Assess. Total', 'ur')).toBe('پہلا جائزہ کل');
+    expect(translateDynamicTerm('Second Assessment', 'ur')).toBe('دوسرا جائزہ');
+    expect(translateDynamicTerm('Adayigi', 'ur')).toBe('ادائیگی');
+    expect(translateDynamicTerm('Rawani', 'ur')).toBe('روانی');
+    expect(translateDynamicTerm('Tajweed & Qawaid', 'ur')).toBe('تجوید و قواعد');
+    expect(translateDynamicTerm('Deeniyat', 'ur')).toBe('دینیات');
     expect(translateDynamicTerm('Adayegi', 'ur')).toBe('ادائیگی');
     expect(translateDynamicTerm('Quran & Qaida — Rawanee', 'ur')).toBe('قرآن و قاعدہ — روانی');
     expect(translateDynamicTerm('Deeniyaat', 'ur')).toBe('دینیات');
     expect(translateDynamicTerm('Attendance', 'ur')).toBe('حاضری');
-    expect(translateDynamicTerm('Adayegi', 'en')).toBe('Adayegi');
+    expect(translateDynamicTerm('Adayigi', 'en')).toBe('Adayigi');
+    expect(translateDynamicTerm('Custom Seerah Field', 'ur')).toBe('Custom Seerah Field');
   });
 
   it('includes complete English and Urdu keys for class transfer, delete confirmation, and class history', () => {
     const requiredKeys: TranslationKey[] = [
+      'common.delete',
+      'exam.firstAssessment',
+      'exam.firstAssessmentTotal',
+      'exam.secondAssessment',
+      'exam.adayigi',
+      'exam.rawani',
+      'exam.tajweedQawaid',
+      'exam.deeniyat',
+      'template.customizeTitle',
+      'template.customizeSubtitle',
+      'template.customizeButton',
+      'template.groupHeaderLabel',
+      'template.subtotalLabel',
+      'template.attendanceLabel',
+      'template.attendanceOutOf',
+      'template.addField',
+      'template.resetDefault',
+      'template.confirmReset',
+      'template.confirmResetBtn',
+      'template.saveTemplate',
+      'template.overallTotal',
+      'template.totalOutOf',
+      'template.moveUp',
+      'template.moveDown',
+      'template.minOneField',
       'dir.transferClass',
       'dir.deleteStudent',
       'transfer.title',

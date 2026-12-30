@@ -112,4 +112,34 @@ describe('Backup & Restore Validation (V2)', () => {
     expect(validated.bundle?.data.feePayments[0].entrySource).toBe('auto_deduct');
     expect(validated.bundle?.data.feePayments[0].coveredFromDate).toBe('2026-12-01');
   });
+
+  it('round-trips custom examFieldTemplate group headers, decimal fields, and examResults cleanly', () => {
+    const db = createInitialDatabase();
+    db.examFieldTemplate = {
+      firstAssessmentLabel: 'First Assessment (Oral)',
+      firstAssessmentTotalLabel: 'Oral Subtotal',
+      secondAssessmentLabel: 'Second Assessment (Deeniyat)',
+      quranFields: [
+        { id: 'qf-adayegi', key: 'adayigi', group: 'quran', label: 'Adayigi', maxMarks: 50, order: 0 },
+        { id: 'qf-rawanee', key: 'rawani', group: 'quran', label: 'Rawani', maxMarks: 32.5, order: 1 },
+        { id: 'qf-lehja', key: 'tajweed_qawaid', group: 'quran', label: 'Tajweed & Qawaid', maxMarks: 17.5, order: 2 },
+      ],
+      deeniyaatFields: [
+        { id: 'df-deeniyaat', key: 'deeniyat', group: 'deeniyaat', label: 'Deeniyat', maxMarks: 100, order: 0 },
+      ],
+      attendanceLabel: 'Hazri',
+      attendanceMaxMarks: 100,
+      updatedAt: '2026-12-30T10:00:00Z',
+    };
+
+    const bundle = buildBackupBundle(db, '2026-12-30T10:00:00Z');
+    const validated = validateBackupJson(JSON.stringify(bundle));
+    expect(validated.ok).toBe(true);
+    expect(validated.bundle?.checksumValid).toBe(true);
+    expect(validated.bundle?.data.examFieldTemplate?.firstAssessmentLabel).toBe('First Assessment (Oral)');
+    expect(validated.bundle?.data.examFieldTemplate?.firstAssessmentTotalLabel).toBe('Oral Subtotal');
+    expect(validated.bundle?.data.examFieldTemplate?.secondAssessmentLabel).toBe('Second Assessment (Deeniyat)');
+    expect(validated.bundle?.data.examFieldTemplate?.quranFields[1].maxMarks).toBe(32.5);
+    expect(validated.bundle?.data.examFieldTemplate?.attendanceLabel).toBe('Hazri');
+  });
 });

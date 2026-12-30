@@ -90,10 +90,36 @@ describe('360° Student Profile — Safe Archive / Delete Guard', () => {
   });
 });
 
-describe('360° Student Profile — Dynamic ExamFieldTemplate (incl. Makharij)', () => {
-  it('computes totals accurately using active custom Quran fields', () => {
-    const res = calculateDynamicExamTotals({
+describe('360° Student Profile — Dynamic ExamFieldTemplate (Default & Legacy)', () => {
+  it('computes totals accurately using default 50/30/20 First Assessment + Deeniyat 100 fields AND legacy 4-field snapshots', () => {
+    const defaultRes = calculateDynamicExamTotals({
       quranFields: DEFAULT_QURAN_FIELDS,
+      deeniyaatFields: DEFAULT_DEENIYAAT_FIELDS,
+      attendanceMaxMarks: 100,
+      scoresByFieldId: {
+        'qf-adayegi': 45,
+        'qf-rawanee': 27,
+        'qf-lehja': 18,
+        'df-deeniyaat': 84,
+      },
+      attendanceObtained: 80,
+    });
+
+    expect(defaultRes.errors).toHaveLength(0);
+    expect(defaultRes.quranObtained).toBe(90);
+    expect(defaultRes.quranMax).toBe(100);
+    expect(defaultRes.deeniyaatObtained).toBe(84);
+    expect(defaultRes.grandObtained).toBe(254);
+    expect(defaultRes.grandMax).toBe(300);
+    expect(defaultRes.percentage).toBe(84.67);
+
+    const legacyRes = calculateDynamicExamTotals({
+      quranFields: [
+        { id: 'qf-adayegi', key: 'adayegi', group: 'quran', label: 'Adayegi', maxMarks: 30, order: 1 },
+        { id: 'qf-rawanee', key: 'rawanee', group: 'quran', label: 'Rawanee', maxMarks: 25, order: 2 },
+        { id: 'qf-makharij', key: 'makharij', group: 'quran', label: 'Makharij', maxMarks: 25, order: 3 },
+        { id: 'qf-lehja', key: 'lehja', group: 'quran', label: 'Lehja', maxMarks: 20, order: 4 },
+      ],
       deeniyaatFields: DEFAULT_DEENIYAAT_FIELDS,
       attendanceMaxMarks: 100,
       scoresByFieldId: {
@@ -105,14 +131,9 @@ describe('360° Student Profile — Dynamic ExamFieldTemplate (incl. Makharij)',
       },
       attendanceObtained: 80,
     });
-
-    expect(res.errors).toHaveLength(0);
-    expect(res.quranObtained).toBe(90);
-    expect(res.quranMax).toBe(100);
-    expect(res.deeniyaatObtained).toBe(84);
-    expect(res.grandObtained).toBe(254);
-    expect(res.grandMax).toBe(300);
-    expect(res.percentage).toBe(84.67);
+    expect(legacyRes.errors).toHaveLength(0);
+    expect(legacyRes.quranObtained).toBe(90);
+    expect(legacyRes.grandObtained).toBe(254);
   });
 });
 

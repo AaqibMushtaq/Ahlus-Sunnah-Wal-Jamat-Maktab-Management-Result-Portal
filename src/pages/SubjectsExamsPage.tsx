@@ -7,16 +7,24 @@ import {
   Edit3,
   GraduationCap,
   Plus,
+  Settings2,
   Trash2,
 } from 'lucide-react';
 import { usePortal } from '@/context/PortalContext';
+import { useLanguage } from '@/context/LanguageContext';
 import { getApplicableSubjects } from '@/lib/calculations';
 import { Modal } from '@/components/ui/Modal';
 import { BatchExamMarksModal } from '@/components/exams/BatchExamMarksModal';
+import { ExamFieldTemplateModal } from '@/components/exams/ExamFieldTemplateEditor';
 import { Badge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/StatCard';
-import { isActiveRosterStudent, isClassArchived, sortClassesNaturally } from '@/lib/maktabModel';
-import { formatNumber } from '@/lib/utils';
+import {
+  isActiveRosterStudent,
+  isClassArchived,
+  resolveEffectiveExamTemplate,
+  sortClassesNaturally,
+} from '@/lib/maktabModel';
+import { formatCompactMark, formatNumber } from '@/lib/utils';
 import type { Subject } from '@/types/database';
 
 export const SubjectsExamsPage: React.FC = () => {
@@ -28,8 +36,10 @@ export const SubjectsExamsPage: React.FC = () => {
     deleteSubject,
     reorderSubject,
     upsertStudentMark,
+    updateExamFieldTemplate,
     notify,
   } = usePortal();
+  const { t, tTerm } = useLanguage();
 
   const [searchParams, setSearchParams] = useSearchParams();
   const activeClasses = useMemo(
@@ -40,6 +50,34 @@ export const SubjectsExamsPage: React.FC = () => {
 
   const [subjectModalOpen, setSubjectModalOpen] = useState(false);
   const [batchMarksOpen, setBatchMarksOpen] = useState(false);
+  const [fieldsModalOpen, setFieldsModalOpen] = useState(false);
+
+  const activeTemplate = useMemo(
+    () => resolveEffectiveExamTemplate(db.examFieldTemplate),
+    [db.examFieldTemplate]
+  );
+  const templateQuranMax = useMemo(
+    () =>
+      Math.round(
+        activeTemplate.quranFields.reduce((s, f) => s + (Number(f.maxMarks) || 0), 0) * 100
+      ) / 100,
+    [activeTemplate]
+  );
+  const templateDeenMax = useMemo(
+    () =>
+      Math.round(
+        activeTemplate.deeniyaatFields.reduce((s, f) => s + (Number(f.maxMarks) || 0), 0) * 100
+      ) / 100,
+    [activeTemplate]
+  );
+  const templateGrandMax = useMemo(
+    () =>
+      Math.round(
+        (templateQuranMax + templateDeenMax + (Number(activeTemplate.attendanceMaxMarks) || 0)) *
+          100
+      ) / 100,
+    [templateQuranMax, templateDeenMax, activeTemplate.attendanceMaxMarks]
+  );
   const [editingSubject, setEditingSubject] = useState<Subject | null>(null);
   const [subName, setSubName] = useState('');
   const [subMax, setSubMax] = useState('50');
@@ -136,10 +174,8 @@ export const SubjectsExamsPage: React.FC = () => {
 
   const handleLoadSuggestedSubjects = () => {
     const samples = [
-      { name: 'Oral Examination (Zabani)', maxMarks: 50 },
-      { name: 'Fluency (Rawani)', maxMarks: 30 },
-      { name: 'Tajweed / Qawaid', maxMarks: 20 },
-      { name: 'Second Assessment', maxMarks: 100 },
+      ...activeTemplate.quranFields.map((f) => ({ name: f.label, maxMarks: f.maxMarks })),
+      ...activeTemplate.deeniyaatFields.map((f) => ({ name: f.label, maxMarks: f.maxMarks })),
     ];
     samples.forEach((s) =>
       addSubject({
@@ -164,24 +200,52 @@ export const SubjectsExamsPage: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-extrabold text-navy-900">Subjects & Examinations</h2>
+          <h2 className="text-2xl font-extrabold text-navy-900">Subjects &amp; Examinations</h2>
           <p className="text-sm text-navy-500">
-            Manually add, edit, delete, and reorder examination subjects. Totals and results recalculate automatically.
+            Customize the Maktab&apos;s standardized assessment template or manage per-class examination subjects. Totals and results recalculate automatically.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => setFieldsModalOpen(true)} className="btn-secondary">
+            <Settings2 className="h-4 w-4 text-gold-700" /> {t('template.customizeButton')} ({formatCompactMark(templateGrandMax)})
+          </button>
           <button type="button" onClick={() => setBatchMarksOpen(true)} className="btn-primary">
             <Plus className="h-4 w-4" /> Add Exam Marks for All Students
           </button>
           {sessionSubjects.length === 0 && (
             <button onClick={handleLoadSuggestedSubjects} className="btn-secondary">
-              Add Example Subjects (200)
+              Add Example Subjects ({formatCompactMark(templateQuranMax + templateDeenMax)})
             </button>
           )}
           <button onClick={openAddSubject} className="btn-gold">
             <Plus className="h-4 w-4" /> Add Subject
           </button>
         </div>
+      </div>
+
+      {/* Synchronized Assessment Template Summary Card */}
+      <div className="card px-5 py-3.5 bg-[#FAF8F3] flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-0.5 text-xs">
+          <p className="font-extrabold text-[#0F1E36] uppercase tracking-wide">
+            Active Standardized Assessment Template ({formatCompactMark(templateGrandMax)} Marks)
+          </p>
+          <p className="text-navy-600">
+            <strong>{tTerm(activeTemplate.firstAssessmentLabel)} ({formatCompactMark(templateQuranMax)})</strong>:{' '}
+            {activeTemplate.quranFields.map((f) => `${tTerm(f.label)} /${formatCompactMark(f.maxMarks)}`).join(' • ')}{' '}
+            <span className="mx-1.5 text-navy-300">|</span>
+            <strong>{tTerm(activeTemplate.secondAssessmentLabel)} ({formatCompactMark(templateDeenMax)})</strong>:{' '}
+            {activeTemplate.deeniyaatFields.map((f) => `${tTerm(f.label)} /${formatCompactMark(f.maxMarks)}`).join(' • ')}{' '}
+            <span className="mx-1.5 text-navy-300">|</span>
+            <strong>{tTerm(activeTemplate.attendanceLabel)} /{formatCompactMark(activeTemplate.attendanceMaxMarks)}</strong>
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setFieldsModalOpen(true)}
+          className="text-xs font-bold text-gold-700 hover:underline shrink-0"
+        >
+          {t('template.customizeButton')} →
+        </button>
       </div>
 
       {/* Mismatch Warning */}
@@ -225,7 +289,7 @@ export const SubjectsExamsPage: React.FC = () => {
             <EmptyState
               icon={GraduationCap}
               title="No examination subjects configured"
-              description="Add subjects manually (e.g., Zabani 50, Rawani 30, Tajweed 20, Second Assessment 100) or use any custom subjects and marks."
+              description="Add subjects manually (e.g., Adayigi 50, Rawani 30, Tajweed & Qawaid 20, Deeniyat 100) or use any custom subjects and marks."
               action={
                 <button onClick={openAddSubject} className="btn-primary">
                   <Plus className="h-4 w-4" /> Add First Subject
@@ -423,7 +487,7 @@ export const SubjectsExamsPage: React.FC = () => {
           {error && <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{error}</div>}
           <div>
             <label className="label">Subject Name *</label>
-            <input value={subName} onChange={(e) => setSubName(e.target.value)} className="input" placeholder="e.g. Oral Examination (Zabani)" required />
+            <input value={subName} onChange={(e) => setSubName(e.target.value)} className="input" placeholder="e.g. Adayigi / Tajweed & Qawaid" required />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -464,6 +528,13 @@ export const SubjectsExamsPage: React.FC = () => {
         open={batchMarksOpen}
         onClose={() => setBatchMarksOpen(false)}
         initialClassId={selectedClassId}
+      />
+
+      <ExamFieldTemplateModal
+        open={fieldsModalOpen}
+        onClose={() => setFieldsModalOpen(false)}
+        template={db.examFieldTemplate}
+        onSave={updateExamFieldTemplate}
       />
     </div>
   );

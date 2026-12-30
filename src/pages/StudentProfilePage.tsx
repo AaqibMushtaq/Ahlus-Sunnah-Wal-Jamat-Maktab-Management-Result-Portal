@@ -25,6 +25,7 @@ import { usePortal } from '@/context/PortalContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { Badge } from '@/components/ui/Badge';
 import { SingleStudentExamModal } from '@/components/exams/SingleStudentExamModal';
+import { splitQuranMarksIntoBuckets } from '@/lib/examEntry';
 import { TransferClassModal } from '@/components/students/TransferClassModal';
 import { DeleteStudentModal } from '@/components/students/DeleteStudentModal';
 import { resolveGrade, calculateFeeSummary } from '@/lib/calculations';
@@ -35,8 +36,6 @@ import {
   resolveStudentMaktab,
 } from '@/lib/studentDirectory';
 import {
-  DEFAULT_DEENIYAAT_FIELDS,
-  DEFAULT_QURAN_FIELDS,
   calculateCombinedExamsSummary,
   calculateDynamicExamTotals,
   calculateMultiMonthAttendance,
@@ -52,6 +51,9 @@ import {
   isClassArchived,
   isStudentTaggedTransferred,
   isSuspendedStudent,
+  matchLegacyBucketKind,
+  resolveDisplayExamTemplate,
+  resolveEffectiveExamTemplate,
   resolveEffectiveStudentApplicableFee,
   resolveRestoreRollNumber,
   sortClassesNaturally,
@@ -68,7 +70,7 @@ import {
   type FeePaymentMode,
 } from '@/lib/feeMode';
 import { UMBRELLA_NAME } from '@/lib/seedData';
-import { cn, formatCurrency, formatDate, formatNumber, generateId, ordinalSuffix } from '@/lib/utils';
+import { cn, formatCompactMark, formatCurrency, formatDate, formatNumber, generateId, ordinalSuffix } from '@/lib/utils';
 import type { SavedExamResultRecord } from '@/types/database';
 
 type ProfileTab = 'overview' | 'exams' | 'history' | 'attendance' | 'fees';
@@ -119,21 +121,25 @@ export const StudentProfilePage: React.FC = () => {
     setSearchParams(next, { replace: true });
   };
 
-  // Active exam field template (synced 1:1 with ResultsPage Customize Exam Fields)
+  // Active exam field template (synced 1:1 with ResultsPage & SubjectsExamsPage)
   const activeTemplate = useMemo(
-    () =>
-      db.examFieldTemplate ?? {
-        quranFields: DEFAULT_QURAN_FIELDS,
-        deeniyaatFields: DEFAULT_DEENIYAAT_FIELDS,
-        attendanceLabel: 'Attendance',
-        attendanceMaxMarks: 100,
-        updatedAt: new Date().toISOString(),
-      },
+    () => resolveEffectiveExamTemplate(db.examFieldTemplate),
     [db.examFieldTemplate]
   );
 
   // Exam form state (Exams & Marks tab)
   const [editingExamId, setEditingExamId] = useState<string | null>(null);
+  const editingExam = useMemo(
+    () => (editingExamId ? (db.examResults ?? []).find((ex) => ex.id === editingExamId) : undefined),
+    [editingExamId, db.examResults]
+  );
+  const formTemplate = useMemo(
+    () =>
+      editingExam?.fieldSchemaSnapshot
+        ? resolveDisplayExamTemplate(editingExam, activeTemplate)
+        : activeTemplate,
+    [editingExam, activeTemplate]
+  );
   const [examType, setExamType] = useState<ExamType>('monthly');
   const [examDate, setExamDate] = useState(new Date().toISOString().slice(0, 10));
   const [examStatus, setExamStatus] = useState<ExamStatus>('draft');
@@ -327,7 +333,6 @@ export const StudentProfilePage: React.FC = () => {
     );
 
   // Dynamic exam form calculations
-  const formTemplate = activeTemplate;
   const attCalc = calculateMultiMonthAttendance(attMonths);
   const periodInvalid = Boolean(periodFrom && periodTill && periodTill < periodFrom);
   const numericScores: Record<string, number> = {};
@@ -382,6 +387,9 @@ export const StudentProfilePage: React.FC = () => {
     setFormErrors([]);
 
     // Pre-fill custom scores if stored, otherwise map legacy 50/30/20 + Deeniyaat cleanly
+    const targetTpl = ex.fieldSchemaSnapshot
+      ? resolveDisplayExamTemplate(ex, activeTemplate)
+      : activeTemplate;
     if (ex.customScoresByFieldId && Object.keys(ex.customScoresByFieldId).length > 0) {
       const next: Record<string, string> = {};
       for (const [k, v] of Object.entries(ex.customScoresByFieldId)) {
@@ -390,13 +398,13 @@ export const StudentProfilePage: React.FC = () => {
       setScoresByFieldId(next);
     } else {
       const mapped: Record<string, string> = {};
-      for (const f of formTemplate.quranFields) {
-        const key = f.key.toLowerCase();
-        if (key.includes('adayegi')) mapped[f.id] = String(Math.min(f.maxMarks, ex.quranAdayegi ?? 0));
-        else if (key.includes('rawanee')) mapped[f.id] = String(Math.min(f.maxMarks, ex.quranRawanee ?? 0));
-        else if (key.includes('lehja')) mapped[f.id] = String(Math.min(f.maxMarks, ex.quranLehja ?? 0));
+      for (const f of targetTpl.quranFields) {
+        const kind = matchLegacyBucketKind(f);
+        if (kind === 'adayegi') mapped[f.id] = String(Math.min(f.maxMarks, ex.quranAdayegi ?? 0));
+        else if (kind === 'rawanee') mapped[f.id] = String(Math.min(f.maxMarks, ex.quranRawanee ?? 0));
+        else if (kind === 'lehja') mapped[f.id] = String(Math.min(f.maxMarks, ex.quranLehja ?? 0));
       }
-      const firstDeen = formTemplate.deeniyaatFields[0];
+      const firstDeen = targetTpl.deeniyaatFields[0];
       if (firstDeen) mapped[firstDeen.id] = String(Math.min(firstDeen.maxMarks, ex.deeniyaatObtained ?? 0));
       setScoresByFieldId(mapped);
     }
@@ -417,17 +425,26 @@ export const StudentProfilePage: React.FC = () => {
     }
     setFormErrors([]);
 
-    // Preserve legacy Adayegi/Rawanee/Lehja fields for backwards compatibility
+    // Preserve legacy Adayegi/Rawanee/Lehja fields safely within Postgres 005 CHECK limits
     let qAdayegi = 0;
     let qRawanee = 0;
     let qLehja = 0;
     for (const f of formTemplate.quranFields) {
       const val = numericScores[f.id] ?? 0;
-      const key = f.key.toLowerCase();
-      if (key.includes('adayegi')) qAdayegi += val;
-      else if (key.includes('rawanee')) qRawanee += val;
-      else if (key.includes('lehja')) qLehja += val;
+      const kind = matchLegacyBucketKind(f);
+      if (kind === 'adayegi') qAdayegi += val;
+      else if (kind === 'rawanee') qRawanee += val;
+      else if (kind === 'lehja') qLehja += val;
     }
+    const clampedTotal = Math.max(0, Math.min(100, dynTotals.quranObtained));
+    const exceedsLegacy =
+      qAdayegi > 50 ||
+      qRawanee > 30 ||
+      qLehja > 20 ||
+      Math.abs(qAdayegi + qRawanee + qLehja - clampedTotal) > 0.05;
+    const legacyBuckets = exceedsLegacy
+      ? splitQuranMarksIntoBuckets(clampedTotal)
+      : { quranAdayegi: qAdayegi, quranRawanee: qRawanee, quranLehja: qLehja };
 
     upsertExamResult({
       id: editingExamId ?? generateId(),
@@ -439,9 +456,9 @@ export const StudentProfilePage: React.FC = () => {
       examStatus,
       periodFromDate: periodFrom || null,
       periodTillDate: periodTill || null,
-      quranAdayegi: qAdayegi,
-      quranRawanee: qRawanee,
-      quranLehja: qLehja,
+      quranAdayegi: legacyBuckets.quranAdayegi,
+      quranRawanee: legacyBuckets.quranRawanee,
+      quranLehja: legacyBuckets.quranLehja,
       quranObtained: dynTotals.quranObtained,
       quranMax: dynTotals.quranMax,
       deeniyaatObtained: dynTotals.deeniyaatObtained,
@@ -936,7 +953,9 @@ export const StudentProfilePage: React.FC = () => {
                     </p>
                   </div>
                   <div className="border-t border-cream-200 pt-3">
-                    <p className="font-bold uppercase tracking-wide text-navy-400">Deeniyaat Covered</p>
+                    <p className="font-bold uppercase tracking-wide text-navy-400">
+                      {tTerm(activeTemplate.secondAssessmentLabel)} Covered
+                    </p>
                     <p className="mt-1 font-semibold text-navy-900">
                       {latestSavedExam?.deeniyaatSyllabusCovered || 'Not recorded yet'}
                     </p>
@@ -1027,9 +1046,9 @@ export const StudentProfilePage: React.FC = () => {
                       <tr>
                         <th className="px-3 py-2.5 text-left">Exam</th>
                         <th className="px-3 py-2.5 text-center">Date</th>
-                        <th className="px-3 py-2.5 text-center">Quran</th>
-                        <th className="px-3 py-2.5 text-center">Deeniyaat</th>
-                        <th className="px-3 py-2.5 text-center">Attend.</th>
+                        <th className="px-3 py-2.5 text-center">{tTerm(activeTemplate.firstAssessmentLabel)}</th>
+                        <th className="px-3 py-2.5 text-center">{tTerm(activeTemplate.secondAssessmentLabel)}</th>
+                        <th className="px-3 py-2.5 text-center">{tTerm(activeTemplate.attendanceLabel)}</th>
                         <th className="px-3 py-2.5 text-center">Total</th>
                         <th className="px-3 py-2.5 text-center">Status</th>
                         <th className="px-3 py-2.5 text-right no-print">Action</th>
@@ -1226,9 +1245,9 @@ export const StudentProfilePage: React.FC = () => {
                     <tr>
                       <th className="px-4 py-2.5 text-left">Basis</th>
                       <th className="px-3 py-2.5 text-center">Date</th>
-                      <th className="px-3 py-2.5 text-center">Quran</th>
-                      <th className="px-3 py-2.5 text-center">Deeniyaat</th>
-                      <th className="px-3 py-2.5 text-center">Attendance</th>
+                      <th className="px-3 py-2.5 text-center">{tTerm(activeTemplate.firstAssessmentLabel)}</th>
+                      <th className="px-3 py-2.5 text-center">{tTerm(activeTemplate.secondAssessmentLabel)}</th>
+                      <th className="px-3 py-2.5 text-center">{tTerm(activeTemplate.attendanceLabel)}</th>
                       <th className="px-3 py-2.5 text-center">Total</th>
                       <th className="px-3 py-2.5 text-center">Status</th>
                       <th className="px-4 py-2.5 text-right">Actions</th>
@@ -1344,25 +1363,25 @@ export const StudentProfilePage: React.FC = () => {
               </div>
             )}
 
-            {/* Dynamic Quran & Qaida Fields + Per-Field & Subtotal Remarks */}
+            {/* Dynamic First Assessment Fields + Per-Field & Subtotal Remarks */}
             <div className="rounded-xl bg-cream-50 border border-cream-200 p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-extrabold uppercase tracking-wide text-navy-800">
-                  {t('exam.quranQaida')} ({dynTotals.quranMax})
+                  {tTerm(formTemplate.firstAssessmentLabel)} ({formatCompactMark(dynTotals.quranMax)})
                 </p>
                 <Badge variant="gold" className="ltr-num">
-                  {t('exam.quranSubtotal')}: {dynTotals.quranObtained} / {dynTotals.quranMax}
+                  {tTerm(formTemplate.firstAssessmentTotalLabel)}: {formatCompactMark(dynTotals.quranObtained)} / {formatCompactMark(dynTotals.quranMax)}
                 </Badge>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {formTemplate.quranFields.map((f) => (
                   <div key={f.id} className="rounded-xl border border-cream-200 bg-white p-3 space-y-2">
-                    <label className="label mb-0">{tTerm(f.label)} (0–{f.maxMarks})</label>
+                    <label className="label mb-0">{tTerm(f.label)} (0–{formatCompactMark(f.maxMarks)})</label>
                     <input
                       type="number"
                       min="0"
                       max={f.maxMarks}
-                      step="0.5"
+                      step="any"
                       value={scoresByFieldId[f.id] ?? ''}
                       onChange={(e) =>
                         setScoresByFieldId((prev) => ({
@@ -1392,7 +1411,9 @@ export const StudentProfilePage: React.FC = () => {
                   <input dir="auto" value={quranSyllabus} onChange={(e) => setQuranSyllabus(e.target.value)} className="input py-2" placeholder="e.g. Para 1 completed" />
                 </div>
                 <div>
-                  <label className="label">{t('exam.quranSubtotal')} — {t('exam.remarks')}</label>
+                  <label className="label">
+                    {tTerm(formTemplate.firstAssessmentTotalLabel)} — {t('exam.remarks')}
+                  </label>
                   <input
                     type="text"
                     dir="auto"
@@ -1407,17 +1428,25 @@ export const StudentProfilePage: React.FC = () => {
               </div>
             </div>
 
-            {/* Dynamic Deeniyaat + Syllabus + Remark */}
-            <div className="rounded-xl bg-cream-50 border border-cream-200 p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {formTemplate.deeniyaatFields.map((f) => (
-                <React.Fragment key={f.id}>
-                  <div>
-                    <label className="label">{tTerm(f.label)} (0–{f.maxMarks})</label>
+            {/* Dynamic Second Assessment Fields + Syllabus + Remark */}
+            <div className="rounded-xl bg-cream-50 border border-cream-200 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-extrabold uppercase tracking-wide text-navy-800">
+                  {tTerm(formTemplate.secondAssessmentLabel)} ({formatCompactMark(dynTotals.deeniyaatMax)})
+                </p>
+                <Badge variant="gold" className="ltr-num">
+                  {tTerm(formTemplate.secondAssessmentLabel)}: {formatCompactMark(dynTotals.deeniyaatObtained)} / {formatCompactMark(dynTotals.deeniyaatMax)}
+                </Badge>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {formTemplate.deeniyaatFields.map((f) => (
+                  <div key={f.id} className="rounded-xl border border-cream-200 bg-white p-3 space-y-2">
+                    <label className="label mb-0">{tTerm(f.label)} (0–{formatCompactMark(f.maxMarks)})</label>
                     <input
                       type="number"
                       min="0"
                       max={f.maxMarks}
-                      step="0.5"
+                      step="any"
                       value={scoresByFieldId[f.id] ?? ''}
                       onChange={(e) =>
                         setScoresByFieldId((prev) => ({
@@ -1426,11 +1455,8 @@ export const StudentProfilePage: React.FC = () => {
                         }))
                       }
                       placeholder="0"
-                      className="input py-2 ltr-num"
+                      className="input py-1.5 ltr-num"
                     />
-                  </div>
-                  <div>
-                    <label className="label">{tTerm(f.label)} — {t('exam.remarks')}</label>
                     <input
                       type="text"
                       dir="auto"
@@ -1439,14 +1465,14 @@ export const StudentProfilePage: React.FC = () => {
                         setSubjectRemarks((prev) => ({ ...prev, [f.id]: e.target.value }))
                       }
                       placeholder={t('exam.teacherRemark')}
-                      className="input py-2"
+                      className="input py-1.5 text-xs"
                     />
                   </div>
-                </React.Fragment>
-              ))}
-              <div>
-                <label className="label">{t('exam.deeniyaatSyllabus')}</label>
-                <input dir="auto" value={deeniyaatSyllabus} onChange={(e) => setDeeniyaatSyllabus(e.target.value)} className="input py-2" placeholder="e.g. 5 Kalmas & Duas" />
+                ))}
+                <div className="rounded-xl border border-cream-200 bg-white p-3 flex flex-col justify-between">
+                  <label className="label mb-1">{t('exam.deeniyaatSyllabus')}</label>
+                  <input dir="auto" value={deeniyaatSyllabus} onChange={(e) => setDeeniyaatSyllabus(e.target.value)} className="input py-1.5" placeholder="e.g. 5 Kalmas & Duas" />
+                </div>
               </div>
             </div>
 
@@ -1455,10 +1481,10 @@ export const StudentProfilePage: React.FC = () => {
               <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-emerald-200 bg-emerald-50">
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="text-xs font-extrabold uppercase tracking-wide text-navy-900">
-                    Attendance Calculator (Out of {formTemplate.attendanceMaxMarks} • Incl. Sundays)
+                    {tTerm(formTemplate.attendanceLabel)} Calculator (Out of {formatCompactMark(formTemplate.attendanceMaxMarks)} • Incl. Sundays)
                   </p>
                   <Badge variant="green">
-                    Attendance Marks: {dynTotals.attendanceObtained.toFixed(2)} / {formTemplate.attendanceMaxMarks}
+                    {tTerm(formTemplate.attendanceLabel)} Marks: {dynTotals.attendanceObtained.toFixed(2)} / {formatCompactMark(formTemplate.attendanceMaxMarks)}
                   </Badge>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1613,7 +1639,7 @@ export const StudentProfilePage: React.FC = () => {
                   {dynTotals.grandObtained.toFixed(2)} / {dynTotals.grandMax} ({dynTotals.percentage.toFixed(2)}%)
                 </p>
                 <p className="text-xs text-cream-200/80 mt-0.5 ltr-num">
-                  Quran {dynTotals.quranObtained} • Deeniyaat {dynTotals.deeniyaatObtained} • Attendance {dynTotals.attendanceObtained.toFixed(2)}
+                  {tTerm(formTemplate.firstAssessmentLabel)} {dynTotals.quranObtained} • {tTerm(formTemplate.secondAssessmentLabel)} {dynTotals.deeniyaatObtained} • {tTerm(formTemplate.attendanceLabel)} {dynTotals.attendanceObtained.toFixed(2)}
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -1828,12 +1854,14 @@ export const StudentProfilePage: React.FC = () => {
                                         </div>
                                       </td>
                                     </tr>
-                                    {isExpanded && (
+                                    {isExpanded && (() => {
+                                      const histTpl = resolveDisplayExamTemplate(ex, activeTemplate);
+                                      return (
                                       <tr className="bg-[#FAF8F3]/80">
                                         <td colSpan={8} className="px-4 py-3 text-xs">
                                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                                             <div className="rounded-lg border border-cream-200 bg-white p-2.5 space-y-1">
-                                              <p className="font-bold text-navy-800">{t('exam.quranQaida')}</p>
+                                              <p className="font-bold text-navy-800">{tTerm(histTpl.firstAssessmentLabel)}</p>
                                               {schemaFields && ex.customScoresByFieldId ? (
                                                 schemaFields.quranFields.map((qf) => (
                                                   <p key={qf.id} className="text-[11px] text-navy-600 flex justify-between gap-2">
@@ -1855,10 +1883,21 @@ export const StudentProfilePage: React.FC = () => {
                                               )}
                                             </div>
                                             <div className="rounded-lg border border-cream-200 bg-white p-2.5 space-y-1">
-                                              <p className="font-bold text-navy-800">{t('exam.deeniyaat')}</p>
-                                              <p className="text-[11px] text-navy-600 ltr-num">
-                                                {ex.deeniyaatObtained} / {ex.deeniyaatMax}
-                                              </p>
+                                              <p className="font-bold text-navy-800">{tTerm(histTpl.secondAssessmentLabel)}</p>
+                                              {schemaFields && ex.customScoresByFieldId && schemaFields.deeniyaatFields.length > 1 ? (
+                                                schemaFields.deeniyaatFields.map((df) => (
+                                                  <p key={df.id} className="text-[11px] text-navy-600 flex justify-between gap-2">
+                                                    <span>{tTerm(df.label)}</span>
+                                                    <span className="font-bold ltr-num">
+                                                      {ex.customScoresByFieldId?.[df.id] ?? 0} / {df.maxMarks}
+                                                    </span>
+                                                  </p>
+                                                ))
+                                              ) : (
+                                                <p className="text-[11px] text-navy-600 ltr-num">
+                                                  {ex.deeniyaatObtained} / {ex.deeniyaatMax}
+                                                </p>
+                                              )}
                                               {ex.deeniyaatSyllabusCovered && (
                                                 <p dir="auto" className="text-[11px] text-navy-500 pt-1 border-t border-cream-100">
                                                   {ex.deeniyaatSyllabusCovered}
@@ -1867,7 +1906,7 @@ export const StudentProfilePage: React.FC = () => {
                                             </div>
                                             <div className="rounded-lg border border-cream-200 bg-white p-2.5 space-y-1">
                                               <p className="font-bold text-navy-800">
-                                                {t('exam.attendance')} &amp; {t('exam.remarks')}
+                                                {tTerm(histTpl.attendanceLabel)} &amp; {t('exam.remarks')}
                                               </p>
                                               <p className="text-[11px] text-navy-600 ltr-num">
                                                 {formatNumber(ex.attendanceObtained)} / {ex.attendanceMax}
@@ -1884,7 +1923,8 @@ export const StudentProfilePage: React.FC = () => {
                                           </div>
                                         </td>
                                       </tr>
-                                    )}
+                                      );
+                                    })()}
                                   </React.Fragment>
                                 );
                               })}

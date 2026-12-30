@@ -119,6 +119,251 @@ END;
 $$;
 
 -- -----------------------------------------------------------------------------
+-- 2B. SELF-CONTAINED IDEMPOTENT COLUMN & TABLE GUARDS (005 -> 015 PARITY)
+-- Ensures all columns selected by v_student_fee_balances, v_class_merit_rankings,
+-- v_student_exam_summary, and session detach RPCs exist cleanly with exact
+-- original types/defaults/constraints even if earlier migrations (010-015) were
+-- skipped before running 017. Never drops or overwrites existing rows.
+-- -----------------------------------------------------------------------------
+
+-- Ensure students status constraint + 005/006/011 columns exist
+DO $$
+DECLARE
+  v_constraint_name TEXT;
+BEGIN
+  FOR v_constraint_name IN
+    SELECT c.conname
+    FROM pg_constraint c
+    JOIN pg_class t ON t.oid = c.conrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    WHERE n.nspname = 'public'
+      AND t.relname = 'students'
+      AND c.contype = 'c'
+      AND pg_get_constraintdef(c.oid) ILIKE '%status%'
+  LOOP
+    EXECUTE format('ALTER TABLE public.students DROP CONSTRAINT IF EXISTS %I', v_constraint_name);
+  END LOOP;
+END $$;
+
+ALTER TABLE public.students
+  ADD CONSTRAINT students_status_check
+  CHECK (status IN ('active', 'inactive', 'archived', 'transferred', 'suspended'));
+
+ALTER TABLE public.students
+  ADD COLUMN IF NOT EXISTS auto_deduct_fee BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS monthly_fee_amount NUMERIC(10,2),
+  ADD COLUMN IF NOT EXISTS auto_deduct_day INTEGER NOT NULL DEFAULT 1,
+  ADD COLUMN IF NOT EXISTS fee_payment_mode TEXT NOT NULL DEFAULT 'monthly',
+  ADD COLUMN IF NOT EXISTS auto_start_month TEXT,
+  ADD COLUMN IF NOT EXISTS fee_pending_from_date DATE,
+  ADD COLUMN IF NOT EXISTS fee_pending_till_date DATE,
+  ADD COLUMN IF NOT EXISTS legacy_arrears_amount NUMERIC(10,2) NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS suspension_reason TEXT;
+
+ALTER TABLE public.students DROP CONSTRAINT IF EXISTS students_auto_deduct_day_check;
+ALTER TABLE public.students
+  ADD CONSTRAINT students_auto_deduct_day_check CHECK (auto_deduct_day BETWEEN 1 AND 28);
+
+ALTER TABLE public.students DROP CONSTRAINT IF EXISTS students_fee_payment_mode_check;
+ALTER TABLE public.students
+  ADD CONSTRAINT students_fee_payment_mode_check CHECK (fee_payment_mode IN ('monthly', 'auto'));
+
+ALTER TABLE public.students DROP CONSTRAINT IF EXISTS students_auto_start_month_check;
+ALTER TABLE public.students
+  ADD CONSTRAINT students_auto_start_month_check
+  CHECK (auto_start_month IS NULL OR auto_start_month ~ '^[0-9]{4}-(0[1-9]|1[0-2])$');
+
+ALTER TABLE public.students DROP CONSTRAINT IF EXISTS students_fee_pending_range_check;
+ALTER TABLE public.students
+  ADD CONSTRAINT students_fee_pending_range_check
+  CHECK (
+    fee_pending_till_date IS NULL
+    OR fee_pending_from_date IS NULL
+    OR fee_pending_till_date >= fee_pending_from_date
+  );
+
+ALTER TABLE public.students DROP CONSTRAINT IF EXISTS students_legacy_arrears_check;
+ALTER TABLE public.students
+  ADD CONSTRAINT students_legacy_arrears_check CHECK (legacy_arrears_amount >= 0);
+
+-- Ensure 005/006 fee_payments columns exist
+ALTER TABLE public.fee_payments
+  ADD COLUMN IF NOT EXISTS fee_month TEXT,
+  ADD COLUMN IF NOT EXISTS entry_source TEXT NOT NULL DEFAULT 'manual',
+  ADD COLUMN IF NOT EXISTS covered_from_date DATE,
+  ADD COLUMN IF NOT EXISTS covered_till_date DATE;
+
+ALTER TABLE public.fee_payments DROP CONSTRAINT IF EXISTS fee_payments_entry_source_check;
+ALTER TABLE public.fee_payments
+  ADD CONSTRAINT fee_payments_entry_source_check
+  CHECK (entry_source IN ('manual', 'auto_deduct', 'advance_topup', 'reversal'));
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_single_auto_deduct_per_student_month
+  ON public.fee_payments (maktab_id, student_id, fee_month)
+  WHERE entry_source = 'auto_deduct' AND fee_month IS NOT NULL;
+
+-- Ensure 007 exams columns exist
+ALTER TABLE public.exams
+  ADD COLUMN IF NOT EXISTS exam_status TEXT NOT NULL DEFAULT 'draft',
+  ADD COLUMN IF NOT EXISTS period_from_date DATE,
+  ADD COLUMN IF NOT EXISTS period_till_date DATE;
+
+ALTER TABLE public.exams DROP CONSTRAINT IF EXISTS exams_exam_status_check;
+ALTER TABLE public.exams
+  ADD CONSTRAINT exams_exam_status_check CHECK (exam_status IN ('draft', 'published', 'pending'));
+
+ALTER TABLE public.exams DROP CONSTRAINT IF EXISTS exams_period_range_check;
+ALTER TABLE public.exams
+  ADD CONSTRAINT exams_period_range_check
+  CHECK (period_till_date IS NULL OR period_from_date IS NULL OR period_till_date >= period_from_date);
+
+-- Ensure 007 / 008 / 011 (subject_remarks) / 012 (session_name_snapshot) exam_results columns exist
+ALTER TABLE public.exam_results
+  ADD COLUMN IF NOT EXISTS exam_date DATE,
+  ADD COLUMN IF NOT EXISTS exam_status TEXT NOT NULL DEFAULT 'draft',
+  ADD COLUMN IF NOT EXISTS period_from_date DATE,
+  ADD COLUMN IF NOT EXISTS period_till_date DATE,
+  ADD COLUMN IF NOT EXISTS attendance_present_days INTEGER,
+  ADD COLUMN IF NOT EXISTS attendance_working_days INTEGER,
+  ADD COLUMN IF NOT EXISTS attendance_sundays_count INTEGER,
+  ADD COLUMN IF NOT EXISTS attendance_months_breakdown JSONB NOT NULL DEFAULT '[]'::jsonb,
+  ADD COLUMN IF NOT EXISTS custom_scores JSONB NOT NULL DEFAULT '{}'::jsonb,
+  ADD COLUMN IF NOT EXISTS field_schema_snapshot JSONB NOT NULL DEFAULT '[]'::jsonb,
+  ADD COLUMN IF NOT EXISTS quran_max_total NUMERIC(6,2) NOT NULL DEFAULT 100,
+  ADD COLUMN IF NOT EXISTS deeniyaat_max_total NUMERIC(6,2) NOT NULL DEFAULT 100,
+  ADD COLUMN IF NOT EXISTS attendance_max_total NUMERIC(6,2) NOT NULL DEFAULT 100,
+  ADD COLUMN IF NOT EXISTS overall_max_total NUMERIC(6,2) NOT NULL DEFAULT 300,
+  ADD COLUMN IF NOT EXISTS custom_quran_total NUMERIC(6,2),
+  ADD COLUMN IF NOT EXISTS custom_deeniyaat_total NUMERIC(6,2),
+  ADD COLUMN IF NOT EXISTS custom_grand_total NUMERIC(6,2),
+  ADD COLUMN IF NOT EXISTS subject_remarks JSONB NOT NULL DEFAULT '{}'::jsonb,
+  ADD COLUMN IF NOT EXISTS class_name_snapshot TEXT,
+  ADD COLUMN IF NOT EXISTS session_name_snapshot TEXT;
+
+ALTER TABLE public.exam_results DROP CONSTRAINT IF EXISTS exam_results_exam_status_check;
+ALTER TABLE public.exam_results
+  ADD CONSTRAINT exam_results_exam_status_check CHECK (exam_status IN ('draft', 'published', 'pending'));
+
+ALTER TABLE public.exam_results DROP CONSTRAINT IF EXISTS exam_results_period_range_check;
+ALTER TABLE public.exam_results
+  ADD CONSTRAINT exam_results_period_range_check
+  CHECK (period_till_date IS NULL OR period_from_date IS NULL OR period_till_date >= period_from_date);
+
+ALTER TABLE public.exam_results DROP CONSTRAINT IF EXISTS exam_results_att_present_check;
+ALTER TABLE public.exam_results
+  ADD CONSTRAINT exam_results_att_present_check
+  CHECK (attendance_present_days IS NULL OR attendance_present_days >= 0);
+
+ALTER TABLE public.exam_results DROP CONSTRAINT IF EXISTS exam_results_att_working_check;
+ALTER TABLE public.exam_results
+  ADD CONSTRAINT exam_results_att_working_check
+  CHECK (attendance_working_days IS NULL OR attendance_working_days >= 0);
+
+ALTER TABLE public.exam_results DROP CONSTRAINT IF EXISTS exam_results_att_sundays_check;
+ALTER TABLE public.exam_results
+  ADD CONSTRAINT exam_results_att_sundays_check
+  CHECK (attendance_sundays_count IS NULL OR attendance_sundays_count >= 0);
+
+ALTER TABLE public.exam_results DROP CONSTRAINT IF EXISTS exam_results_att_bounds_check;
+ALTER TABLE public.exam_results
+  ADD CONSTRAINT exam_results_att_bounds_check
+  CHECK (
+    attendance_present_days IS NULL
+    OR attendance_working_days IS NULL
+    OR attendance_present_days <= attendance_working_days
+  );
+
+ALTER TABLE public.exam_results DROP CONSTRAINT IF EXISTS exam_results_att_json_array_check;
+ALTER TABLE public.exam_results
+  ADD CONSTRAINT exam_results_att_json_array_check
+  CHECK (jsonb_typeof(attendance_months_breakdown) = 'array');
+
+ALTER TABLE public.exam_results DROP CONSTRAINT IF EXISTS exam_results_custom_scores_obj_check;
+ALTER TABLE public.exam_results
+  ADD CONSTRAINT exam_results_custom_scores_obj_check
+  CHECK (jsonb_typeof(custom_scores) = 'object');
+
+ALTER TABLE public.exam_results DROP CONSTRAINT IF EXISTS exam_results_field_snapshot_arr_check;
+ALTER TABLE public.exam_results
+  ADD CONSTRAINT exam_results_field_snapshot_arr_check
+  CHECK (jsonb_typeof(field_schema_snapshot) = 'array');
+
+ALTER TABLE public.exam_results DROP CONSTRAINT IF EXISTS exam_results_subject_remarks_obj_check;
+ALTER TABLE public.exam_results
+  ADD CONSTRAINT exam_results_subject_remarks_obj_check
+  CHECK (jsonb_typeof(subject_remarks) = 'object');
+
+-- Ensure 012/015 student_class_history table + columns exist if 012/015 were not yet executed
+CREATE TABLE IF NOT EXISTS public.student_class_history (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  maktab_id UUID NOT NULL REFERENCES public.maktabs(id) ON DELETE RESTRICT,
+  student_id UUID NOT NULL REFERENCES public.students(id) ON DELETE CASCADE,
+  from_class_id UUID NOT NULL REFERENCES public.classes(id) ON DELETE RESTRICT,
+  from_class_name TEXT NOT NULL,
+  to_class_id UUID NOT NULL REFERENCES public.classes(id) ON DELETE RESTRICT,
+  to_class_name TEXT NOT NULL,
+  session_id UUID REFERENCES public.academic_sessions(id) ON DELETE SET NULL,
+  session_name TEXT NOT NULL,
+  to_session_id UUID REFERENCES public.academic_sessions(id) ON DELETE SET NULL,
+  to_session_name TEXT,
+  previous_roll_number TEXT NOT NULL DEFAULT '',
+  new_roll_number TEXT,
+  transfer_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  transfer_type TEXT NOT NULL DEFAULT 'promoted',
+  reason TEXT,
+  marks_summary JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT student_class_history_marks_summary_obj_check CHECK (jsonb_typeof(marks_summary) = 'object')
+);
+
+ALTER TABLE public.student_class_history
+  ADD COLUMN IF NOT EXISTS session_name TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS to_session_name TEXT,
+  ADD COLUMN IF NOT EXISTS transfer_type TEXT NOT NULL DEFAULT 'promoted';
+
+ALTER TABLE public.student_class_history DROP CONSTRAINT IF EXISTS student_class_history_transfer_type_check;
+ALTER TABLE public.student_class_history
+  ADD CONSTRAINT student_class_history_transfer_type_check
+  CHECK (transfer_type IN ('promoted', 'demoted'));
+
+CREATE INDEX IF NOT EXISTS idx_student_class_history_lookup
+  ON public.student_class_history (maktab_id, student_id, transfer_date DESC, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_student_class_history_student
+  ON public.student_class_history (student_id);
+
+DROP TRIGGER IF EXISTS trg_student_class_history_same_maktab ON public.student_class_history;
+CREATE TRIGGER trg_student_class_history_same_maktab
+  BEFORE INSERT OR UPDATE ON public.student_class_history
+  FOR EACH ROW EXECUTE FUNCTION public.enforce_same_maktab_class_history();
+
+ALTER TABLE public.student_class_history ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.student_class_history FROM PUBLIC, anon;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.student_class_history TO authenticated;
+
+DROP POLICY IF EXISTS "student_class_history_select_maktab" ON public.student_class_history;
+CREATE POLICY "student_class_history_select_maktab"
+  ON public.student_class_history FOR SELECT TO authenticated
+  USING (public.can_access_maktab(maktab_id));
+
+DROP POLICY IF EXISTS "student_class_history_insert_maktab" ON public.student_class_history;
+CREATE POLICY "student_class_history_insert_maktab"
+  ON public.student_class_history FOR INSERT TO authenticated
+  WITH CHECK (public.is_maktab_admin_for(maktab_id));
+
+DROP POLICY IF EXISTS "student_class_history_update_maktab" ON public.student_class_history;
+CREATE POLICY "student_class_history_update_maktab"
+  ON public.student_class_history FOR UPDATE TO authenticated
+  USING (public.is_maktab_admin_for(maktab_id))
+  WITH CHECK (public.is_maktab_admin_for(maktab_id));
+
+DROP POLICY IF EXISTS "student_class_history_delete_maktab" ON public.student_class_history;
+CREATE POLICY "student_class_history_delete_maktab"
+  ON public.student_class_history FOR DELETE TO authenticated
+  USING (public.is_maktab_admin_for(maktab_id));
+
+-- -----------------------------------------------------------------------------
 -- 3. MAKE session_id NULLABLE & CONVERT academic_sessions FKs TO ON DELETE SET NULL
 -- Never uses ON DELETE CASCADE on students, fee_payments, fee_waivers, marks, or expenses.
 -- Preserves every student and all historical financial/academic records cleanly.

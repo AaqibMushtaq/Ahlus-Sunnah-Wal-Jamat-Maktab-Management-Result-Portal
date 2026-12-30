@@ -29,7 +29,7 @@ interface TransferClassModalProps {
     targetClassId: string,
     newRollNumber: string,
     options: {
-      targetSessionId: string;
+      targetSessionId: string | null;
       transferDate: string;
       reason: string;
       transferType: TransferType;
@@ -173,7 +173,9 @@ export const TransferClassModal: React.FC<TransferClassModalProps> = ({
             <p className="text-[10px] font-bold uppercase tracking-wider text-navy-400">
               {t('transfer.currentSession')}
             </p>
-            <p className="mt-1.5 font-bold text-navy-800 truncate">{currentSession?.name || '—'}</p>
+            <p className="mt-1.5 font-bold text-navy-800 truncate">
+              {currentSession?.name || t('app.noSession')}
+            </p>
           </div>
         </div>
 

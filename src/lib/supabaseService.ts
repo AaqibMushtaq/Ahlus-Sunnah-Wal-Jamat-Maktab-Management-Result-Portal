@@ -450,7 +450,7 @@ export async function loadPortalDatabaseFromSupabase(
         fullName: r.full_name,
         fatherName: r.father_name,
         classId: r.class_id,
-        sessionId: r.session_id,
+        sessionId: r.session_id ?? null,
         admissionDate: r.admission_date,
         quranProgress: r.quran_progress || '',
         contactPhone: r.contact_phone || undefined,
@@ -559,7 +559,7 @@ export async function loadPortalDatabaseFromSupabase(
 
   const feeAccounts: FeeAccount[] = (feeAccountsRes.data ?? []).map((r) => ({
     id: r.id,
-    sessionId: r.session_id,
+    sessionId: r.session_id ?? null,
     studentId: r.student_id,
     totalApplicableFee: Number(r.total_applicable_fee),
     notes: r.notes || undefined,
@@ -570,7 +570,7 @@ export async function loadPortalDatabaseFromSupabase(
   const feePayments: FeePayment[] = (feePaymentsRes.data ?? []).map((r) => ({
     id: r.id,
     feeAccountId: r.fee_account_id,
-    sessionId: r.session_id,
+    sessionId: r.session_id ?? null,
     studentId: r.student_id,
     receiptNumber: r.receipt_number,
     amount: Number(r.amount),
@@ -589,7 +589,7 @@ export async function loadPortalDatabaseFromSupabase(
   const feeWaivers: FeeWaiver[] = (feeWaiversRes.data ?? []).map((r) => ({
     id: r.id,
     feeAccountId: r.fee_account_id,
-    sessionId: r.session_id,
+    sessionId: r.session_id ?? null,
     studentId: r.student_id,
     amount: Number(r.amount),
     reason: r.reason,
@@ -644,7 +644,7 @@ export async function loadPortalDatabaseFromSupabase(
 
       return {
         id: String(r.id),
-        sessionId: String(r.session_id),
+        sessionId: r.session_id ? String(r.session_id) : null,
         classId: String(r.class_id),
         studentId: String(r.student_id),
         examType: ((parent?.exam_type as ExamType) || 'monthly'),
@@ -714,7 +714,7 @@ export async function loadPortalDatabaseFromSupabase(
         fromClassName: String(r.from_class_name || ''),
         toClassId: String(r.to_class_id),
         toClassName: String(r.to_class_name || ''),
-        sessionId: String(r.session_id),
+        sessionId: r.session_id ? String(r.session_id) : null,
         sessionName: String(r.session_name || ''),
         toSessionId: (r.to_session_id as string | null | undefined) ?? null,
         toSessionName: (r.to_session_name as string | null | undefined) ?? null,
@@ -1082,6 +1082,95 @@ export async function deleteAcademicSessionSupabase(
   return { ok: true };
 }
 
+export async function deleteAcademicSessionWithDetachSupabase(
+  sessionId: string,
+  maktabId: string,
+  targetSessionId?: string | null,
+  clientOverride?: SupabaseClient
+): Promise<{
+  ok: boolean;
+  detachedStudentsCount?: number;
+  nextActiveSessionId?: string | null;
+  error?: string;
+}> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const cleanMaktab = maktabId.trim();
+  if (!isValidUuid(cleanMaktab)) {
+    return { ok: false, error: 'A valid Maktab UUID is required to delete an academic session.' };
+  }
+  const cleanTarget = targetSessionId?.trim() || null;
+
+  if (typeof client.rpc === 'function') {
+    const { data, error } = await client.rpc('delete_academic_session_with_detach', {
+      p_maktab_id: cleanMaktab,
+      p_session_id: sessionId,
+      p_target_session_id: cleanTarget,
+    });
+    if (!error) {
+      const payload = (data ?? {}) as {
+        detachedStudentsCount?: number;
+        nextActiveSessionId?: string | null;
+      };
+      return {
+        ok: true,
+        detachedStudentsCount: Number(payload.detachedStudentsCount ?? 0),
+        nextActiveSessionId: payload.nextActiveSessionId ?? null,
+      };
+    }
+    if (
+      error.code !== '42883' &&
+      error.code !== 'PGRST202' &&
+      !/delete_academic_session_with_detach/i.test(error.message)
+    ) {
+      return { ok: false, error: formatPostgresConflictError(error) };
+    }
+  }
+
+  // Fallback for pre-017/mock clients: detach/move students first, then strictly enforce .select('id') delete
+  const stTable = client.from('students');
+  if (typeof stTable?.update === 'function') {
+    const { error: moveErr } = await stTable
+      .update({ session_id: cleanTarget })
+      .eq('maktab_id', cleanMaktab)
+      .eq('session_id', sessionId);
+    if (moveErr) return { ok: false, error: formatPostgresConflictError(moveErr) };
+  }
+
+  const delRes = await deleteAcademicSessionSupabase(sessionId, cleanMaktab, client);
+  if (!delRes.ok) return { ok: false, error: delRes.error };
+  return { ok: true, detachedStudentsCount: 0, nextActiveSessionId: null };
+}
+
+export async function assignStudentsSessionSupabase(
+  studentIds: readonly string[],
+  maktabId: string,
+  targetSessionId: string | null,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; updatedCount?: number; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const cleanMaktab = maktabId.trim();
+  if (!isValidUuid(cleanMaktab)) {
+    return { ok: false, error: 'A valid Maktab UUID is required before reassigning student sessions.' };
+  }
+  if (studentIds.length === 0) return { ok: true, updatedCount: 0 };
+  const cleanTarget = targetSessionId?.trim() || null;
+  if (cleanTarget && !isValidUuid(cleanTarget)) {
+    return { ok: false, error: 'Selected academic session ID is invalid.' };
+  }
+
+  const { data, error } = await client
+    .from('students')
+    .update({ session_id: cleanTarget })
+    .in('id', [...studentIds])
+    .eq('maktab_id', cleanMaktab)
+    .select('id');
+
+  if (error) return { ok: false, error: formatPostgresConflictError(error) };
+  return { ok: true, updatedCount: data?.length ?? studentIds.length };
+}
+
 export async function upsertClassSupabase(
   cls: MaktabClass,
   clientOverride?: SupabaseClient,
@@ -1178,7 +1267,7 @@ export async function upsertStudentSupabase(
     full_name: student.fullName,
     father_name: student.fatherName,
     class_id: student.classId,
-    session_id: student.sessionId,
+    session_id: student.sessionId || null,
     admission_date: student.admissionDate,
     quran_progress: student.quranProgress || '',
     contact_phone: student.contactPhone || null,
@@ -1453,6 +1542,27 @@ export async function upsertFeeAccountSupabase(
     }
     payload.maktab_id = clean;
   }
+  if (account.sessionId === null) {
+    let existingQ = client
+      .from('fee_accounts')
+      .select('id')
+      .eq('student_id', account.studentId)
+      .is('session_id', null);
+    if (typeof payload.maktab_id === 'string') {
+      existingQ = existingQ.eq('maktab_id', payload.maktab_id);
+    }
+    const { data: existingRow, error: findErr } = await existingQ.limit(1).maybeSingle();
+    if (findErr) return { ok: false, error: findErr.message };
+    if (existingRow?.id) {
+      const { error: updErr } = await client
+        .from('fee_accounts')
+        .update({ total_applicable_fee: account.totalApplicableFee, notes: account.notes ?? null })
+        .eq('id', existingRow.id);
+      return updErr ? { ok: false, error: updErr.message } : { ok: true };
+    }
+    const { error: insErr } = await client.from('fee_accounts').insert(payload);
+    return insErr ? { ok: false, error: insErr.message } : { ok: true };
+  }
   const { error } = await client.from('fee_accounts').upsert(payload, {
     onConflict: 'session_id,student_id',
   });
@@ -1713,22 +1823,52 @@ async function ensureParentExamIdSupabase(
   client: SupabaseClient
 ): Promise<{ ok: boolean; examId?: string; error?: string }> {
   const examMonth = resolveExamMonthKey(record);
+  const examPayload = {
+    maktab_id: maktabId,
+    session_id: record.sessionId ?? null,
+    class_id: record.classId,
+    exam_type: record.examType,
+    title: `${formatExamBasisLabel(record.examType)} (${examMonth})`,
+    exam_month: examMonth,
+    exam_date: record.examDate || null,
+    exam_status: record.examStatus,
+    period_from_date: record.periodFromDate ?? null,
+    period_till_date: record.periodTillDate ?? null,
+    is_published: record.examStatus === 'published',
+  };
+  if (!record.sessionId) {
+    const { data: existingExam } = await client
+      .from('exams')
+      .select('id')
+      .eq('maktab_id', maktabId)
+      .is('session_id', null)
+      .eq('class_id', record.classId)
+      .eq('exam_type', record.examType)
+      .eq('exam_month', examMonth)
+      .limit(1)
+      .maybeSingle();
+    if (existingExam?.id) {
+      const { error: updErr } = await client
+        .from('exams')
+        .update(examPayload)
+        .eq('id', existingExam.id);
+      if (updErr) return { ok: false, error: updErr.message };
+      return { ok: true, examId: String(existingExam.id) };
+    }
+    const { data: insertedExam, error: insErr } = await client
+      .from('exams')
+      .insert(examPayload)
+      .select('id')
+      .single();
+    if (insErr || !insertedExam?.id) {
+      return { ok: false, error: insErr?.message || 'Could not resolve exam definition row.' };
+    }
+    return { ok: true, examId: String(insertedExam.id) };
+  }
   const { data, error } = await client
     .from('exams')
     .upsert(
-      {
-        maktab_id: maktabId,
-        session_id: record.sessionId,
-        class_id: record.classId,
-        exam_type: record.examType,
-        title: `${formatExamBasisLabel(record.examType)} (${examMonth})`,
-        exam_month: examMonth,
-        exam_date: record.examDate || null,
-        exam_status: record.examStatus,
-        period_from_date: record.periodFromDate ?? null,
-        period_till_date: record.periodTillDate ?? null,
-        is_published: record.examStatus === 'published',
-      },
+      examPayload,
       { onConflict: 'maktab_id,session_id,class_id,exam_type,exam_month' }
     )
     .select('id')
@@ -2082,7 +2222,7 @@ export async function saveStudentFeePlanSupabase(
   input: {
     studentId: string;
     maktabId: string;
-    sessionId: string;
+    sessionId: string | null;
     isActiveStudent: boolean;
     feePaymentMode: 'monthly' | 'auto';
     monthlyFeeAmount: number | null;

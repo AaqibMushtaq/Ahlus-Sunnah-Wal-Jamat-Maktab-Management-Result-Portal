@@ -12,8 +12,12 @@ import {
   getClassDeleteGuard,
   getDaysInMonth,
   getNextMonthKey,
+  getSessionDeleteImpact,
+  getSessionDisplayLabel,
   isClassArchived,
+  isStudentWithoutSession,
   rankStandardizedExamResults,
+  resolveNextActiveSessionAfterDelete,
   resolveStudentExamRow,
   simulateMonthlyAutoDeduct,
   sortClassesNaturally,
@@ -23,7 +27,7 @@ import {
   type StandardizedExamResult,
 } from './maktabModel';
 import { buildBackupBundle, validateBackupJson } from './backup';
-import type { ComputedStudentResult, SavedExamResultRecord } from '@/types/database';
+import type { ComputedStudentResult, SavedExamResultRecord, Student } from '@/types/database';
 import { createInitialDatabase } from './seedData';
 
 describe('Standardized 300-Mark Maktab Model (005)', () => {
@@ -497,5 +501,127 @@ describe('Natural Class Sorting & Archived Status Helpers', () => {
     const loadedClasses = rehydrated.bundle!.data.classes;
     expect(loadedClasses.some((c) => c.id === db.classes[2].id)).toBe(false);
     expect(loadedClasses.filter((c) => !isClassArchived(c)).some((c) => c.id === clsId)).toBe(false);
+  });
+});
+
+describe('Easy Session Deletion, Detach ("No Session") & Active Fallback (017)', () => {
+  it('computes full delete impact (active, archived, exams, payments, waivers) scoped to the same Maktab', () => {
+    const db = createInitialDatabase();
+    const s1 = {
+      ...db.sessions[0],
+      id: 'sess-lone-1',
+      maktabId: 'm1',
+      name: '2026-2027 Term 1',
+      startDate: '2026-04-01',
+      endDate: '2027-03-31',
+      isCurrent: true,
+      status: 'active' as const,
+    };
+    const s2 = {
+      ...s1,
+      id: 'sess-lone-2',
+      name: '2027-2028 Term 1',
+      startDate: '2027-04-01',
+      endDate: '2028-03-31',
+      isCurrent: false,
+      status: 'upcoming' as const,
+    };
+    const sArchived = {
+      ...s1,
+      id: 'sess-lone-arch',
+      name: '2025 Archived',
+      startDate: '2025-04-01',
+      isCurrent: false,
+      status: 'archived' as const,
+    };
+    const sOtherMaktab = {
+      ...s1,
+      id: 'sess-bilal-1',
+      maktabId: 'm2',
+      name: 'Bilal Session',
+      isCurrent: true,
+    };
+    const makeStu = (id: string, status: 'active' | 'archived'): Student => ({
+      id,
+      maktabId: 'm1',
+      studentCode: `CODE-${id}`,
+      rollNumber: id === 'st-1' ? '1' : '2',
+      fullName: id,
+      fatherName: 'Father',
+      classId: db.classes[0].id,
+      sessionId: 'sess-lone-1',
+      admissionDate: '2026-09-01',
+      quranProgress: '',
+      status,
+      archived: status === 'archived',
+      createdAt: '',
+      updatedAt: '',
+    });
+    const stActive = makeStu('st-1', 'active');
+    const stArch = makeStu('st-2', 'archived');
+
+    const impact = getSessionDeleteImpact({
+      session: s1,
+      sessions: [s1, s2, sArchived, sOtherMaktab],
+      students: [stActive, stArch],
+      attendancePeriods: [{ sessionId: 'sess-lone-1' }],
+      attendanceRecords: [],
+      subjects: [],
+      examResults: [{ id: 'er-1', studentId: 'st-1', classId: db.classes[0].id, sessionId: 'sess-lone-1', examType: 'monthly', examDate: '2026-12-20', examStatus: 'draft', quranAdayegi: 40, quranRawanee: 20, quranLehja: 15, quranObtained: 75, quranMax: 100, deeniyaatObtained: 80, deeniyaatMax: 100, attendanceObtained: 85, attendanceMax: 100, grandObtained: 240, grandMax: 300, percentage: 80, quranSyllabusCovered: '', deeniyaatSyllabusCovered: '', updatedAt: '' }],
+      feePayments: [{ id: 'fp-1', feeAccountId: 'fa-1', sessionId: 'sess-lone-1', studentId: 'st-1', receiptNumber: 'R1', amount: 200, paymentDate: '2026-12-01', paymentMethod: 'cash', entryType: 'payment', createdAt: '' }],
+      feeWaivers: [],
+    });
+
+    expect(impact.activeStudentCount).toBe(1);
+    expect(impact.archivedStudentCount).toBe(1);
+    expect(impact.totalStudentCount).toBe(2);
+    expect(impact.examResultCount).toBe(1);
+    expect(impact.paymentCount).toBe(1);
+    expect(impact.periodCount).toBe(1);
+    expect(impact.replacementSessions.map((s) => s.id)).toEqual(['sess-lone-2']);
+    expect(impact.nextFallbackActiveSession?.id).toBe('sess-lone-2');
+
+    // Detached student has isStudentWithoutSession=true and clean label
+    const detached = { ...stActive, sessionId: null };
+    expect(isStudentWithoutSession(detached, [s2])).toBe(true);
+    expect(isStudentWithoutSession(stActive, [s2])).toBe(true);
+    expect(isStudentWithoutSession({ ...stActive, sessionId: 'sess-lone-2' }, [s2])).toBe(false);
+    expect(getSessionDisplayLabel(null, [s2])).toBe('No Session');
+    expect(getSessionDisplayLabel('missing-id', [s2], 'کوئی سیشن نہیں')).toBe('کوئی سیشن نہیں');
+    expect(getSessionDisplayLabel('sess-lone-2', [s2])).toBe('2027-2028 Term 1');
+  });
+
+  it('promotes same-Maktab fallback session when deleting active, or settles to null (No Active Session) when 0 remain', () => {
+    const db = createInitialDatabase();
+    const base = db.sessions[0];
+    const activeLone = { ...base, id: 'lone-a', maktabId: 'm1', startDate: '2026-04-01', isCurrent: true, status: 'active' as const };
+    const fallbackOld = { ...base, id: 'lone-b', maktabId: 'm1', startDate: '2025-04-01', isCurrent: false, status: 'upcoming' as const };
+    const fallbackNew = { ...base, id: 'lone-c', maktabId: 'm1', startDate: '2027-04-01', isCurrent: false, status: 'upcoming' as const };
+    const otherMaktab = { ...base, id: 'bilal-a', maktabId: 'm2', startDate: '2028-04-01', isCurrent: true, status: 'active' as const };
+
+    // Preferred target session wins
+    expect(
+      resolveNextActiveSessionAfterDelete({
+        deletedSession: activeLone,
+        sessions: [activeLone, fallbackOld, fallbackNew, otherMaktab],
+        preferredTargetSessionId: 'lone-b',
+      })?.id
+    ).toBe('lone-b');
+
+    // Otherwise newest non-archived in same Maktab wins
+    expect(
+      resolveNextActiveSessionAfterDelete({
+        deletedSession: activeLone,
+        sessions: [activeLone, fallbackOld, fallbackNew, otherMaktab],
+      })?.id
+    ).toBe('lone-c');
+
+    // Zero remaining sessions in m1 returns null (never leaks m2's session!)
+    expect(
+      resolveNextActiveSessionAfterDelete({
+        deletedSession: activeLone,
+        sessions: [activeLone, otherMaktab],
+      })
+    ).toBeNull();
   });
 });

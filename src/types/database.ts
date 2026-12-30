@@ -101,7 +101,7 @@ export interface Student {
   fullName: string;
   fatherName: string;
   classId: string;
-  sessionId: string;
+  sessionId: string | null;
   admissionDate: string;
   quranProgress: string;
   contactPhone?: string;
@@ -203,7 +203,7 @@ export interface StudentMark {
 
 export interface FeeAccount {
   id: string;
-  sessionId: string;
+  sessionId: string | null;
   studentId: string;
   totalApplicableFee: number;
   notes?: string;
@@ -214,7 +214,7 @@ export interface FeeAccount {
 export interface FeePayment {
   id: string;
   feeAccountId: string;
-  sessionId: string;
+  sessionId: string | null;
   studentId: string;
   receiptNumber: string;
   amount: number; // positive payment, negative correction/reversal
@@ -233,7 +233,7 @@ export interface FeePayment {
 export interface FeeWaiver {
   id: string;
   feeAccountId: string;
-  sessionId: string;
+  sessionId: string | null;
   studentId: string;
   amount: number;
   reason: string;
@@ -329,7 +329,7 @@ export interface ComputedStudentResult {
 
 export interface SavedExamResultRecord {
   id: string;
-  sessionId: string;
+  sessionId: string | null;
   classId: string;
   studentId: string;
   examType: 'monthly' | 'six_month' | 'yearly';
@@ -360,6 +360,7 @@ export interface SavedExamResultRecord {
   customScoresByFieldId?: Record<string, number>;
   fieldSchemaSnapshot?: SavedExamFieldTemplate;
   classNameSnapshot?: string;
+  sessionNameSnapshot?: string;
   updatedAt: string;
 }
 
@@ -371,7 +372,7 @@ export interface StudentClassHistory {
   fromClassName: string;
   toClassId: string;
   toClassName: string;
-  sessionId: string;
+  sessionId: string | null;
   sessionName: string;
   toSessionId?: string | null;
   toSessionName?: string | null;

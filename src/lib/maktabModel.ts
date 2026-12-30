@@ -1290,13 +1290,13 @@ export interface TransferRollResolution {
 export function findActiveRollConflict(params: {
   rollNumber: string;
   targetClassId: string;
-  targetSessionId: string;
+  targetSessionId: string | null | undefined;
   excludeStudentId: string;
   students: readonly Student[];
   maktabId?: string | null;
 }): Student | undefined {
   const normalized = params.rollNumber.trim().toLowerCase();
-  if (!normalized) return undefined;
+  if (!normalized || !params.targetSessionId) return undefined;
   return params.students.find(
     (s) =>
       s.id !== params.excludeStudentId &&
@@ -1316,19 +1316,21 @@ export function findActiveRollConflict(params: {
 export function resolveTransferRollSuggestion(params: {
   student: Pick<Student, 'id' | 'rollNumber' | 'classId' | 'maktabId'>;
   targetClassId: string;
-  targetSessionId: string;
+  targetSessionId: string | null | undefined;
   students: readonly Student[];
   activeClasses?: readonly MaktabClass[];
 }): TransferRollResolution {
   const { student, targetClassId, targetSessionId, students, activeClasses = [] } = params;
-  const activeInTarget = students.filter(
-    (s) =>
-      s.id !== student.id &&
-      s.sessionId === targetSessionId &&
-      s.classId === targetClassId &&
-      (!student.maktabId || !s.maktabId || s.maktabId === student.maktabId) &&
-      isActiveRosterStudent(s)
-  );
+  const activeInTarget = targetSessionId
+    ? students.filter(
+        (s) =>
+          s.id !== student.id &&
+          s.sessionId === targetSessionId &&
+          s.classId === targetClassId &&
+          (!student.maktabId || !s.maktabId || s.maktabId === student.maktabId) &&
+          isActiveRosterStudent(s)
+      )
+    : [];
 
   const takenLower = new Set(activeInTarget.map((s) => s.rollNumber.trim().toLowerCase()));
   const usedNumeric = new Set<number>();
@@ -1941,5 +1943,118 @@ export function getSessionDeleteGuard(params: {
     subjectCount: 0,
     waiverCount: 0,
     reason: null,
+  };
+}
+
+/**
+ * Returns true if the student currently belongs to "No Session" (null/empty or deleted session).
+ */
+export function isStudentWithoutSession(
+  student: Pick<Student, 'sessionId'>,
+  sessions: readonly AcademicSession[]
+): boolean {
+  if (!student.sessionId) return true;
+  return !sessions.some((s) => s.id === student.sessionId);
+}
+
+/**
+ * Unified session display label across Profile, Directory, Edit modals & History:
+ * returns matching session name or `noSessionLabel` ("No Session").
+ */
+export function getSessionDisplayLabel(
+  sessionId: string | null | undefined,
+  sessions: readonly AcademicSession[],
+  noSessionLabel = 'No Session'
+): string {
+  if (!sessionId) return noSessionLabel;
+  return sessions.find((s) => s.id === sessionId)?.name || noSessionLabel;
+}
+
+export interface SessionDeleteImpact {
+  session: AcademicSession;
+  activeStudentCount: number;
+  archivedStudentCount: number;
+  totalStudentCount: number;
+  examResultCount: number;
+  paymentCount: number;
+  attendanceCount: number;
+  periodCount: number;
+  subjectCount: number;
+  waiverCount: number;
+  replacementSessions: AcademicSession[];
+  nextFallbackActiveSession: AcademicSession | null;
+}
+
+/**
+ * Resolves which non-archived session in the same Maktab becomes active if `deletedSessionId`
+ * was the currently active session, or `null` if zero sessions remain ("No Active Session").
+ */
+export function resolveNextActiveSessionAfterDelete(params: {
+  deletedSession: AcademicSession;
+  sessions: readonly AcademicSession[];
+  preferredTargetSessionId?: string | null;
+}): AcademicSession | null {
+  const { deletedSession, sessions, preferredTargetSessionId } = params;
+  if (!deletedSession.isCurrent) return null;
+
+  const targetMaktab = deletedSession.maktabId ?? null;
+  const candidates = sessions.filter(
+    (s) =>
+      s.id !== deletedSession.id &&
+      (s.maktabId ?? null) === targetMaktab &&
+      s.status !== 'archived'
+  );
+  if (candidates.length === 0) return null;
+
+  if (preferredTargetSessionId) {
+    const preferred = candidates.find((s) => s.id === preferredTargetSessionId);
+    if (preferred) return preferred;
+  }
+
+  return [...candidates].sort((a, b) => b.startDate.localeCompare(a.startDate))[0] ?? null;
+}
+
+/**
+ * Computes full impact details for the Easy Session Delete confirmation dialog.
+ */
+export function getSessionDeleteImpact(params: {
+  session: AcademicSession;
+  sessions: readonly AcademicSession[];
+  students: readonly Student[];
+  attendancePeriods: readonly { sessionId: string }[];
+  attendanceRecords: readonly AttendanceRecord[];
+  subjects: readonly Subject[];
+  examResults: readonly SavedExamResultRecord[];
+  feePayments: readonly FeePayment[];
+  feeWaivers: readonly FeeWaiver[];
+}): SessionDeleteImpact {
+  const sid = params.session.id;
+  const linkedStudents = params.students.filter((s) => s.sessionId === sid);
+  const activeStudentCount = linkedStudents.filter((s) => isActiveRosterStudent(s)).length;
+  const archivedStudentCount = linkedStudents.length - activeStudentCount;
+  const replacementSessions = params.sessions.filter(
+    (s) =>
+      s.id !== sid &&
+      (s.maktabId ?? null) === (params.session.maktabId ?? null) &&
+      s.status !== 'archived'
+  );
+  const nextFallbackActiveSession = resolveNextActiveSessionAfterDelete({
+    deletedSession: params.session,
+    sessions: params.sessions,
+  });
+
+  return {
+    session: params.session,
+    activeStudentCount,
+    archivedStudentCount,
+    totalStudentCount: linkedStudents.length,
+    examResultCount: params.examResults.filter((er) => er.sessionId === sid).length,
+    paymentCount: params.feePayments.filter((p) => p.sessionId === sid).length,
+    attendanceCount: params.attendanceRecords.filter((r) => r.sessionId === sid).length,
+    periodCount: params.attendancePeriods.filter((p) => p.sessionId === sid).length,
+    subjectCount: params.subjects.filter((s) => s.sessionId === sid).length,
+    waiverCount: params.feeWaivers.filter((w) => w.sessionId === sid).length,
+    replacementSessions,
+    nextFallbackActiveSession,
   };
 }

@@ -293,4 +293,47 @@ describe('studentDirectory helpers', () => {
     expect(partial.dotClass).toContain('red');
     expect(partial.labelKey).toBe('due');
   });
+
+  it('keeps "No Session" (null/deleted session) students visible in default directory and supports no_session / specific session filters', () => {
+    const sActive = makeSession('sess-lone', 'maktab-lone', true);
+    const sOther = { ...makeSession('sess-lone-2', 'maktab-lone', false), name: 'Next Session' };
+    const maktabLone: Maktab = { ...DEFAULT_KHREW_MAKTABS[0], id: 'maktab-lone' };
+
+    const stValid = makeStudent({ id: 'st-v', rollNumber: '1', maktabId: 'maktab-lone', sessionId: 'sess-lone', classId: 'class-nazra', status: 'active' });
+    const stNull = makeStudent({ id: 'st-n', rollNumber: '2', maktabId: 'maktab-lone', sessionId: null, classId: 'class-nazra', status: 'active' });
+    const stOrphan = makeStudent({ id: 'st-o', rollNumber: '3', maktabId: 'maktab-lone', sessionId: 'deleted-session', classId: 'class-nazra', status: 'active' });
+    const stOther = makeStudent({ id: 'st-x', rollNumber: '4', maktabId: 'maktab-lone', sessionId: 'sess-lone-2', classId: 'class-nazra', status: 'active' });
+
+    const common = {
+      students: [stValid, stNull, stOrphan, stOther],
+      maktabs: [maktabLone],
+      sessions: [sActive, sOther],
+      currentSessionId: 'sess-lone',
+      isSuperAdmin: true,
+      activeMaktabId: 'maktab-lone',
+      assignedMaktabId: null,
+      maktabFilter: 'all' as const,
+      classFilter: 'all' as const,
+      statusFilter: 'active' as const,
+      search: '',
+    };
+
+    // Default 'all' view shows active session students + detached/orphan No Session students without hiding anyone
+    expect(filterDirectoryStudents({ ...common, sessionFilter: 'all' }).map((s) => s.id)).toEqual([
+      'st-v',
+      'st-n',
+      'st-o',
+    ]);
+
+    // 'no_session' filter isolates only null/orphaned students
+    expect(filterDirectoryStudents({ ...common, sessionFilter: 'no_session' }).map((s) => s.id)).toEqual([
+      'st-n',
+      'st-o',
+    ]);
+
+    // Specific session filter shows only students in that session
+    expect(filterDirectoryStudents({ ...common, sessionFilter: 'sess-lone-2' }).map((s) => s.id)).toEqual([
+      'st-x',
+    ]);
+  });
 });

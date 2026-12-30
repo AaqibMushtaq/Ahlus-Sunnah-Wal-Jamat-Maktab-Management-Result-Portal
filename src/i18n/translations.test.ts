@@ -138,6 +138,19 @@ describe('Bilingual i18n & RTL Urdu support', () => {
       'sessions.restoreSession',
       'sessions.setActive',
       'sessions.setAsActive',
+      'app.noActiveSession',
+      'app.noSession',
+      'common.change',
+      'sessions.archiveInstead',
+      'sessions.changeSession',
+      'sessions.assignSession',
+      'sessions.allSessions',
+      'sessions.noSessionFilter',
+      'sessions.leaveNoSession',
+      'sessions.moveStudentsTo',
+      'sessions.assignAllToSession',
+      'sessions.noSessionBanner',
+      'sessions.detachNotice',
     ];
     for (const k of requiredKeys) {
       expect(getTranslation('en', k).trim().length).toBeGreaterThan(0);

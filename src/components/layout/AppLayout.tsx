@@ -201,8 +201,8 @@ export const AppLayout: React.FC = () => {
                   onClick={() => setSidebarOpen(false)}
                   className="flex items-center justify-between rounded-xl border border-navy-600 bg-navy-800 px-3 py-1.5 text-xs font-bold text-[#C59B27]"
                 >
-                  <span>{t('app.noSession')}</span>
-                  <span>+ {t('app.createSession')}</span>
+                  <span>{t('app.noActiveSession')}</span>
+                  <span>+ {t('sessions.manageSessions')}</span>
                 </Link>
               ) : (
                 <select
@@ -347,12 +347,12 @@ export const AppLayout: React.FC = () => {
               scopedSessions.length === 0 ? (
                 <div className="hidden sm:flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs shrink-0">
                   <CalendarDays className="h-3.5 w-3.5 text-amber-600 shrink-0" />
-                  <span className="font-bold text-amber-900 whitespace-nowrap">{t('app.noSession')}</span>
+                  <span className="font-bold text-amber-900 whitespace-nowrap">{t('app.noActiveSession')}</span>
                   <Link
                     to="/settings?tab=sessions"
                     className="inline-flex items-center gap-0.5 rounded-md bg-amber-600 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-amber-700"
                   >
-                    <Plus className="h-2.5 w-2.5" /> {t('app.createSession')}
+                    <Plus className="h-2.5 w-2.5" /> {t('sessions.manageSessions')}
                   </Link>
                 </div>
               ) : (

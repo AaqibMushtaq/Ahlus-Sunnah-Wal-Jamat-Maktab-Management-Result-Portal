@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
+  assignStudentsSessionSupabase,
   buildLocalToCloudPreview,
   dataUrlToFile,
   deleteAcademicSessionSupabase,
+  deleteAcademicSessionWithDetachSupabase,
   deleteClassSupabase,
   fetchServerMeritRankings,
   getStudentPhotoSignedUrl,
@@ -528,5 +530,81 @@ describe('Supabase Write Mutations (Mocked)', () => {
     expect(actErr.ok).toBe(false);
     const delErr = await deleteAcademicSessionSupabase(sessionUuid, 'invalid-slug', client);
     expect(delErr.ok).toBe(false);
+  });
+
+  it('deletes session cleanly via atomic detach RPC, surfaces 0-row RLS failure on fallback, and reassigns student sessions', async () => {
+    const maktabUuid = '550e8400-e29b-41d4-a716-446655440000';
+    const sessionUuid = '660e8400-e29b-41d4-a716-446655440000';
+    const targetSessionUuid = '770e8400-e29b-41d4-a716-446655440000';
+    const studentUuid = '880e8400-e29b-41d4-a716-446655440000';
+
+    // 1. Atomic RPC delete with detach / move
+    const rpc = vi.fn(async () => ({
+      data: { ok: true, detachedStudentsCount: 3, nextActiveSessionId: targetSessionUuid },
+      error: null,
+    }));
+    const clientRpc = { rpc } as unknown as SupabaseClient;
+    const resRpc = await deleteAcademicSessionWithDetachSupabase(
+      sessionUuid,
+      maktabUuid,
+      targetSessionUuid,
+      clientRpc
+    );
+    expect(resRpc.ok).toBe(true);
+    expect(resRpc.detachedStudentsCount).toBe(3);
+    expect(resRpc.nextActiveSessionId).toBe(targetSessionUuid);
+    expect(rpc).toHaveBeenCalledWith('delete_academic_session_with_detach', {
+      p_maktab_id: maktabUuid,
+      p_session_id: sessionUuid,
+      p_target_session_id: targetSessionUuid,
+    });
+
+    // 2. Fallback when RPC isn't installed yet: detaches students then strictly rejects silent 0-row RLS delete
+    const updateEq2 = vi.fn(async () => ({ error: null }));
+    const updateEq1 = vi.fn(() => ({ eq: updateEq2 }));
+    const studentUpdate = vi.fn(() => ({ eq: updateEq1 }));
+    const fallbackClient = {
+      rpc: vi.fn(async () => ({ data: null, error: { code: '42883', message: 'function missing' } })),
+      from: vi.fn((table: string) => {
+        if (table === 'students') {
+          return { update: studentUpdate };
+        }
+        return {
+          delete: vi.fn(() => ({
+            eq: vi.fn(() => ({
+              eq: vi.fn(() => ({
+                select: vi.fn(async () => ({ data: [], error: null })),
+              })),
+            })),
+          })),
+        };
+      }),
+    } as unknown as SupabaseClient;
+
+    const zeroRowRes = await deleteAcademicSessionWithDetachSupabase(sessionUuid, maktabUuid, null, fallbackClient);
+    expect(studentUpdate).toHaveBeenCalledWith({ session_id: null });
+    expect(zeroRowRes.ok).toBe(false);
+    expect(zeroRowRes.error).toContain('0 rows affected');
+
+    // 3. Reassign single or bulk student sessions (validates UUID & allows null -> No Session)
+    const selectMock = vi.fn(async () => ({ data: [{ id: studentUuid }], error: null }));
+    const eqMock = vi.fn(() => ({ select: selectMock }));
+    const inMock = vi.fn(() => ({ eq: eqMock }));
+    const assignUpdate = vi.fn(() => ({ in: inMock }));
+    const assignClient = {
+      from: vi.fn(() => ({ update: assignUpdate })),
+    } as unknown as SupabaseClient;
+
+    const moveRes = await assignStudentsSessionSupabase([studentUuid], maktabUuid, targetSessionUuid, assignClient);
+    expect(moveRes.ok).toBe(true);
+    expect(moveRes.updatedCount).toBe(1);
+    expect(assignUpdate).toHaveBeenCalledWith({ session_id: targetSessionUuid });
+
+    const detachRes = await assignStudentsSessionSupabase([studentUuid], maktabUuid, null, assignClient);
+    expect(detachRes.ok).toBe(true);
+    expect(assignUpdate).toHaveBeenCalledWith({ session_id: null });
+
+    const badMaktab = await assignStudentsSessionSupabase([studentUuid], 'not-a-uuid', targetSessionUuid, assignClient);
+    expect(badMaktab.ok).toBe(false);
   });
 });

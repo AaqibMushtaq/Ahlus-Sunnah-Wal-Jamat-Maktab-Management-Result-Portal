@@ -39,10 +39,12 @@ import {
   buildTransferClassHistoryEntry,
   canSwitchActiveMaktab,
   getClassDeleteGuard,
-  getSessionDeleteGuard,
+  getSessionDeleteImpact,
   getStudentDeleteGuard,
   inferTransferTypeForTargetClass,
+  isStudentWithoutSession,
   resolveEffectiveStudentApplicableFee,
+  resolveNextActiveSessionAfterDelete,
   resolveRestoreRollNumber,
   sortClassesNaturally,
   validateAcademicSessionInput,
@@ -132,7 +134,15 @@ interface PortalContextValue {
   updateSession: (id: string, patch: Partial<AcademicSession>) => { ok: boolean; error?: string };
   setCurrentSession: (id: string) => void;
   toggleArchiveSession: (id: string) => { ok: boolean; error?: string };
-  deleteSession: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  deleteSession: (
+    id: string,
+    options?: { targetSessionId?: string | null }
+  ) => Promise<{
+    ok: boolean;
+    detachedStudentsCount?: number;
+    nextActiveSessionId?: string | null;
+    error?: string;
+  }>;
 
   // Classes
   addClass: (input: { name: string; code: string; description: string; defaultFee: number }) => { ok: boolean; error?: string };
@@ -155,12 +165,17 @@ interface PortalContextValue {
     applicableFee?: number;
   }) => { ok: boolean; student?: Student; error?: string };
   updateStudent: (id: string, patch: Partial<Student>) => { ok: boolean; error?: string };
+  changeStudentSession: (studentId: string, nextSessionId: string | null) => { ok: boolean; error?: string };
+  bulkAssignNoSessionStudents: (
+    targetMaktabId: string,
+    targetSessionId: string
+  ) => Promise<{ ok: boolean; updatedCount?: number; error?: string }>;
   transferStudent: (
     studentId: string,
     targetClassId: string,
     newRollNumber: string,
     options?: {
-      targetSessionId?: string;
+      targetSessionId?: string | null;
       transferDate?: string;
       reason?: string;
       transferType?: TransferType;
@@ -855,7 +870,15 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const deleteSession = useCallback(
-    async (id: string): Promise<{ ok: boolean; error?: string }> => {
+    async (
+      id: string,
+      options?: { targetSessionId?: string | null }
+    ): Promise<{
+      ok: boolean;
+      detachedStudentsCount?: number;
+      nextActiveSessionId?: string | null;
+      error?: string;
+    }> => {
       const existing = db.sessions.find((s) => s.id === id);
       if (!existing) return { ok: false, error: 'Academic session not found.' };
       const targetMaktabId = existing.maktabId ?? activeMaktabId ?? assignedMaktabId ?? null;
@@ -863,8 +886,43 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ok: false, error: 'You can only delete sessions inside your assigned Maktab.' };
       }
 
-      const guard = getSessionDeleteGuard({
+      const replacementId = options?.targetSessionId?.trim() || null;
+      if (replacementId) {
+        if (replacementId === id) {
+          return { ok: false, error: 'Replacement session cannot be the same as the deleted session.' };
+        }
+        const replacement = db.sessions.find((s) => s.id === replacementId);
+        if (!replacement || (replacement.maktabId ?? null) !== (targetMaktabId ?? null)) {
+          return { ok: false, error: 'Selected replacement session must belong to the same Maktab.' };
+        }
+        if (replacement.status === 'archived') {
+          return { ok: false, error: 'Cannot move students into an archived session.' };
+        }
+        const movingActive = db.students.filter(
+          (s) => s.sessionId === id && isActiveRosterStudent(s)
+        );
+        for (const st of movingActive) {
+          const dup = db.students.find(
+            (other) =>
+              other.id !== st.id &&
+              other.sessionId === replacementId &&
+              other.classId === st.classId &&
+              (!targetMaktabId || !other.maktabId || other.maktabId === targetMaktabId) &&
+              other.rollNumber.trim().toLowerCase() === st.rollNumber.trim().toLowerCase() &&
+              isActiveRosterStudent(other)
+          );
+          if (dup) {
+            return {
+              ok: false,
+              error: `Roll #${st.rollNumber} in ${replacement.name} is already held by active student "${dup.fullName}". Leave students as "No Session" instead.`,
+            };
+          }
+        }
+      }
+
+      const impact = getSessionDeleteImpact({
         session: existing,
+        sessions: db.sessions,
         students: db.students,
         attendancePeriods: db.attendancePeriods,
         attendanceRecords: db.attendanceRecords,
@@ -873,38 +931,78 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         feePayments: db.feePayments,
         feeWaivers: db.feeWaivers,
       });
-      if (!guard.canDelete) {
-        return { ok: false, error: guard.reason || 'Session cannot be deleted.' };
-      }
+
+      let fallbackNext = resolveNextActiveSessionAfterDelete({
+        deletedSession: existing,
+        sessions: db.sessions,
+        preferredTargetSessionId: replacementId,
+      });
 
       if (isSupabaseConfigured) {
         if (!targetMaktabId || !isValidUuid(targetMaktabId)) {
           return { ok: false, error: 'A valid Maktab UUID is required before deleting a session.' };
         }
-        const res = await liveSync.deleteSession(existing, undefined, targetMaktabId);
+        const res = await liveSync.deleteSessionWithDetach(existing, targetMaktabId, replacementId);
         if (!res.ok) {
           notify('error', 'Delete session failed', res.error || 'Could not delete academic session.');
           return { ok: false, error: res.error || 'Could not delete academic session.' };
         }
+        if (res.data?.nextActiveSessionId) {
+          fallbackNext = db.sessions.find((s) => s.id === res.data?.nextActiveSessionId) ?? fallbackNext;
+        }
       }
 
-      const remainingForMaktab = db.sessions.filter(
-        (s) => s.id !== id && (s.maktabId ?? null) === (targetMaktabId ?? null)
-      );
+      const nextActiveId = fallbackNext?.id ?? null;
+      const detachedCount = impact.totalStudentCount;
+
       setDb((prev) => ({
         ...prev,
-        sessions: prev.sessions.filter((s) => s.id !== id),
-        auditLogs: appendAudit(prev.auditLogs, 'DELETE_SESSION', 'academic_session', id, {
+        sessions: prev.sessions
+          .filter((s) => s.id !== id)
+          .map((s) =>
+            nextActiveId && s.id === nextActiveId
+              ? { ...s, isCurrent: true, status: 'active', updatedAt: new Date().toISOString() }
+              : s
+          ),
+        students: prev.students.map((s) =>
+          s.sessionId === id ? { ...s, sessionId: replacementId, updatedAt: new Date().toISOString() } : s
+        ),
+        examResults: (prev.examResults ?? []).map((er) =>
+          er.sessionId === id
+            ? { ...er, sessionId: null, sessionNameSnapshot: er.sessionNameSnapshot || existing.name }
+            : er
+        ),
+        classHistory: (prev.classHistory ?? []).map((h) => ({
+          ...h,
+          sessionId: h.sessionId === id ? null : h.sessionId,
+          sessionName: h.sessionId === id ? (h.sessionName || existing.name) : h.sessionName,
+          toSessionId: h.toSessionId === id ? null : h.toSessionId,
+          toSessionName: h.toSessionId === id ? (h.toSessionName || existing.name) : h.toSessionName,
+        })),
+        feeAccounts: prev.feeAccounts.map((fa) => (fa.sessionId === id ? { ...fa, sessionId: replacementId } : fa)),
+        feePayments: prev.feePayments.map((fp) => (fp.sessionId === id ? { ...fp, sessionId: null } : fp)),
+        feeWaivers: prev.feeWaivers.map((fw) => (fw.sessionId === id ? { ...fw, sessionId: null } : fw)),
+        auditLogs: appendAudit(prev.auditLogs, 'SESSION_DELETED', 'academic_session', id, {
           name: existing.name,
           maktabId: targetMaktabId,
+          detachedStudentsCount: detachedCount,
+          targetSessionId: replacementId,
+          nextActiveSessionId: nextActiveId,
         }),
       }));
+
       if (activeSessionId === id) {
-        const nextActive = remainingForMaktab.find((s) => s.isCurrent) ?? remainingForMaktab[0];
-        setActiveSessionId(nextActive?.id ?? '');
+        setActiveSessionId(nextActiveId ?? '');
       }
-      notify('success', 'Session deleted', `"${existing.name}" deleted permanently.`);
-      return { ok: true };
+
+      const detail =
+        detachedCount > 0
+          ? replacementId
+            ? `${detachedCount} student(s) moved to ${db.sessions.find((s) => s.id === replacementId)?.name || 'replacement session'}.`
+            : `${detachedCount} student(s) moved safely to "No Session".`
+          : 'No students were affected.';
+      notify('success', `Session "${existing.name}" deleted`, detail);
+      return { ok: true, detachedStudentsCount: detachedCount, nextActiveSessionId: nextActiveId };
     },
     [db, activeMaktabId, assignedMaktabId, isSuperAdmin, activeSessionId, notify]
   );
@@ -1212,13 +1310,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       photoDataUrl?: string | null;
       applicableFee?: number;
     }) => {
-      const sessionId = currentSession?.id;
-      if (!sessionId) {
-        return {
-          ok: false,
-          error: 'No active academic session found for this Maktab. Create one in Settings → Sessions first.',
-        };
-      }
+      const sessionId = currentSession?.id ?? null;
       const targetMaktabId = activeMaktabId || assignedMaktabId || null;
       if (isSupabaseConfigured && (!targetMaktabId || !isValidUuid(targetMaktabId))) {
         return {
@@ -1227,14 +1319,16 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         };
       }
       const roll = input.rollNumber.trim();
-      const dup = db.students.find(
-        (s) =>
-          s.sessionId === sessionId &&
-          s.classId === input.classId &&
-          (!targetMaktabId || !s.maktabId || s.maktabId === targetMaktabId) &&
-          s.rollNumber.trim().toLowerCase() === roll.toLowerCase() &&
-          isActiveRosterStudent(s)
-      );
+      const dup = sessionId
+        ? db.students.find(
+            (s) =>
+              s.sessionId === sessionId &&
+              s.classId === input.classId &&
+              (!targetMaktabId || !s.maktabId || s.maktabId === targetMaktabId) &&
+              s.rollNumber.trim().toLowerCase() === roll.toLowerCase() &&
+              isActiveRosterStudent(s)
+          )
+        : undefined;
       if (dup) {
         return { ok: false, error: `Roll number "${roll}" already exists in this class (held by ${dup.fullName}).` };
       }
@@ -1307,10 +1401,15 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!target) return { ok: false, error: 'Student not found.' };
       let nextRoll = (patch.rollNumber ?? target.rollNumber).trim();
       const nextClassId = patch.classId ?? target.classId;
+      const nextSessionId = patch.sessionId !== undefined ? (patch.sessionId || null) : target.sessionId;
       const nextStatus = patch.status ?? target.status;
       let autoAssignedNote: string | null = null;
 
-      if (nextStatus === 'active' && (patch.rollNumber || patch.classId || patch.status === 'active')) {
+      if (
+        nextSessionId &&
+        nextStatus === 'active' &&
+        (patch.rollNumber || patch.classId || patch.sessionId !== undefined || patch.status === 'active')
+      ) {
         if (!isActiveRosterStudent(target) && patch.rollNumber === undefined) {
           const resolution = resolveRestoreRollNumber({
             student: target,
@@ -1325,7 +1424,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const dup = db.students.find(
             (s) =>
               s.id !== id &&
-              s.sessionId === target.sessionId &&
+              s.sessionId === nextSessionId &&
               s.classId === nextClassId &&
               (!target.maktabId || !s.maktabId || s.maktabId === target.maktabId) &&
               s.rollNumber.trim().toLowerCase() === nextRoll.toLowerCase() &&
@@ -1334,7 +1433,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           if (dup) {
             return {
               ok: false,
-              error: `Roll number "${nextRoll}" is already assigned to active student "${dup.fullName}" in this class.`,
+              error: `Roll number "${nextRoll}" is already assigned to active student "${dup.fullName}" in this class & session.`,
             };
           }
         }
@@ -1350,6 +1449,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const updated: Student = {
         ...target,
         ...patch,
+        sessionId: nextSessionId,
         rollNumber: nextRoll,
         archived: patch.status === 'archived' ? true : patch.status === 'active' ? false : target.archived,
         isArchived: patch.status === 'archived' ? true : patch.status === 'active' ? false : target.isArchived,
@@ -1367,7 +1467,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         updated.monthlyFeeAmount ??
         existingFeeAcc?.totalApplicableFee ??
         cls?.defaultFee ??
-        currentSession.defaultAnnualFee;
+        currentSession?.defaultAnnualFee ??
+        0;
 
       const nextAutoPayments: FeePayment[] = [];
       let autoAccountToCreate: FeeAccount | undefined;
@@ -1461,13 +1562,157 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [db, currentSession, activeMaktabId, assignedMaktabId, notify, runLiveSync]
   );
 
+  const changeStudentSession = useCallback(
+    (studentId: string, nextSessionId: string | null): { ok: boolean; error?: string } => {
+      const target = db.students.find((s) => s.id === studentId);
+      if (!target) return { ok: false, error: 'Student not found.' };
+      const cleanNext = nextSessionId?.trim() || null;
+      const targetMaktabId = target.maktabId || activeMaktabId || assignedMaktabId || null;
+      if (cleanNext) {
+        const sess = db.sessions.find((s) => s.id === cleanNext);
+        if (!sess || (targetMaktabId && sess.maktabId && sess.maktabId !== targetMaktabId)) {
+          return { ok: false, error: 'Selected academic session does not belong to this Maktab.' };
+        }
+        if (sess.status === 'archived') {
+          return { ok: false, error: 'Cannot assign student to an archived session.' };
+        }
+        if (isActiveRosterStudent(target)) {
+          const dup = db.students.find(
+            (s) =>
+              s.id !== studentId &&
+              s.sessionId === cleanNext &&
+              s.classId === target.classId &&
+              (!targetMaktabId || !s.maktabId || s.maktabId === targetMaktabId) &&
+              s.rollNumber.trim().toLowerCase() === target.rollNumber.trim().toLowerCase() &&
+              isActiveRosterStudent(s)
+          );
+          if (dup) {
+            return {
+              ok: false,
+              error: `Roll #${target.rollNumber} in ${sess.name} is already held by active student "${dup.fullName}".`,
+            };
+          }
+        }
+      }
+
+      const prevSnapshot = db;
+      const now = new Date().toISOString();
+      const updated: Student = { ...target, sessionId: cleanNext, updatedAt: now };
+      const sessionName = cleanNext
+        ? db.sessions.find((s) => s.id === cleanNext)?.name || cleanNext
+        : 'No Session';
+
+      setDb((prev) => ({
+        ...prev,
+        students: prev.students.map((s) => (s.id === studentId ? updated : s)),
+        auditLogs: appendAudit(prev.auditLogs, 'STUDENT_SESSION_CHANGED', 'student', studentId, {
+          studentName: target.fullName,
+          fromSessionId: target.sessionId,
+          toSessionId: cleanNext,
+          toSessionName: sessionName,
+        }),
+      }));
+
+      if (isSupabaseConfigured && targetMaktabId && isValidUuid(targetMaktabId)) {
+        runLiveSync(
+          prevSnapshot,
+          () => liveSync.assignStudentsSession([studentId], targetMaktabId, cleanNext, 'STUDENT_SESSION_CHANGED'),
+          'Change student session'
+        );
+      } else {
+        notify('success', 'Student session updated', `${target.fullName} → ${sessionName}`);
+      }
+      return { ok: true };
+    },
+    [db, activeMaktabId, assignedMaktabId, notify, runLiveSync]
+  );
+
+  const bulkAssignNoSessionStudents = useCallback(
+    async (
+      targetMaktabId: string,
+      targetSessionId: string
+    ): Promise<{ ok: boolean; updatedCount?: number; error?: string }> => {
+      const cleanSessionId = targetSessionId.trim();
+      const sess = db.sessions.find((s) => s.id === cleanSessionId);
+      if (!sess) return { ok: false, error: 'Selected academic session not found.' };
+      if (sess.status === 'archived') {
+        return { ok: false, error: 'Cannot assign students to an archived session.' };
+      }
+      if ((sess.maktabId ?? null) !== (targetMaktabId || null)) {
+        return { ok: false, error: 'Selected academic session belongs to a different Maktab.' };
+      }
+
+      const candidates = db.students.filter(
+        (s) =>
+          (s.maktabId ?? activeMaktabId ?? assignedMaktabId ?? null) === targetMaktabId &&
+          isStudentWithoutSession(s, db.sessions)
+      );
+      if (candidates.length === 0) {
+        return { ok: true, updatedCount: 0 };
+      }
+
+      for (const st of candidates) {
+        if (!isActiveRosterStudent(st)) continue;
+        const dup = db.students.find(
+          (other) =>
+            other.id !== st.id &&
+            other.sessionId === cleanSessionId &&
+            other.classId === st.classId &&
+            (!targetMaktabId || !other.maktabId || other.maktabId === targetMaktabId) &&
+            other.rollNumber.trim().toLowerCase() === st.rollNumber.trim().toLowerCase() &&
+            isActiveRosterStudent(other)
+        );
+        if (dup) {
+          return {
+            ok: false,
+            error: `Cannot bulk assign "${st.fullName}": Roll #${st.rollNumber} in ${sess.name} is already held by "${dup.fullName}".`,
+          };
+        }
+      }
+
+      const ids = candidates.map((s) => s.id);
+      if (isSupabaseConfigured) {
+        if (!isValidUuid(targetMaktabId)) {
+          return { ok: false, error: 'A valid Maktab UUID is required before bulk assigning sessions.' };
+        }
+        const res = await liveSync.assignStudentsSession(
+          ids,
+          targetMaktabId,
+          cleanSessionId,
+          'BULK_ASSIGN_SESSION'
+        );
+        if (!res.ok) {
+          notify('error', 'Bulk session assignment failed', res.error || 'Could not update student sessions.');
+          return { ok: false, error: res.error || 'Could not update student sessions.' };
+        }
+      }
+
+      const idSet = new Set(ids);
+      const now = new Date().toISOString();
+      setDb((prev) => ({
+        ...prev,
+        students: prev.students.map((s) =>
+          idSet.has(s.id) ? { ...s, sessionId: cleanSessionId, updatedAt: now } : s
+        ),
+        auditLogs: appendAudit(prev.auditLogs, 'BULK_ASSIGN_SESSION', 'academic_session', cleanSessionId, {
+          maktabId: targetMaktabId,
+          sessionName: sess.name,
+          updatedCount: ids.length,
+        }),
+      }));
+      notify('success', 'Sessions assigned', `${ids.length} student(s) moved to ${sess.name}.`);
+      return { ok: true, updatedCount: ids.length };
+    },
+    [db, activeMaktabId, assignedMaktabId, notify]
+  );
+
   const transferStudent = useCallback(
     (
       studentId: string,
       targetClassId: string,
       newRollNumber: string,
       options?: {
-        targetSessionId?: string;
+        targetSessionId?: string | null;
         transferDate?: string;
         reason?: string;
         transferType?: TransferType;
@@ -1475,7 +1720,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     ) => {
       const student = db.students.find((s) => s.id === studentId);
       if (!student) return { ok: false, error: 'Student not found.' };
-      const targetSessionId = options?.targetSessionId || student.sessionId;
+      const targetSessionId =
+        options?.targetSessionId !== undefined ? (options.targetSessionId || null) : student.sessionId;
       const cleanRoll = newRollNumber.trim();
       if (!targetClassId) return { ok: false, error: 'Please select a destination class.' };
       if (targetClassId === student.classId && targetSessionId === student.sessionId) {
@@ -1484,15 +1730,17 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!cleanRoll) return { ok: false, error: 'New roll number is required.' };
 
       const targetMaktabId = student.maktabId || activeMaktabId || assignedMaktabId || null;
-      const dup = db.students.find(
-        (s) =>
-          s.id !== studentId &&
-          s.sessionId === targetSessionId &&
-          s.classId === targetClassId &&
-          (!targetMaktabId || !s.maktabId || s.maktabId === targetMaktabId) &&
-          s.rollNumber.trim().toLowerCase() === cleanRoll.toLowerCase() &&
-          isActiveRosterStudent(s)
-      );
+      const dup = targetSessionId
+        ? db.students.find(
+            (s) =>
+              s.id !== studentId &&
+              s.sessionId === targetSessionId &&
+              s.classId === targetClassId &&
+              (!targetMaktabId || !s.maktabId || s.maktabId === targetMaktabId) &&
+              s.rollNumber.trim().toLowerCase() === cleanRoll.toLowerCase() &&
+              isActiveRosterStudent(s)
+          )
+        : undefined;
       if (dup) {
         return {
           ok: false,
@@ -1504,12 +1752,12 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const now = new Date().toISOString();
       const fromClass = db.classes.find((c) => c.id === student.classId);
       const toClass = db.classes.find((c) => c.id === targetClassId);
-      const fromSession = db.sessions.find((s) => s.id === student.sessionId);
-      const toSession = db.sessions.find((s) => s.id === targetSessionId);
+      const fromSession = student.sessionId ? db.sessions.find((s) => s.id === student.sessionId) : undefined;
+      const toSession = targetSessionId ? db.sessions.find((s) => s.id === targetSessionId) : undefined;
 
       const fromClassName = fromClass?.name || 'Previous Class';
       const toClassName = toClass?.name || 'Next Class';
-      const fromSessionName = fromSession?.name || '—';
+      const fromSessionName = fromSession?.name || 'No Session';
       const toSessionName = toSession?.name || fromSessionName;
       const transferDate = options?.transferDate || now.slice(0, 10);
       const transferType: TransferType =
@@ -1745,6 +1993,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const addAttendancePeriod = useCallback(
     (year: number, month: number, label?: string, weeklyOffDays?: number[]) => {
+      if (!currentSession?.id) {
+        return { ok: false, error: 'Create or activate an academic session first.' };
+      }
       const dup = db.attendancePeriods.find(
         (p) => p.sessionId === currentSession.id && p.year === year && p.month === month
       );
@@ -1803,6 +2054,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const addHoliday = useCallback(
     (holidayDate: string, name: string, notes?: string) => {
+      if (!currentSession?.id) {
+        return { ok: false, error: 'Create or activate an academic session first.' };
+      }
       const dup = db.holidays.find(
         (h) => h.sessionId === currentSession.id && h.holidayDate === holidayDate
       );
@@ -1821,7 +2075,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           ...prev,
           holidays: nextHolidays,
           attendancePeriods: prev.attendancePeriods.map((p) =>
-            p.sessionId === currentSession.id ? recomputePeriod(p, nextHolidays) : p
+            currentSession?.id && p.sessionId === currentSession.id ? recomputePeriod(p, nextHolidays) : p
           ),
           auditLogs: appendAudit(prev.auditLogs, 'ADD_HOLIDAY', 'holiday', holiday.id, { holidayDate, name }),
         };
@@ -1840,7 +2094,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           ...prev,
           holidays: nextHolidays,
           attendancePeriods: prev.attendancePeriods.map((p) =>
-            p.sessionId === currentSession.id ? recomputePeriod(p, nextHolidays) : p
+            currentSession?.id && p.sessionId === currentSession.id ? recomputePeriod(p, nextHolidays) : p
           ),
           auditLogs: appendAudit(prev.auditLogs, 'DELETE_HOLIDAY', 'holiday', id),
         };
@@ -1888,6 +2142,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const addExamGroup = useCallback(
     (input: { name: string; description?: string; configuredMaxMarks: number; classId?: string | null }) => {
+      if (!currentSession?.id) return;
       const newGroup: ExaminationGroup = {
         id: generateId(),
         sessionId: currentSession.id,
@@ -1922,6 +2177,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const addSubject = useCallback(
     (input: { name: string; code?: string; maxMarks: number; passMarks?: number | null; groupId?: string | null; classId?: string | null }) => {
+      if (!currentSession?.id) return { ok: false, error: 'Create or activate an academic session first.' };
       if (!input.name.trim()) return { ok: false, error: 'Subject name is required.' };
       if (!Number.isFinite(input.maxMarks) || input.maxMarks <= 0) {
         return { ok: false, error: 'Maximum marks must be greater than zero.' };
@@ -2008,6 +2264,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const err = validateObtainedMarks(obtainedMarks, subject.maxMarks);
         if (err) return { ok: false, error: err };
       }
+      if (!currentSession?.id) return { ok: false, error: 'Create or activate an academic session first.' };
       const now = new Date().toISOString();
       setDb((prev) => {
         const existing = prev.studentMarks.find(
@@ -2041,18 +2298,19 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const ensureFeeAccount = useCallback(
     (studentId: string, applicableFee?: number): FeeAccount => {
+      const student = db.students.find((s) => s.id === studentId);
+      const targetSessionId = student?.sessionId ?? currentSession?.id ?? null;
       const existing = db.feeAccounts.find(
-        (f) => f.sessionId === currentSession.id && f.studentId === studentId
+        (f) => f.sessionId === targetSessionId && f.studentId === studentId
       );
       if (existing) return existing;
-      const student = db.students.find((s) => s.id === studentId);
       const cls = db.classes.find((c) => c.id === student?.classId);
       const now = new Date().toISOString();
       const created: FeeAccount = {
         id: generateId(),
-        sessionId: currentSession.id,
+        sessionId: targetSessionId,
         studentId,
-        totalApplicableFee: applicableFee ?? cls?.defaultFee ?? currentSession.defaultAnnualFee,
+        totalApplicableFee: applicableFee ?? cls?.defaultFee ?? currentSession?.defaultAnnualFee ?? 0,
         createdAt: now,
         updatedAt: now,
       };
@@ -2167,10 +2425,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const student = db.students.find((s) => s.id === studentId);
       if (!student) return { ok: false, error: 'Student not found.' };
 
-      const targetSessionId = student.sessionId || currentSession?.id;
-      if (!targetSessionId) {
-        return { ok: false, error: 'No active academic session found for this student.' };
-      }
+      const targetSessionId = student.sessionId ?? currentSession?.id ?? null;
 
       if (
         plan.feePaymentMode === 'monthly' &&
@@ -2203,9 +2458,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const currentIstMonth = getCurrentKolkataMonthKey();
       const now = new Date().toISOString();
       const cls = db.classes.find((c) => c.id === student.classId);
-      const sessionObj = db.sessions.find((s) => s.id === targetSessionId) ?? currentSession;
+      const sessionObj = targetSessionId
+        ? db.sessions.find((s) => s.id === targetSessionId) ?? currentSession
+        : undefined;
       const existingAcc = db.feeAccounts.find(
-        (f) => f.sessionId === targetSessionId && f.studentId === student.id
+        (f) => (f.sessionId ?? null) === targetSessionId && f.studentId === student.id
       );
 
       const applicableFeeTotal = resolveEffectiveStudentApplicableFee({
@@ -2435,11 +2692,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const student = db.students.find((s) => s.id === input.studentId);
       if (!student) return { ok: false, error: 'Student not found.' };
       const cls = db.classes.find((c) => c.id === student.classId);
+      const targetSessionId = student.sessionId ?? currentSession?.id ?? null;
 
       const existingAccount = db.feeAccounts.find(
-        (f) => f.sessionId === currentSession.id && f.studentId === input.studentId
+        (f) => f.sessionId === targetSessionId && f.studentId === input.studentId
       );
-      const totalApplicable = existingAccount?.totalApplicableFee ?? cls?.defaultFee ?? currentSession.defaultAnnualFee;
+      const totalApplicable =
+        existingAccount?.totalApplicableFee ?? cls?.defaultFee ?? currentSession?.defaultAnnualFee ?? 0;
       const paidSoFar = existingAccount
         ? db.feePayments.filter((p) => p.feeAccountId === existingAccount.id).reduce((sum, p) => sum + p.amount, 0)
         : 0;
@@ -2460,7 +2719,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const payment: FeePayment = {
         id: generateId(),
         feeAccountId: accountId,
-        sessionId: currentSession.id,
+        sessionId: targetSessionId,
         studentId: input.studentId,
         receiptNumber: generateReceiptNumber(db.feePayments.length + 1),
         amount: input.amount,
@@ -2476,7 +2735,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ? undefined
         : {
             id: accountId,
-            sessionId: currentSession.id,
+            sessionId: targetSessionId,
             studentId: input.studentId,
             totalApplicableFee: totalApplicable,
             createdAt: now,
@@ -2561,10 +2820,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ok: false, error: 'Waiver amount must be greater than zero.' };
       }
       if (!input.reason.trim()) return { ok: false, error: 'Waiver reason is required.' };
-      const existingAccount = db.feeAccounts.find(
-        (f) => f.sessionId === currentSession.id && f.studentId === input.studentId
-      );
       const student = db.students.find((s) => s.id === input.studentId);
+      const targetSessionId = student?.sessionId ?? currentSession?.id ?? null;
+      const existingAccount = db.feeAccounts.find(
+        (f) => f.sessionId === targetSessionId && f.studentId === input.studentId
+      );
       const cls = db.classes.find((c) => c.id === student?.classId);
       const now = new Date().toISOString();
       const accountId = existingAccount?.id ?? generateId();
@@ -2572,7 +2832,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const waiver: FeeWaiver = {
         id: generateId(),
         feeAccountId: accountId,
-        sessionId: currentSession.id,
+        sessionId: targetSessionId,
         studentId: input.studentId,
         amount: input.amount,
         reason: input.reason.trim(),
@@ -2587,9 +2847,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ? undefined
         : {
             id: accountId,
-            sessionId: currentSession.id,
+            sessionId: targetSessionId,
             studentId: input.studentId,
-            totalApplicableFee: cls?.defaultFee ?? currentSession.defaultAnnualFee,
+            totalApplicableFee: cls?.defaultFee ?? currentSession?.defaultAnnualFee ?? 0,
             createdAt: now,
             updatedAt: now,
           };
@@ -2731,7 +2991,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             feePaymentMode: (s.feePaymentMode === 'auto' ? 'auto' : 'monthly') as 'auto' | 'monthly',
             autoStartMonth: s.autoStartMonth || targetMonth,
             autoDeductDay: s.autoDeductDay ?? 1,
-            monthlyFeeAmount: s.monthlyFeeAmount ?? acc?.totalApplicableFee ?? cls?.defaultFee ?? currentSession.defaultAnnualFee,
+            monthlyFeeAmount: s.monthlyFeeAmount ?? acc?.totalApplicableFee ?? cls?.defaultFee ?? currentSession?.defaultAnnualFee ?? 0,
             isActive: isActiveRosterStudent(s) && s.status !== 'inactive',
           };
         });
@@ -2747,7 +3007,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ok: false, posted: 0, amount: 0, skipped: 0, error: res.error };
       }
 
-      if (res.paymentsPosted.length > 0) {
+      if (res.paymentsPosted.length > 0 && currentSession?.id) {
         const now = new Date().toISOString();
         const newAccounts: FeeAccount[] = [];
         const newPayments: FeePayment[] = [];
@@ -3092,6 +3352,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       deleteClass,
       addStudent,
       updateStudent,
+      changeStudentSession,
+      bulkAssignNoSessionStudents,
       transferStudent,
       archiveStudent,
       deleteStudent,
@@ -3155,6 +3417,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       deleteClass,
       addStudent,
       updateStudent,
+      changeStudentSession,
+      bulkAssignNoSessionStudents,
       transferStudent,
       archiveStudent,
       deleteStudent,

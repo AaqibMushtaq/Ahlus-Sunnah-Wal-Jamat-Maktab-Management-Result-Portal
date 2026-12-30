@@ -559,4 +559,83 @@ describe('liveSync Coordinator (Mocked Supabase)', () => {
     expect(delFail.ok).toBe(false);
     expect(delFail.error).toContain('0 rows affected');
   });
+
+  it('supports easy session detach deletion, single/bulk student session reassignment, and null-session exam/waiver writes', async () => {
+    const maktabUuid = '550e8400-e29b-41d4-a716-446655440000';
+    const sessionUuid = '660e8400-e29b-41d4-a716-446655440000';
+    const nextSessionUuid = '770e8400-e29b-41d4-a716-446655440000';
+    const studentUuid = '880e8400-e29b-41d4-a716-446655440000';
+
+    const rpc = vi.fn(async () => ({
+      data: { ok: true, detachedStudentsCount: 2, nextActiveSessionId: nextSessionUuid },
+      error: null,
+    }));
+    const auditInsert = vi.fn(async () => ({ error: null }));
+    const studentUpdate = vi.fn(() => ({
+      in: vi.fn(() => ({
+        eq: vi.fn(() => ({
+          select: vi.fn(async () => ({ data: [{ id: studentUuid }], error: null })),
+        })),
+      })),
+    }));
+    const rankingsSelect = vi.fn(() => ({
+      eq: vi.fn(async () => ({ data: [], error: null })),
+    }));
+    const from = vi.fn((table: string) => {
+      if (table === 'students') return { update: studentUpdate };
+      if (table === 'audit_logs') return { insert: auditInsert };
+      if (table === 'v_class_merit_rankings') return { select: rankingsSelect };
+      if (table === 'exam_results') {
+        return {
+          delete: vi.fn(() => ({ eq: vi.fn(async () => ({ error: null })) })),
+          update: vi.fn(() => ({ eq: vi.fn(async () => ({ error: null })) })),
+        };
+      }
+      return {
+        update: vi.fn(() => ({ eq: vi.fn(async () => ({ error: null })) })),
+      };
+    });
+
+    const client = { rpc, from } as unknown as SupabaseClient;
+
+    // 1. Delete with detach RPC
+    const detachDel = await liveSync.deleteSessionWithDetach(
+      { id: sessionUuid, name: '2026-2027' },
+      maktabUuid,
+      nextSessionUuid,
+      client
+    );
+    expect(detachDel.ok).toBe(true);
+    expect(detachDel.data?.detachedStudentsCount).toBe(2);
+    expect(detachDel.data?.nextActiveSessionId).toBe(nextSessionUuid);
+
+    // 2. Bulk assign to session (refreshes rankings for target session + logs audit)
+    const bulkRes = await liveSync.assignStudentsSession(
+      [studentUuid],
+      maktabUuid,
+      nextSessionUuid,
+      'BULK_ASSIGN_SESSION',
+      client
+    );
+    expect(bulkRes.ok).toBe(true);
+    expect(rankingsSelect).toHaveBeenCalledTimes(1);
+    expect(auditInsert).toHaveBeenCalled();
+
+    // 3. Reassign to null ("No Session") skips rankings query cleanly without error
+    const toNullRes = await liveSync.assignStudentsSession(
+      [studentUuid],
+      maktabUuid,
+      null,
+      'STUDENT_SESSION_CHANGED',
+      client
+    );
+    expect(toNullRes.ok).toBe(true);
+    expect(rankingsSelect).toHaveBeenCalledTimes(1);
+
+    // 4. Deleting/publishing exam result & revoking waiver with sessionId = null works safely
+    const delExamNull = await liveSync.deleteExamResult(studentUuid, null, client, maktabUuid);
+    expect(delExamNull.ok).toBe(true);
+    const revWaiverNull = await liveSync.revokeFeeWaiver(studentUuid, null, client, maktabUuid);
+    expect(revWaiverNull.ok).toBe(true);
+  });
 });

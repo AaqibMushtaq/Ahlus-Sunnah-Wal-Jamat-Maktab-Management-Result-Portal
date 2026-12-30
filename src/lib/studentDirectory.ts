@@ -220,6 +220,7 @@ export interface FilterDirectoryStudentsInput {
   maktabs: Maktab[];
   sessions: AcademicSession[];
   currentSessionId?: string | null;
+  sessionFilter?: 'all' | 'no_session' | string;
   isSuperAdmin: boolean;
   activeMaktabId: string | null;
   assignedMaktabId: string | null;
@@ -232,6 +233,7 @@ export interface FilterDirectoryStudentsInput {
 /**
  * Filters and sorts students for the Student Directory using a single archive predicate
  * and role-safe Maktab + session scoping.
+ * Detached students with "No Session" (null/missing session) remain visible in default view.
  */
 export function filterDirectoryStudents(input: FilterDirectoryStudentsInput): Student[] {
   const {
@@ -239,6 +241,7 @@ export function filterDirectoryStudents(input: FilterDirectoryStudentsInput): St
     maktabs,
     sessions,
     currentSessionId,
+    sessionFilter = 'all',
     isSuperAdmin,
     activeMaktabId,
     assignedMaktabId,
@@ -264,13 +267,28 @@ export function filterDirectoryStudents(input: FilterDirectoryStudentsInput): St
     sessions.filter((s) => s.isCurrent).forEach((s) => combinedSessionIds.add(s.id));
   }
 
+  const knownSessionIds = new Set(sessions.map((s) => s.id));
   const query = search.trim().toLowerCase();
   const activeMaktabObj = findMaktabByRef(activeMaktabId, maktabs);
 
   return students
     .filter((student) => {
+      const hasNoValidSession = !student.sessionId || !knownSessionIds.has(student.sessionId);
+
+      if (sessionFilter === 'no_session') {
+        return hasNoValidSession;
+      }
+      if (sessionFilter && sessionFilter !== 'all') {
+        return student.sessionId === sessionFilter;
+      }
+
+      // Default view ('all'): NEVER hide students whose session was deleted ("No Session")
+      if (hasNoValidSession) return true;
+
       if (isSuperAdmin && !activeMaktabId) {
-        return combinedSessionIds.size === 0 ? true : combinedSessionIds.has(student.sessionId);
+        return combinedSessionIds.size === 0
+          ? true
+          : Boolean(student.sessionId && combinedSessionIds.has(student.sessionId));
       }
       return currentSessionId ? student.sessionId === currentSessionId : true;
     })

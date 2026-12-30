@@ -17,9 +17,11 @@ import type {
   Subject,
 } from '@/types/database';
 import {
+  assignStudentsSessionSupabase,
   batchUpsertSavedExamResultsSupabase,
   dataUrlToFile,
   deleteAcademicSessionSupabase,
+  deleteAcademicSessionWithDetachSupabase,
   deleteClassSupabase,
   deleteExamResultSupabase,
   deleteStudentSupabase,
@@ -78,7 +80,7 @@ async function runWriteWithAudit(
   writeFn: () => Promise<{ ok: boolean; error?: string }>,
   options: {
     audit?: { action: string; entityType: string; entityId?: string | null; details?: Record<string, unknown> };
-    refreshRankingsSessionId?: string;
+    refreshRankingsSessionId?: string | null;
     refreshRankingsClassId?: string;
     client?: SupabaseClient;
     maktabId?: string | null;
@@ -165,6 +167,57 @@ export const liveSync = {
       client,
       maktabId,
     }),
+
+  deleteSessionWithDetach: async (
+    session: Pick<AcademicSession, 'id' | 'name'>,
+    maktabId: string,
+    targetSessionId?: string | null,
+    client?: SupabaseClient
+  ): Promise<
+    SyncResult<{
+      detachedStudentsCount: number;
+      nextActiveSessionId: string | null;
+    }>
+  > => {
+    const res = await deleteAcademicSessionWithDetachSupabase(
+      session.id,
+      maktabId,
+      targetSessionId ?? null,
+      client
+    );
+    if (!res.ok) {
+      return { ok: false, error: res.error || 'Could not delete academic session.' };
+    }
+    return {
+      ok: true,
+      data: {
+        detachedStudentsCount: res.detachedStudentsCount ?? 0,
+        nextActiveSessionId: res.nextActiveSessionId ?? null,
+      },
+    };
+  },
+
+  assignStudentsSession: (
+    studentIds: readonly string[],
+    maktabId: string,
+    targetSessionId: string | null,
+    action: 'STUDENT_SESSION_CHANGED' | 'BULK_ASSIGN_SESSION' = 'STUDENT_SESSION_CHANGED',
+    client?: SupabaseClient
+  ) =>
+    runWriteWithAudit(
+      () => assignStudentsSessionSupabase(studentIds, maktabId, targetSessionId, client),
+      {
+        audit: {
+          action,
+          entityType: 'student',
+          entityId: studentIds.length === 1 ? studentIds[0] : maktabId,
+          details: { count: studentIds.length, targetSessionId },
+        },
+        refreshRankingsSessionId: targetSessionId ?? undefined,
+        client,
+        maktabId,
+      }
+    ),
 
   upsertClass: (cls: MaktabClass, action: string, client?: SupabaseClient, maktabId?: string | null) =>
     runWriteWithAudit(() => upsertClassSupabase(cls, client, maktabId), {
@@ -330,7 +383,7 @@ export const liveSync = {
     let warning = auditRes.ok ? undefined : `Audit log failed: ${auditRes.error}`;
 
     const sessionIds = Array.from(
-      new Set([historyEntry.sessionId, updatedStudent.sessionId].filter(Boolean))
+      new Set([historyEntry.sessionId, updatedStudent.sessionId].filter((sid): sid is string => Boolean(sid)))
     );
     for (const sid of sessionIds) {
       const rankRes = await fetchServerMeritRankings(sid, undefined, client);
@@ -416,7 +469,7 @@ export const liveSync = {
     input: {
       studentId: string;
       maktabId: string;
-      sessionId: string;
+      sessionId: string | null;
       isActiveStudent: boolean;
       feePaymentMode: 'monthly' | 'auto';
       monthlyFeeAmount: number | null;
@@ -444,8 +497,10 @@ export const liveSync = {
     const stateRes = await fetchMaktabFeeStateSupabase(input.maktabId, client);
     let warning = stateRes.ok ? undefined : `Balance refresh warning: ${stateRes.error}`;
 
-    const rankRes = await fetchServerMeritRankings(input.sessionId, undefined, client);
-    if (!rankRes.ok) {
+    const rankRes = input.sessionId
+      ? await fetchServerMeritRankings(input.sessionId, undefined, client)
+      : null;
+    if (rankRes && !rankRes.ok) {
       warning = warning
         ? `${warning}; Rankings refresh failed: ${rankRes.error}`
         : `Rankings refresh failed: ${rankRes.error}`;
@@ -458,7 +513,7 @@ export const liveSync = {
         feeAccounts: stateRes.ok ? stateRes.feeAccounts : [],
         feePayments: stateRes.ok ? stateRes.feePayments : [],
       },
-      rankings: rankRes.ok ? rankRes.rows : undefined,
+      rankings: rankRes?.ok ? rankRes.rows : undefined,
       auditWarning: warning,
     };
   },
@@ -545,7 +600,7 @@ export const liveSync = {
       }
     ),
 
-  revokeFeeWaiver: (waiverId: string, sessionId: string, client?: SupabaseClient, maktabId?: string | null) =>
+  revokeFeeWaiver: (waiverId: string, sessionId: string | null, client?: SupabaseClient, maktabId?: string | null) =>
     runWriteWithAudit(() => revokeFeeWaiverSupabase(waiverId, client), {
       audit: { action: 'REVOKE_FEE_WAIVER', entityType: 'fee_waiver', entityId: waiverId },
       refreshRankingsSessionId: sessionId,
@@ -606,7 +661,9 @@ export const liveSync = {
       auditWarning = `Audit log failed: ${auditRes.error}`;
     }
 
-    const uniqueSessions = Array.from(new Set(items.map((i) => i.record.sessionId).filter(Boolean)));
+    const uniqueSessions = Array.from(
+      new Set(items.map((i) => i.record.sessionId).filter((sid): sid is string => Boolean(sid)))
+    );
     for (const sid of uniqueSessions) {
       const rankRes = await fetchServerMeritRankings(sid, undefined, client);
       if (!rankRes.ok && !auditWarning) {
@@ -619,7 +676,7 @@ export const liveSync = {
 
   publishExamResult: (
     examResultId: string,
-    sessionId: string,
+    sessionId: string | null,
     client?: SupabaseClient,
     maktabId?: string | null
   ) =>
@@ -632,7 +689,7 @@ export const liveSync = {
 
   deleteExamResult: (
     examResultId: string,
-    sessionId: string,
+    sessionId: string | null,
     client?: SupabaseClient,
     maktabId?: string | null
   ) =>

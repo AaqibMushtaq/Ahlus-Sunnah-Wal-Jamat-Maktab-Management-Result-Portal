@@ -24,8 +24,10 @@ import {
   isActiveRosterStudent,
   isClassArchived,
   isStudentTaggedTransferred,
+  isStudentWithoutSession,
   sortClassesNaturally,
 } from '@/lib/maktabModel';
+import { calculateFeeSummary } from '@/lib/calculations';
 import {
   countActiveScopedStudents,
   filterDirectoryStudents,
@@ -60,6 +62,7 @@ export const StudentsPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState(searchParams.get('q') || '');
   const [classFilter, setClassFilter] = useState(searchParams.get('classId') || 'all');
+  const [sessionFilter, setSessionFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<StudentDirectoryStatusFilter>('active');
   const [viewMode, setViewMode] = useState<StudentDirectoryViewMode>('list');
   const [maktabFilter, setMaktabFilter] = useState<string>(
@@ -83,6 +86,7 @@ export const StudentsPage: React.FC = () => {
   const [guardianAddress, setGuardianAddress] = useState('');
   const [notes, setNotes] = useState('');
   const [applicableFee, setApplicableFee] = useState('');
+  const [editSessionId, setEditSessionId] = useState<string>('');
   const [studentStatus, setStudentStatus] = useState<StudentStatus>('active');
   const [suspensionReason, setSuspensionReason] = useState('');
 
@@ -159,6 +163,7 @@ export const StudentsPage: React.FC = () => {
         maktabs,
         sessions: db.sessions,
         currentSessionId: currentSession?.id,
+        sessionFilter,
         isSuperAdmin,
         activeMaktabId,
         assignedMaktabId,
@@ -172,6 +177,7 @@ export const StudentsPage: React.FC = () => {
       maktabs,
       db.sessions,
       currentSession,
+      sessionFilter,
       isSuperAdmin,
       activeMaktabId,
       assignedMaktabId,
@@ -181,6 +187,31 @@ export const StudentsPage: React.FC = () => {
       search,
     ]
   );
+
+  const scopedSessionOptions = useMemo(() => {
+    const scopeMkt = effectiveMaktabFilter !== 'all' ? effectiveMaktabFilter : null;
+    return db.sessions.filter((sess) => {
+      if (sess.status === 'archived') return false;
+      if (scopeMkt) return (sess.maktabId ?? null) === scopeMkt;
+      return true;
+    });
+  }, [db.sessions, effectiveMaktabFilter]);
+
+  const getStudentFeeStatus = (student: Student) => {
+    const mapped = resultsMap.get(student.id)?.fee.status;
+    if (mapped) return mapped;
+    const acc = db.feeAccounts.find(
+      (f) => f.studentId === student.id && (student.sessionId ? f.sessionId === student.sessionId : true)
+    );
+    const cls = classById.get(student.classId);
+    return calculateFeeSummary(
+      acc,
+      db.feePayments.filter((p) => p.studentId === student.id),
+      db.feeWaivers.filter((w) => w.studentId === student.id),
+      cls?.defaultFee ?? 0,
+      student
+    ).status;
+  };
 
   const activeScopedCount = useMemo(
     () =>
@@ -306,6 +337,7 @@ export const StudentsPage: React.FC = () => {
     setGuardianAddress(student.guardianAddress || '');
     setNotes(student.notes || '');
     setApplicableFee('');
+    setEditSessionId(student.sessionId || '');
     const meta = getStudentStatusBadgeMeta(student);
     setStudentStatus(meta.statusKey);
     setSuspensionReason(student.suspensionReason || '');
@@ -325,6 +357,7 @@ export const StudentsPage: React.FC = () => {
         fatherName,
         rollNumber,
         classId,
+        sessionId: editSessionId || null,
         admissionDate,
         quranProgress,
         contactPhone,
@@ -497,6 +530,19 @@ export const StudentsPage: React.FC = () => {
           </select>
 
           <select
+            aria-label="Filter by Session"
+            value={sessionFilter}
+            onChange={(e) => setSessionFilter(e.target.value)}
+            className="input py-1.5 px-2 text-xs min-w-0 lg:order-4 lg:w-36"
+          >
+            <option value="all">{t('sessions.allSessions')}</option>
+            <option value="no_session">{t('sessions.noSessionFilter')}</option>
+            {scopedSessionOptions.map((sess) => (
+              <option key={sess.id} value={sess.id}>{sess.name}</option>
+            ))}
+          </select>
+
+          <select
             aria-label="Filter by Status"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as StudentDirectoryStatusFilter)}
@@ -529,6 +575,8 @@ export const StudentsPage: React.FC = () => {
             const studentMaktab = resolveStudentMaktab(s, maktabs, activeMaktab, assignedMaktabId);
             const maktabMeta = getMaktabBadgeMeta(studentMaktab, activeMaktab?.name || t('app.assignedMaktab'));
             const res = resultsMap.get(s.id);
+            const feeStatus = getStudentFeeStatus(s);
+            const noSession = isStudentWithoutSession(s, db.sessions);
             const statusMeta = getStudentStatusBadgeMeta(s);
             const transferredTag = isStudentTaggedTransferred(s.id, db.classHistory);
 
@@ -563,7 +611,7 @@ export const StudentsPage: React.FC = () => {
                         #{s.rollNumber} · <span className="font-mono text-navy-400">{s.studentCode}</span>
                       </span>
                     </div>
-                    {renderFeeDot(res?.fee.status)}
+                    {renderFeeDot(res?.fee.status ?? feeStatus)}
                   </div>
 
                   <div className="min-w-0">
@@ -581,6 +629,11 @@ export const StudentsPage: React.FC = () => {
                     <Badge variant="navy" className="max-w-full px-1.5 py-0.5 text-[10px]">
                       <span className="truncate">{cls?.name || '—'}</span>
                     </Badge>
+                    {noSession && (
+                      <Badge variant="slate" className="px-1.5 py-0.5 text-[10px]">
+                        {t('app.noSession')}
+                      </Badge>
+                    )}
                     {transferredTag && (
                       <Badge variant="amber" className="px-1.5 py-0.5 text-[10px]">
                         {t('transfer.transferredBadge')}
@@ -637,6 +690,8 @@ export const StudentsPage: React.FC = () => {
               const studentMaktab = resolveStudentMaktab(s, maktabs, activeMaktab, assignedMaktabId);
               const maktabMeta = getMaktabBadgeMeta(studentMaktab, activeMaktab?.name || t('app.assignedMaktab'));
               const res = resultsMap.get(s.id);
+              const feeStatus = getStudentFeeStatus(s);
+              const noSession = isStudentWithoutSession(s, db.sessions);
               const statusMeta = getStudentStatusBadgeMeta(s);
               const transferredTag = isStudentTaggedTransferred(s.id, db.classHistory);
 
@@ -663,7 +718,7 @@ export const StudentsPage: React.FC = () => {
                       </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      {renderFeeDot(res?.fee.status)}
+                      {renderFeeDot(res?.fee.status ?? feeStatus)}
                       <ChevronRight className={cn('h-4 w-4 text-navy-400', isRtl && 'rotate-180')} />
                     </div>
                   </div>
@@ -677,6 +732,11 @@ export const StudentsPage: React.FC = () => {
                     <Badge variant="navy" className="max-w-[120px] px-2 py-0.5 text-[10px]">
                       <span className="truncate">{cls?.name || '—'}</span>
                     </Badge>
+                    {noSession && (
+                      <Badge variant="slate" className="px-1.5 py-0.5 text-[10px]">
+                        {t('app.noSession')}
+                      </Badge>
+                    )}
                     {transferredTag && (
                       <Badge variant="amber" className="px-1.5 py-0.5 text-[10px]">
                         {t('transfer.transferredBadge')}
@@ -743,6 +803,8 @@ export const StudentsPage: React.FC = () => {
                     const studentMaktab = resolveStudentMaktab(s, maktabs, activeMaktab, assignedMaktabId);
                     const maktabMeta = getMaktabBadgeMeta(studentMaktab, activeMaktab?.name || t('app.assignedMaktab'));
                     const res = resultsMap.get(s.id);
+                    const feeStatus = getStudentFeeStatus(s);
+                    const noSession = isStudentWithoutSession(s, db.sessions);
                     const statusMeta = getStudentStatusBadgeMeta(s);
                     const transferredTag = isStudentTaggedTransferred(s.id, db.classHistory);
 
@@ -788,6 +850,11 @@ export const StudentsPage: React.FC = () => {
                         <td className="px-3 py-2.5 whitespace-nowrap">
                           <div className="inline-flex flex-wrap items-center gap-1">
                             <Badge variant="navy">{cls?.name || '—'}</Badge>
+                            {noSession && (
+                              <Badge variant="slate" className="text-[10px] px-1.5 py-0.5">
+                                {t('app.noSession')}
+                              </Badge>
+                            )}
                             {transferredTag && (
                               <Badge variant="amber" className="text-[10px] px-1.5 py-0.5">
                                 {t('transfer.transferredBadge')}
@@ -802,7 +869,7 @@ export const StudentsPage: React.FC = () => {
                         </td>
                         <td className="px-3 py-2.5 text-center whitespace-nowrap">
                           <div className="inline-flex justify-center">
-                            {renderFeeDot(res?.fee.status)}
+                            {renderFeeDot(res?.fee.status ?? feeStatus)}
                           </div>
                         </td>
                         <td className="px-3 py-2.5 text-end whitespace-nowrap">
@@ -911,10 +978,32 @@ export const StudentsPage: React.FC = () => {
               <label className="label">Contact Number (Optional)</label>
               <input value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} className="input ltr-num" placeholder="+91 ..." />
             </div>
-            {!editing && (
+            {!editing ? (
               <div>
                 <label className="label">Applicable Session Fee (INR)</label>
                 <input type="number" min="0" value={applicableFee} onChange={(e) => setApplicableFee(e.target.value)} className="input" />
+              </div>
+            ) : (
+              <div>
+                <label className="label">{t('app.session')}</label>
+                <select
+                  value={editSessionId}
+                  onChange={(e) => setEditSessionId(e.target.value)}
+                  className="input"
+                >
+                  <option value="">{t('app.noSession')}</option>
+                  {db.sessions
+                    .filter(
+                      (sess) =>
+                        sess.status !== 'archived' &&
+                        (!editing.maktabId || !sess.maktabId || sess.maktabId === editing.maktabId)
+                    )
+                    .map((sess) => (
+                      <option key={sess.id} value={sess.id}>
+                        {sess.name}{sess.isCurrent ? ' (Active)' : ''}
+                      </option>
+                    ))}
+                </select>
               </div>
             )}
           </div>

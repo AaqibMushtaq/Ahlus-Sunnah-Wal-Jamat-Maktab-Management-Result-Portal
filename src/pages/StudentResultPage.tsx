@@ -63,7 +63,7 @@ export const StudentResultPage: React.FC = () => {
   const classResults = useMemo(() => {
     if (!student || !session) return [];
     if (!isHistoricalExam) {
-      const base = getClassResults(student.classId, student.sessionId);
+      const base = getClassResults(student.classId, student.sessionId ?? undefined);
       if (!activeExamId) return base;
       return applySavedExamResultsToClassResults({
         baseResults: base,
@@ -89,7 +89,7 @@ export const StudentResultPage: React.FC = () => {
     };
     const fallbackClassName =
       requestedExam?.classNameSnapshot || histEntry?.fromClassName || histClass?.name || 'Previous Class';
-    const currentBase = getClassResults(student.classId, student.sessionId).find(
+    const currentBase = getClassResults(student.classId, student.sessionId ?? undefined).find(
       (r) => r.student.id === student.id
     );
     const syntheticBase = {

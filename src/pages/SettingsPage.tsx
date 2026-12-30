@@ -22,7 +22,10 @@ import { useLanguage } from '@/context/LanguageContext';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { getMaktabBadgeMeta } from '@/lib/studentDirectory';
-import { getSessionDeleteGuard } from '@/lib/maktabModel';
+import {
+  getSessionDeleteImpact,
+  isStudentWithoutSession,
+} from '@/lib/maktabModel';
 import { getSupabaseClient, isSupabaseConfigured } from '@/lib/supabase';
 import { changeOwnPasswordSupabase } from '@/lib/supabaseService';
 import { cn, downloadFile, formatCurrency, formatDate } from '@/lib/utils';
@@ -42,6 +45,7 @@ export const SettingsPage: React.FC = () => {
     updateSession,
     toggleArchiveSession,
     deleteSession,
+    bulkAssignNoSessionStudents,
     exportBackupJson,
     restoreBackupJson,
     resetPortalData,
@@ -128,11 +132,22 @@ export const SettingsPage: React.FC = () => {
   const [sessSubmitting, setSessSubmitting] = useState(false);
 
   const [deleteSessionTarget, setDeleteSessionTarget] = useState<AcademicSession | null>(null);
+  const [deleteReplacementSessionId, setDeleteReplacementSessionId] = useState('');
   const [deleteSessionError, setDeleteSessionError] = useState('');
   const [deleteSessionBusy, setDeleteSessionBusy] = useState(false);
 
+  const [bulkAssignSessionId, setBulkAssignSessionId] = useState('');
+  const [bulkAssignBusy, setBulkAssignBusy] = useState(false);
+
   const maktabsList = db.maktabs ?? [];
   const maktabById = useMemo(() => new Map(maktabsList.map((m) => [m.id, m])), [maktabsList]);
+
+  const effectiveScopeMaktabId = useMemo(() => {
+    if (!isSuperAdmin && assignedMaktabId) return assignedMaktabId;
+    if (sessionMaktabFilter !== 'all') return sessionMaktabFilter;
+    if (activeMaktabId) return activeMaktabId;
+    return maktabsList.length === 1 ? maktabsList[0].id : null;
+  }, [isSuperAdmin, assignedMaktabId, sessionMaktabFilter, activeMaktabId, maktabsList]);
 
   const visibleSessions = useMemo(() => {
     const scopeId = !isSuperAdmin && assignedMaktabId ? assignedMaktabId : sessionMaktabFilter;
@@ -150,11 +165,50 @@ export const SettingsPage: React.FC = () => {
       });
   }, [db.sessions, isSuperAdmin, assignedMaktabId, sessionMaktabFilter, sessionStatusFilter]);
 
-  const deleteSessionGuard = useMemo(
+  const noSessionStudentsInScope = useMemo(() => {
+    const scopeId = !isSuperAdmin && assignedMaktabId ? assignedMaktabId : sessionMaktabFilter;
+    return db.students.filter((s) => {
+      if (!isSuperAdmin && assignedMaktabId && s.maktabId !== assignedMaktabId) return false;
+      if (scopeId !== 'all' && s.maktabId !== scopeId) return false;
+      return isStudentWithoutSession(s, db.sessions);
+    });
+  }, [db.students, db.sessions, isSuperAdmin, assignedMaktabId, sessionMaktabFilter]);
+
+  const bulkAssignTargetMaktabId = useMemo(() => {
+    if (effectiveScopeMaktabId) return effectiveScopeMaktabId;
+    const distinct = Array.from(
+      new Set(noSessionStudentsInScope.map((s) => s.maktabId).filter((x): x is string => Boolean(x)))
+    );
+    return distinct.length === 1 ? distinct[0] : null;
+  }, [effectiveScopeMaktabId, noSessionStudentsInScope]);
+
+  const bulkAssignAvailableSessions = useMemo(
+    () =>
+      bulkAssignTargetMaktabId
+        ? db.sessions.filter(
+            (s) => (s.maktabId ?? null) === bulkAssignTargetMaktabId && s.status !== 'archived'
+          )
+        : [],
+    [db.sessions, bulkAssignTargetMaktabId]
+  );
+
+  useEffect(() => {
+    if (bulkAssignAvailableSessions.length === 0) {
+      setBulkAssignSessionId('');
+      return;
+    }
+    if (!bulkAssignAvailableSessions.some((s) => s.id === bulkAssignSessionId)) {
+      const def = bulkAssignAvailableSessions.find((s) => s.isCurrent) ?? bulkAssignAvailableSessions[0];
+      setBulkAssignSessionId(def?.id ?? '');
+    }
+  }, [bulkAssignAvailableSessions, bulkAssignSessionId]);
+
+  const deleteSessionImpact = useMemo(
     () =>
       deleteSessionTarget
-        ? getSessionDeleteGuard({
+        ? getSessionDeleteImpact({
             session: deleteSessionTarget,
+            sessions: db.sessions,
             students: db.students,
             attendancePeriods: db.attendancePeriods,
             attendanceRecords: db.attendanceRecords,
@@ -166,6 +220,7 @@ export const SettingsPage: React.FC = () => {
         : null,
     [
       deleteSessionTarget,
+      db.sessions,
       db.students,
       db.attendancePeriods,
       db.attendanceRecords,
@@ -345,13 +400,23 @@ export const SettingsPage: React.FC = () => {
     if (!deleteSessionTarget || deleteSessionBusy) return;
     setDeleteSessionError('');
     setDeleteSessionBusy(true);
-    const res = await deleteSession(deleteSessionTarget.id);
+    const res = await deleteSession(deleteSessionTarget.id, {
+      targetSessionId: deleteReplacementSessionId || null,
+    });
     setDeleteSessionBusy(false);
     if (!res.ok) {
       setDeleteSessionError(res.error || 'Could not delete academic session.');
       return;
     }
+    setDeleteReplacementSessionId('');
     setDeleteSessionTarget(null);
+  };
+
+  const handleBulkAssignNoSession = async () => {
+    if (!bulkAssignTargetMaktabId || !bulkAssignSessionId || bulkAssignBusy) return;
+    setBulkAssignBusy(true);
+    await bulkAssignNoSessionStudents(bulkAssignTargetMaktabId, bulkAssignSessionId);
+    setBulkAssignBusy(false);
   };
 
   const handleDownloadBackup = () => {
@@ -697,6 +762,7 @@ export const SettingsPage: React.FC = () => {
                           type="button"
                           onClick={() => {
                             setDeleteSessionError('');
+                            setDeleteReplacementSessionId('');
                             setDeleteSessionTarget(s);
                           }}
                           className="ms-auto rounded-lg border border-red-200 bg-red-50 p-1.5 text-red-600 hover:bg-red-100"
@@ -788,6 +854,7 @@ export const SettingsPage: React.FC = () => {
                                   type="button"
                                   onClick={() => {
                                     setDeleteSessionError('');
+                                    setDeleteReplacementSessionId('');
                                     setDeleteSessionTarget(s);
                                   }}
                                   className="rounded-lg border border-red-200 bg-red-50 p-1.5 text-red-600 hover:bg-red-100"
@@ -806,6 +873,44 @@ export const SettingsPage: React.FC = () => {
                 </div>
               </div>
             </>
+          )}
+
+          {/* Bulk Assign Banner when "No Session" students exist */}
+          {noSessionStudentsInScope.length > 0 && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50/90 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs text-amber-950">
+                <strong className="font-extrabold ltr-num">{noSessionStudentsInScope.length}</strong>{' '}
+                <span>{t('sessions.noSessionBanner')}</span>
+              </div>
+              {bulkAssignTargetMaktabId && bulkAssignAvailableSessions.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <select
+                    value={bulkAssignSessionId}
+                    onChange={(e) => setBulkAssignSessionId(e.target.value)}
+                    className="input py-1.5 px-2.5 text-xs bg-white w-auto"
+                    aria-label="Target Session for Bulk Assign"
+                  >
+                    {bulkAssignAvailableSessions.map((sess) => (
+                      <option key={sess.id} value={sess.id}>
+                        {sess.name}{sess.isCurrent ? ' (Active)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={!bulkAssignSessionId || bulkAssignBusy}
+                    onClick={handleBulkAssignNoSession}
+                    className="btn-primary py-1.5 px-3 text-xs whitespace-nowrap"
+                  >
+                    {bulkAssignBusy ? 'Assigning…' : t('sessions.assignAllToSession')}
+                  </button>
+                </div>
+              ) : (
+                <span className="text-[11px] font-semibold text-amber-800">
+                  Select a specific Maktab above to bulk assign students.
+                </span>
+              )}
+            </div>
           )}
 
           {/* Create / Edit Academic Session Modal */}
@@ -952,7 +1057,7 @@ export const SettingsPage: React.FC = () => {
             </form>
           </Modal>
 
-          {/* Delete Session Confirmation Modal */}
+          {/* Easy Delete Session Confirmation Modal */}
           <Modal
             open={Boolean(deleteSessionTarget)}
             onClose={() => setDeleteSessionTarget(null)}
@@ -960,7 +1065,7 @@ export const SettingsPage: React.FC = () => {
             subtitle={deleteSessionTarget?.name}
             size="sm"
           >
-            {deleteSessionTarget && deleteSessionGuard && (
+            {deleteSessionTarget && deleteSessionImpact && (
               <div className="space-y-4">
                 {deleteSessionError && (
                   <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700">
@@ -968,16 +1073,72 @@ export const SettingsPage: React.FC = () => {
                   </div>
                 )}
 
-                {deleteSessionGuard.canDelete ? (
-                  <p className="text-xs text-navy-700 leading-relaxed">
-                    Delete <strong>{deleteSessionTarget.name}</strong> permanently? This session has 0 linked students, exams, or fee records.
+                <div className="flex flex-wrap items-center gap-2">
+                  {(() => {
+                    const mkt = deleteSessionTarget.maktabId
+                      ? maktabById.get(deleteSessionTarget.maktabId)
+                      : undefined;
+                    const meta = getMaktabBadgeMeta(mkt, activeMaktab?.name || t('app.assignedMaktab'));
+                    return (
+                      <Badge variant={meta.variant}>
+                        <span className={cn('h-1.5 w-1.5 rounded-full shrink-0', meta.dotClass)} />
+                        <span>{meta.shortLabel}</span>
+                      </Badge>
+                    );
+                  })()}
+                  {deleteSessionTarget.isCurrent && <Badge variant="green">{t('status.active')}</Badge>}
+                  <span className="text-xs font-bold text-navy-800 ltr-num">
+                    {formatDate(deleteSessionTarget.startDate)} → {formatDate(deleteSessionTarget.endDate)}
+                  </span>
+                </div>
+
+                <div className="rounded-xl border border-cream-300 bg-[#FAF8F3] p-3.5 text-xs text-navy-800 space-y-2">
+                  <p className="font-bold text-[#0F1E36]">
+                    {deleteSessionImpact.totalStudentCount > 0 ? (
+                      <>
+                        <span className="ltr-num">{deleteSessionImpact.totalStudentCount}</span> student(s) enrolled (
+                        <span className="ltr-num">{deleteSessionImpact.activeStudentCount}</span> active
+                        {deleteSessionImpact.archivedStudentCount > 0
+                          ? `, ${deleteSessionImpact.archivedStudentCount} archived`
+                          : ''}
+                        )
+                      </>
+                    ) : (
+                      '0 students enrolled in this session.'
+                    )}
                   </p>
-                ) : (
-                  <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 space-y-2">
-                    <p className="font-bold">{deleteSessionGuard.reason}</p>
-                    <p className="text-[11px] text-amber-800">
-                      Students: {deleteSessionGuard.studentCount} • Exams: {deleteSessionGuard.examResultCount} • Payments: {deleteSessionGuard.paymentCount} • Attendance: {deleteSessionGuard.periodCount + deleteSessionGuard.attendanceCount}
+                  <p className="text-navy-700 leading-relaxed">{t('sessions.detachNotice')}</p>
+                  {(deleteSessionImpact.paymentCount > 0 ||
+                    deleteSessionImpact.examResultCount > 0 ||
+                    deleteSessionImpact.attendanceCount > 0) && (
+                    <p className="text-[11px] text-navy-600 ltr-num">
+                      Preserved records: Payments ({deleteSessionImpact.paymentCount}) • Exams ({deleteSessionImpact.examResultCount}) • Attendance ({deleteSessionImpact.attendanceCount})
                     </p>
+                  )}
+                  {deleteSessionTarget.isCurrent && (
+                    <p className="text-[11px] font-semibold text-amber-800">
+                      {deleteSessionImpact.nextFallbackActiveSession
+                        ? `Active fallback: "${deleteSessionImpact.nextFallbackActiveSession.name}" will automatically become Active.`
+                        : 'No other active sessions remain — Maktab will show "No Active Session".'}
+                    </p>
+                  )}
+                </div>
+
+                {deleteSessionImpact.totalStudentCount > 0 && (
+                  <div>
+                    <label className="label">{t('sessions.moveStudentsTo')}</label>
+                    <select
+                      value={deleteReplacementSessionId}
+                      onChange={(e) => setDeleteReplacementSessionId(e.target.value)}
+                      className="input"
+                    >
+                      <option value="">{t('sessions.leaveNoSession')}</option>
+                      {deleteSessionImpact.replacementSessions.map((rs) => (
+                        <option key={rs.id} value={rs.id}>
+                          {rs.name}{rs.isCurrent ? ' (Active)' : ''}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 )}
 
@@ -989,7 +1150,7 @@ export const SettingsPage: React.FC = () => {
                   >
                     {t('common.cancel')}
                   </button>
-                  {!deleteSessionTarget.isCurrent && deleteSessionTarget.status !== 'archived' && !deleteSessionGuard.canDelete && (
+                  {!deleteSessionTarget.isCurrent && deleteSessionTarget.status !== 'archived' && (
                     <button
                       type="button"
                       onClick={() => {
@@ -999,12 +1160,12 @@ export const SettingsPage: React.FC = () => {
                       }}
                       className="btn-primary text-xs"
                     >
-                      <Archive className="h-3.5 w-3.5" /> {t('sessions.archiveSession')}
+                      <Archive className="h-3.5 w-3.5" /> {t('sessions.archiveInstead')}
                     </button>
                   )}
                   <button
                     type="button"
-                    disabled={!deleteSessionGuard.canDelete || deleteSessionBusy}
+                    disabled={deleteSessionBusy}
                     onClick={handleConfirmDeleteSession}
                     className="btn-danger text-xs disabled:opacity-50"
                   >

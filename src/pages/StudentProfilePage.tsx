@@ -27,7 +27,7 @@ import { Badge } from '@/components/ui/Badge';
 import { SingleStudentExamModal } from '@/components/exams/SingleStudentExamModal';
 import { TransferClassModal } from '@/components/students/TransferClassModal';
 import { DeleteStudentModal } from '@/components/students/DeleteStudentModal';
-import { resolveGrade } from '@/lib/calculations';
+import { resolveGrade, calculateFeeSummary } from '@/lib/calculations';
 import {
   getFeeDotMeta,
   getMaktabBadgeMeta,
@@ -46,6 +46,7 @@ import {
   getHistoryEntryExams,
   getMonthDateBounds,
   getNextMonthKey,
+  getSessionDisplayLabel,
   isActiveRosterStudent,
   isArchivedStudent,
   isClassArchived,
@@ -91,6 +92,7 @@ export const StudentProfilePage: React.FC = () => {
     assignedMaktabId,
     getClassResults,
     updateStudent,
+    changeStudentSession,
     transferStudent,
     saveStudentFeePlan,
     upsertExamResult,
@@ -214,9 +216,15 @@ export const StudentProfilePage: React.FC = () => {
   const [editQuranProgress, setEditQuranProgress] = useState('');
   const [editNotes, setEditNotes] = useState('');
   const [editMaktabId, setEditMaktabId] = useState('');
+  const [editSessionId, setEditSessionId] = useState('');
   const [editStatus, setEditStatus] = useState<'active' | 'suspended' | 'archived'>('active');
   const [editSuspensionReason, setEditSuspensionReason] = useState('');
   const [editError, setEditError] = useState('');
+
+  // Quick Change Session modal state
+  const [changeSessionModalOpen, setChangeSessionModalOpen] = useState(false);
+  const [nextSessionSelectId, setNextSessionSelectId] = useState('');
+  const [changeSessionError, setChangeSessionError] = useState('');
 
   // Transfer, Suspend / Archive / Delete Modal state
   const [transferModalOpen, setTransferModalOpen] = useState(false);
@@ -300,9 +308,23 @@ export const StudentProfilePage: React.FC = () => {
 
   const studentClass = db.classes.find((c) => c.id === student.classId);
   const classArchived = isClassArchived(studentClass);
-  const classResults = getClassResults(student.classId, student.sessionId);
+  const explicitSession = student.sessionId
+    ? db.sessions.find((s) => s.id === student.sessionId) ?? null
+    : null;
+  const sessionLabel = getSessionDisplayLabel(student.sessionId, db.sessions, t('app.noSession'));
+  const hasNoSession = !explicitSession;
+  const classResults = explicitSession ? getClassResults(student.classId, explicitSession.id) : [];
   const result = classResults.find((r) => r.student.id === student.id);
-  const sessionObj = db.sessions.find((s) => s.id === student.sessionId) ?? currentSession;
+  const sessionObj = explicitSession;
+  const resolvedFee =
+    result?.fee ??
+    calculateFeeSummary(
+      studentFeeAccForHydrate,
+      db.feePayments.filter((p) => p.studentId === student.id),
+      db.feeWaivers.filter((w) => w.studentId === student.id),
+      studentClass?.defaultFee ?? 0,
+      student
+    );
 
   // Dynamic exam form calculations
   const formTemplate = activeTemplate;
@@ -457,6 +479,7 @@ export const StudentProfilePage: React.FC = () => {
     setEditQuranProgress(student.quranProgress || '');
     setEditNotes(student.notes || '');
     setEditMaktabId(student.maktabId || studentMaktab?.id || '');
+    setEditSessionId(student.sessionId || '');
     const statusMeta = getStudentStatusBadgeMeta(student);
     setEditStatus(statusMeta.statusKey);
     setEditSuspensionReason(student.suspensionReason || '');
@@ -490,6 +513,7 @@ export const StudentProfilePage: React.FC = () => {
       guardianAddress: editAddress.trim(),
       quranProgress: editQuranProgress.trim(),
       notes: editNotes.trim(),
+      sessionId: editSessionId || null,
       ...(isSuperAdmin && editMaktabId ? { maktabId: editMaktabId } : {}),
       status: editStatus,
       suspensionReason: editStatus === 'suspended' ? editSuspensionReason.trim() || null : null,
@@ -499,6 +523,33 @@ export const StudentProfilePage: React.FC = () => {
       return;
     }
     setEditModalOpen(false);
+  };
+
+  const studentScopedSessions = db.sessions.filter(
+    (s) =>
+      s.status !== 'archived' &&
+      (!student.maktabId || !s.maktabId || s.maktabId === student.maktabId)
+  );
+
+  const openChangeSessionModal = () => {
+    setNextSessionSelectId(
+      student.sessionId ||
+        studentScopedSessions.find((s) => s.isCurrent)?.id ||
+        studentScopedSessions[0]?.id ||
+        ''
+    );
+    setChangeSessionError('');
+    setChangeSessionModalOpen(true);
+  };
+
+  const handleConfirmChangeSession = (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = changeStudentSession(student.id, nextSessionSelectId || null);
+    if (!res.ok) {
+      setChangeSessionError(res.error || 'Could not change student session.');
+      return;
+    }
+    setChangeSessionModalOpen(false);
   };
 
   // Derived data for Overview cards
@@ -540,7 +591,7 @@ export const StudentProfilePage: React.FC = () => {
     db.settings.organizationName || UMBRELLA_NAME
   );
   const studentStatusMeta = getStudentStatusBadgeMeta(student);
-  const feeDot = getFeeDotMeta(result?.fee.status);
+  const feeDot = getFeeDotMeta(resolvedFee.status);
   const isTaggedTransferred = isStudentTaggedTransferred(student.id, db.classHistory);
 
   const openQuickExamModal = (slotType: ExamType) => {
@@ -616,7 +667,7 @@ export const StudentProfilePage: React.FC = () => {
         <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-gold-700">{UMBRELLA_NAME}</p>
         <h1 className="text-xl font-extrabold text-navy-900">{db.settings.organizationName}</h1>
         <p className="text-xs text-navy-600">
-          {student.fullName} ({student.studentCode}) • {sessionObj?.name}
+          {student.fullName} ({student.studentCode}) • {sessionLabel}
         </p>
       </div>
 
@@ -651,7 +702,19 @@ export const StudentProfilePage: React.FC = () => {
               <span className={cn('h-2 w-2 rounded-full shrink-0', feeDot.dotClass)} />
               <span>{t(`fee.${feeDot.labelKey}` as 'fee.paid' | 'fee.due' | 'fee.unknown')}</span>
             </span>
-            <Badge variant="navy" className="ltr-num">{sessionObj?.name}</Badge>
+            <button
+              type="button"
+              onClick={openChangeSessionModal}
+              title={t('sessions.changeSession')}
+              className={cn(
+                'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold transition ltr-num',
+                hasNoSession
+                  ? 'border border-slate-300 bg-slate-100 text-slate-700 hover:border-[#C59B27] hover:bg-slate-200'
+                  : 'bg-navy-800 text-cream-100 hover:bg-navy-700'
+              )}
+            >
+              <span>{sessionLabel}</span>
+            </button>
           </div>
           {isSuspendedStudent(student) && (
             <div className="mt-2.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
@@ -671,14 +734,12 @@ export const StudentProfilePage: React.FC = () => {
         <div className="flex flex-wrap lg:flex-col items-start lg:items-end gap-2 border-t lg:border-t-0 lg:border-s border-cream-200 pt-3 lg:pt-0 lg:ps-5 shrink-0">
           <div className="text-start lg:text-end">
             <p className="text-[10px] font-bold uppercase tracking-wider text-navy-400">{effectiveFeeLabel}</p>
-            {result && (
-              <p className="text-xs font-bold text-navy-800 ltr-num mt-0.5">
-                {formatCurrency(result.fee.totalPaid)} {t('fee.paid')} •{' '}
-                <span className={result.fee.outstandingFee > 0 ? 'text-red-600' : 'text-emerald-700'}>
-                  {formatCurrency(result.fee.outstandingFee)} {t('fee.due')}
-                </span>
-              </p>
-            )}
+            <p className="text-xs font-bold text-navy-800 ltr-num mt-0.5">
+              {formatCurrency(resolvedFee.totalPaid)} {t('fee.paid')} •{' '}
+              <span className={resolvedFee.outstandingFee > 0 ? 'text-red-600' : 'text-emerald-700'}>
+                {formatCurrency(resolvedFee.outstandingFee)} {t('fee.due')}
+              </span>
+            </p>
           </div>
         </div>
       </div>
@@ -772,9 +833,9 @@ export const StudentProfilePage: React.FC = () => {
                 </span>
               </div>
               <p className="mt-2 text-xs font-semibold text-navy-600 ltr-num">
-                {formatCurrency(result?.fee.totalPaid ?? 0)} {t('fee.paid')} •{' '}
-                <span className={(result?.fee.outstandingFee ?? 0) > 0 ? 'text-red-600' : 'text-emerald-700'}>
-                  {formatCurrency(result?.fee.outstandingFee ?? 0)} {t('fee.due')}
+                {formatCurrency(resolvedFee.totalPaid)} {t('fee.paid')} •{' '}
+                <span className={resolvedFee.outstandingFee > 0 ? 'text-red-600' : 'text-emerald-700'}>
+                  {formatCurrency(resolvedFee.outstandingFee)} {t('fee.due')}
                 </span>
               </p>
             </div>
@@ -814,13 +875,40 @@ export const StudentProfilePage: React.FC = () => {
                   </button>
                 </div>
                 <dl className="divide-y divide-cream-200 text-xs">
+                  <div className="flex items-start justify-between gap-3 px-4 py-2">
+                    <dt className="font-semibold text-navy-500 shrink-0">{t('result.studentName')}</dt>
+                    <dd className="text-end font-bold text-navy-900 break-words">{student.fullName}</dd>
+                  </div>
+                  <div className="flex items-start justify-between gap-3 px-4 py-2">
+                    <dt className="font-semibold text-navy-500 shrink-0">{t('result.fatherName')}</dt>
+                    <dd className="text-end font-bold text-navy-900 break-words">{student.fatherName}</dd>
+                  </div>
+                  <div className="flex items-start justify-between gap-3 px-4 py-2">
+                    <dt className="font-semibold text-navy-500 shrink-0">{t('dir.colClass')}</dt>
+                    <dd className="text-end font-bold text-navy-900 break-words">{result?.className || studentClass?.name || '—'}</dd>
+                  </div>
+                  <div className="flex items-start justify-between gap-3 px-4 py-2">
+                    <dt className="font-semibold text-navy-500 shrink-0">{t('dir.colRollId')}</dt>
+                    <dd className="text-end font-bold text-navy-900 break-words ltr-num">#{student.rollNumber} · {student.studentCode}</dd>
+                  </div>
+                  <div className="flex items-start justify-between gap-3 px-4 py-2">
+                    <dt className="font-semibold text-navy-500 shrink-0">{t('dir.colMaktab')}</dt>
+                    <dd className="text-end font-bold text-navy-900 break-words">{maktabBadge.label}</dd>
+                  </div>
+                  <div className="flex items-start justify-between gap-3 px-4 py-2">
+                    <dt className="font-semibold text-navy-500 shrink-0">{t('app.session')}</dt>
+                    <dd className="text-end font-bold text-navy-900 break-words flex items-center gap-1.5">
+                      <span className={cn(hasNoSession && 'text-slate-500 italic')}>{sessionLabel}</span>
+                      <button
+                        type="button"
+                        onClick={openChangeSessionModal}
+                        className="no-print text-[11px] font-bold text-gold-700 hover:underline"
+                      >
+                        {t('common.change')}
+                      </button>
+                    </dd>
+                  </div>
                   {[
-                    [t('result.studentName'), student.fullName],
-                    [t('result.fatherName'), student.fatherName],
-                    [t('dir.colClass'), result?.className || studentClass?.name || '—'],
-                    [t('dir.colRollId'), `#${student.rollNumber} · ${student.studentCode}`],
-                    [t('dir.colMaktab'), maktabBadge.label],
-                    [t('app.session'), sessionObj?.name || '—'],
                     [t('dir.colStatus'), t(`status.${studentStatusMeta.statusKey}` as 'status.active' | 'status.suspended' | 'status.archived')],
                     ['Fee Mode', effectiveFeeLabel],
                     ...(student.guardianAddress ? [['Area / Address', student.guardianAddress]] : []),
@@ -922,7 +1010,7 @@ export const StudentProfilePage: React.FC = () => {
               <div className="card overflow-hidden">
                 <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-b border-cream-200">
                   <h3 className="text-sm font-extrabold text-navy-900">
-                    All Exams Summary ({sessionObj?.name})
+                    All Exams Summary ({sessionLabel})
                   </h3>
                   <button
                     type="button"
@@ -1067,11 +1155,11 @@ export const StudentProfilePage: React.FC = () => {
                   <div className="grid grid-cols-3 gap-3">
                     <div className="rounded-xl bg-cream-50 border border-cream-200 p-3">
                       <p className="text-[10px] font-bold uppercase text-navy-400">Applicable</p>
-                      <p className="text-base font-extrabold text-navy-900">{formatCurrency(result?.fee.totalApplicableFee ?? 0)}</p>
+                      <p className="text-base font-extrabold text-navy-900">{formatCurrency(resolvedFee.totalApplicableFee)}</p>
                     </div>
                     <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3">
                       <p className="text-[10px] font-bold uppercase text-emerald-700">Paid</p>
-                      <p className="text-base font-extrabold text-emerald-800">{formatCurrency(result?.fee.totalPaid ?? 0)}</p>
+                      <p className="text-base font-extrabold text-emerald-800">{formatCurrency(resolvedFee.totalPaid)}</p>
                       {(feePaidManual > 0 || feePaidAuto > 0) && (
                         <p className="text-[10px] text-emerald-700/80 mt-0.5">
                           Manual {formatCurrency(feePaidManual)} • Auto {formatCurrency(feePaidAuto)}
@@ -1080,7 +1168,7 @@ export const StudentProfilePage: React.FC = () => {
                     </div>
                     <div className="rounded-xl bg-red-50 border border-red-200 p-3">
                       <p className="text-[10px] font-bold uppercase text-red-700">Outstanding</p>
-                      <p className="text-base font-extrabold text-red-700">{formatCurrency(result?.fee.outstandingFee ?? 0)}</p>
+                      <p className="text-base font-extrabold text-red-700">{formatCurrency(resolvedFee.outstandingFee)}</p>
                     </div>
                   </div>
 
@@ -1915,26 +2003,24 @@ export const StudentProfilePage: React.FC = () => {
       {/* TAB 4: FEES & AUTO-COLLECT */}
       {tab === 'fees' && (
         <div className="card p-6 space-y-5">
-          {result && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="rounded-xl bg-cream-50 border border-cream-200 p-3">
-                <p className="text-[11px] font-bold uppercase text-navy-400">Applicable</p>
-                <p className="text-lg font-extrabold text-navy-900">{formatCurrency(result.fee.totalApplicableFee)}</p>
-              </div>
-              <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3">
-                <p className="text-[11px] font-bold uppercase text-emerald-700">Paid</p>
-                <p className="text-lg font-extrabold text-emerald-800">{formatCurrency(result.fee.totalPaid)}</p>
-              </div>
-              <div className="rounded-xl bg-gold-50 border border-gold-200 p-3">
-                <p className="text-[11px] font-bold uppercase text-gold-800">Waived</p>
-                <p className="text-lg font-extrabold text-gold-800">{formatCurrency(result.fee.totalWaived)}</p>
-              </div>
-              <div className="rounded-xl bg-red-50 border border-red-200 p-3">
-                <p className="text-[11px] font-bold uppercase text-red-700">Outstanding</p>
-                <p className="text-lg font-extrabold text-red-700">{formatCurrency(result.fee.outstandingFee)}</p>
-              </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="rounded-xl bg-cream-50 border border-cream-200 p-3">
+              <p className="text-[11px] font-bold uppercase text-navy-400">Applicable</p>
+              <p className="text-lg font-extrabold text-navy-900">{formatCurrency(resolvedFee.totalApplicableFee)}</p>
             </div>
-          )}
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3">
+              <p className="text-[11px] font-bold uppercase text-emerald-700">Paid</p>
+              <p className="text-lg font-extrabold text-emerald-800">{formatCurrency(resolvedFee.totalPaid)}</p>
+            </div>
+            <div className="rounded-xl bg-gold-50 border border-gold-200 p-3">
+              <p className="text-[11px] font-bold uppercase text-gold-800">Waived</p>
+              <p className="text-lg font-extrabold text-gold-800">{formatCurrency(resolvedFee.totalWaived)}</p>
+            </div>
+            <div className="rounded-xl bg-red-50 border border-red-200 p-3">
+              <p className="text-[11px] font-bold uppercase text-red-700">Outstanding</p>
+              <p className="text-lg font-extrabold text-red-700">{formatCurrency(resolvedFee.outstandingFee)}</p>
+            </div>
+          </div>
 
           <div className="rounded-xl border border-cream-300 bg-cream-50 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2205,6 +2291,21 @@ export const StudentProfilePage: React.FC = () => {
               </div>
             )}
             <div>
+              <label className="label">{t('app.session')}</label>
+              <select
+                value={editSessionId}
+                onChange={(e) => setEditSessionId(e.target.value)}
+                className="input"
+              >
+                <option value="">{t('app.noSession')}</option>
+                {studentScopedSessions.map((sess) => (
+                  <option key={sess.id} value={sess.id}>
+                    {sess.name}{sess.isCurrent ? ' (Active)' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
               <label className="label">Admission Date</label>
               <input type="date" value={editAdmissionDate} onChange={(e) => setEditAdmissionDate(e.target.value)} className="input" />
             </div>
@@ -2325,6 +2426,62 @@ export const StudentProfilePage: React.FC = () => {
         showStatusControls={deleteModalShowStatus}
         onDeleted={() => navigate('/students')}
       />
+
+      {/* Quick Change / Assign Student Session Modal */}
+      <Modal
+        open={changeSessionModalOpen}
+        onClose={() => {
+          setChangeSessionModalOpen(false);
+          setChangeSessionError('');
+        }}
+        title={t('sessions.changeSession')}
+        subtitle={`${student.fullName} · ${t('dir.rollPrefix').trim()} ${student.rollNumber}`}
+      >
+        <form onSubmit={handleConfirmChangeSession} className="space-y-4">
+          {changeSessionError && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+              {changeSessionError}
+            </div>
+          )}
+          <div>
+            <label className="label">{t('app.session')}</label>
+            <select
+              value={nextSessionSelectId}
+              onChange={(e) => {
+                setNextSessionSelectId(e.target.value);
+                setChangeSessionError('');
+              }}
+              className="input"
+            >
+              <option value="">{t('app.noSession')}</option>
+              {studentScopedSessions.map((sess) => (
+                <option key={sess.id} value={sess.id}>
+                  {sess.name}
+                  {sess.isCurrent ? ` (${t('status.active')})` : ''}
+                </option>
+              ))}
+            </select>
+            <p className="mt-1.5 text-[11px] text-slate-500">
+              {t('sessions.detachNotice')}
+            </p>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => {
+                setChangeSessionModalOpen(false);
+                setChangeSessionError('');
+              }}
+              className="btn-secondary"
+            >
+              {t('common.cancel')}
+            </button>
+            <button type="submit" className="btn-primary">
+              {nextSessionSelectId ? t('sessions.assignSession') : t('sessions.leaveNoSession')}
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 };

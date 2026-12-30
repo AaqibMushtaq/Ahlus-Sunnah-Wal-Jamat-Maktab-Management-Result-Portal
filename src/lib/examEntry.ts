@@ -285,7 +285,7 @@ export function getBatchExamEligibleStudents(params: {
     .filter((s) => (selectedClassId ? s.classId === selectedClassId : true))
     .filter((s) => {
       if (isSuperAdmin && !activeMaktabId) {
-        return activeSessionIds.size === 0 ? true : activeSessionIds.has(s.sessionId);
+        return activeSessionIds.size === 0 ? true : Boolean(s.sessionId && activeSessionIds.has(s.sessionId));
       }
       return currentSessionId ? s.sessionId === currentSessionId : true;
     })

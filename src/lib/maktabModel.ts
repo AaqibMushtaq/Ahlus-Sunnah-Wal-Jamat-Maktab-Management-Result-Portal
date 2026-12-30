@@ -438,7 +438,7 @@ export interface ResolvedExamFieldTemplate extends SavedExamFieldTemplate {
 }
 
 export const DEFAULT_FIRST_ASSESSMENT_LABEL = 'First Assessment';
-export const DEFAULT_FIRST_ASSESSMENT_TOTAL_LABEL = '1st Assess. Total';
+export const DEFAULT_FIRST_ASSESSMENT_TOTAL_LABEL = 'First Assessment Total';
 export const DEFAULT_SECOND_ASSESSMENT_LABEL = 'Second Assessment';
 export const DEFAULT_ATTENDANCE_LABEL = 'Attendance';
 
@@ -482,11 +482,16 @@ export function resolveEffectiveExamTemplate(
       ? tpl.deeniyaatFields.map((f, idx) => ({ ...f, order: idx }))
       : defaults.deeniyaatFields;
 
+  const rawSubtotal = tpl?.firstAssessmentTotalLabel?.trim();
+  const normalizedSubtotal =
+    !rawSubtotal || rawSubtotal === '1st Assess. Total'
+      ? DEFAULT_FIRST_ASSESSMENT_TOTAL_LABEL
+      : rawSubtotal;
+
   return {
     firstAssessmentLabel:
       tpl?.firstAssessmentLabel?.trim() || DEFAULT_FIRST_ASSESSMENT_LABEL,
-    firstAssessmentTotalLabel:
-      tpl?.firstAssessmentTotalLabel?.trim() || DEFAULT_FIRST_ASSESSMENT_TOTAL_LABEL,
+    firstAssessmentTotalLabel: normalizedSubtotal,
     secondAssessmentLabel:
       tpl?.secondAssessmentLabel?.trim() || DEFAULT_SECOND_ASSESSMENT_LABEL,
     quranFields: qFields,
@@ -939,10 +944,13 @@ export function normalizeExamBasis(examType?: string | null): CanonicalDbExamTyp
     clean === 'semester' ||
     clean === '6-month' ||
     clean === '6-month exam' ||
+    clean === 'six-month' ||
+    clean === 'six-month exam' ||
     clean === 'half-yearly' ||
     clean === 'half_yearly' ||
     clean === 'semester marks card' ||
-    clean === 'semester / 6-month exam'
+    clean === 'semester / 6-month exam' ||
+    clean === 'semester / six-month exam'
   ) {
     return 'six_month';
   }
@@ -951,7 +959,7 @@ export function normalizeExamBasis(examType?: string | null): CanonicalDbExamTyp
 
 export function formatExamBasisLabel(examType: ExamType | string): string {
   const basis = normalizeExamBasis(examType);
-  if (basis === 'six_month') return 'Semester / 6-Month Exam';
+  if (basis === 'six_month') return 'Semester / Six-Month Exam';
   if (basis === 'yearly') return 'Annual / Yearly Exam';
   return 'Monthly Exam';
 }

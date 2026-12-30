@@ -606,11 +606,11 @@ export const StudentResultPage: React.FC = () => {
                 <div className="min-w-0">
                   <p className="text-xs font-bold text-[#0F1E36]">{tTerm(displayTpl.attendanceLabel)}</p>
                   <p className="text-[11px] font-semibold mt-0.5 tabular-nums ltr-num">
-                    <span>{t('result.attTotalShort')}: {formatCompactMark(result.attendance.totalWorkingDays)}</span>
+                    <span>{t('result.totalDaysLabel')}: {formatCompactMark(result.attendance.totalWorkingDays)}</span>
                     {' · '}
-                    <span className="text-[#15803D]">{t('result.attPresentShort')}: {formatCompactMark(result.attendance.totalPresentDays)}</span>
+                    <span className="text-[#15803D] font-bold">{t('result.presentLabel')}: {formatCompactMark(result.attendance.totalPresentDays)}</span>
                     {' · '}
-                    <span className="text-rose-700">{t('result.attAbsentShort')}: {formatCompactMark(result.attendance.totalAbsentDays)}</span>
+                    <span className="text-red-600 font-bold">{t('result.absentLabel')}: {formatCompactMark(result.attendance.totalAbsentDays)}</span>
                   </p>
                   {attendanceRemark && (
                     <p dir="auto" className="text-[11px] text-[#334155] mt-0.5 break-words">
@@ -828,11 +828,11 @@ export const StudentResultPage: React.FC = () => {
                     <td className="px-3.5 py-2">
                       <div className="font-bold text-[#0F1E36]">{tTerm(displayTpl.attendanceLabel)}</div>
                       <div className="text-[11px] font-semibold tabular-nums ltr-num mt-0.5">
-                        <span>{t('result.attTotalShort')}: {formatCompactMark(result.attendance.totalWorkingDays)}</span>
+                        <span>{t('result.totalDaysLabel')}: {formatCompactMark(result.attendance.totalWorkingDays)}</span>
                         {' · '}
-                        <span className="text-[#15803D]">{t('result.attPresentShort')}: {formatCompactMark(result.attendance.totalPresentDays)}</span>
+                        <span className="text-[#15803D] font-bold">{t('result.presentLabel')}: {formatCompactMark(result.attendance.totalPresentDays)}</span>
                         {' · '}
-                        <span className="text-rose-700">{t('result.attAbsentShort')}: {formatCompactMark(result.attendance.totalAbsentDays)}</span>
+                        <span className="text-red-600 font-bold">{t('result.absentLabel')}: {formatCompactMark(result.attendance.totalAbsentDays)}</span>
                       </div>
                     </td>
                     <td className="px-3 py-2 text-center font-bold text-[#0F1E36] tabular-nums ltr-num">
@@ -939,27 +939,31 @@ export const StudentResultPage: React.FC = () => {
               <div className="border-t border-navy-400 pt-1.5">{t('result.sigHead')}</div>
             </div>
 
-            <footer className="border-t border-cream-200 pt-2.5 flex flex-wrap items-center justify-between gap-2 text-[10px] text-navy-600">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="font-extrabold uppercase tracking-wider text-[#0F1E36] me-1">
-                  {t('result.marksGradeScale')}:
-                </span>
-                {gradeScaleList.map((g, idx) => {
-                  const label =
-                    g.minPercentage > 0
-                      ? `${g.grade} ≥${g.minPercentage}%`
-                      : `${g.grade} <${gradeScaleList[idx - 1]?.minPercentage ?? 33}%`;
-                  return (
-                    <span
-                      key={g.grade}
-                      className="rounded border border-cream-300 bg-[#FAF8F3] px-1.5 py-0.5 font-semibold text-navy-800 ltr-num"
-                    >
-                      {label}
-                    </span>
-                  );
-                })}
+            <footer className="border-t border-cream-200 pt-3 space-y-2">
+              <div className="rounded-xl border border-cream-300 bg-[#FAF8F3] px-4 py-2.5 text-center space-y-1.5">
+                <p className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#0F1E36]">
+                  {t('result.marksGradeScale')}
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-1.5 text-[10px] text-navy-700">
+                  {gradeScaleList.map((g, idx) => {
+                    const label =
+                      g.minPercentage > 0
+                        ? `${g.grade} ≥${g.minPercentage}%`
+                        : `${g.grade} <${gradeScaleList[idx - 1]?.minPercentage ?? 33}%`;
+                    return (
+                      <span
+                        key={g.grade}
+                        className="rounded-md border border-cream-300 bg-white px-2 py-0.5 font-bold text-[#0F1E36] ltr-num"
+                      >
+                        {label}
+                      </span>
+                    );
+                  })}
+                </div>
               </div>
-              <span className="font-bold text-navy-500">{t('result.officialRecordFooter')}</span>
+              <p className="text-center text-[10px] font-bold tracking-wide text-navy-500">
+                {t('result.officialRecordFooter')}
+              </p>
             </footer>
           </section>
 

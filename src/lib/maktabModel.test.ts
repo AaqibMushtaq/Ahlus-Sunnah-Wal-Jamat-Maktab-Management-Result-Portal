@@ -202,7 +202,7 @@ describe('Customizable Exam Fields Engine (008 & Default Assessment Structure)',
   it('defaults First Assessment to Adayigi(50) + Rawani(30) + Tajweed & Qawaid(20) = 100 and Second Assessment to Deeniyat(100)', () => {
     const def = createDefaultExamFieldTemplate();
     expect(def.firstAssessmentLabel).toBe('First Assessment');
-    expect(def.firstAssessmentTotalLabel).toBe('1st Assess. Total');
+    expect(def.firstAssessmentTotalLabel).toBe('First Assessment Total');
     expect(def.secondAssessmentLabel).toBe('Second Assessment');
     expect(def.attendanceLabel).toBe('Attendance');
     expect(def.attendanceMaxMarks).toBe(100);
@@ -1002,10 +1002,32 @@ describe('Add Student Class Selection Fidelity & Guardrails', () => {
     expect(formatExamCardTitle('annual')).toBe('Annual Marks Card');
     expect(formatExamCardTitle('yearly')).toBe('Annual Marks Card');
 
-    expect(formatExamBasisLabel('six_month')).toBe('Semester / 6-Month Exam');
+    expect(formatExamBasisLabel('six_month')).toBe('Semester / Six-Month Exam');
     expect(formatExamBasisLabel('yearly')).toBe('Annual / Yearly Exam');
     expect(formatExamShortLabel('six_month')).toBe('Semester');
     expect(formatExamShortLabel('yearly')).toBe('Annual');
+
+    // Legacy '1st Assess. Total' label normalizes cleanly to 'First Assessment Total' without altering custom names
+    expect(
+      resolveEffectiveExamTemplate({
+        firstAssessmentTotalLabel: '1st Assess. Total',
+        quranFields: DEFAULT_QURAN_FIELDS,
+        deeniyaatFields: DEFAULT_DEENIYAAT_FIELDS,
+        attendanceLabel: 'Attendance',
+        attendanceMaxMarks: 100,
+        updatedAt: '2026-12-30T00:00:00Z',
+      }).firstAssessmentTotalLabel
+    ).toBe('First Assessment Total');
+    expect(
+      resolveEffectiveExamTemplate({
+        firstAssessmentTotalLabel: 'Custom Subtotal',
+        quranFields: DEFAULT_QURAN_FIELDS,
+        deeniyaatFields: DEFAULT_DEENIYAAT_FIELDS,
+        attendanceLabel: 'Attendance',
+        attendanceMaxMarks: 100,
+        updatedAt: '2026-12-30T00:00:00Z',
+      }).firstAssessmentTotalLabel
+    ).toBe('Custom Subtotal');
 
     expect(formatRollNoPlain('#1')).toBe('1');
     expect(formatRollNoPlain('  # 12 ')).toBe('12');

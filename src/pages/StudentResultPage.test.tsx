@@ -203,16 +203,17 @@ describe('Redesigned A4 Official Academic Result Card', () => {
     expect(html).not.toContain('ASWJ-2026-0001');
     expect(html).not.toContain('Quran Memorised / Studied');
 
-    // 6-col Academic Performance table without progress bars
+    // 6-col Academic Performance table without progress bars (full spellings)
     expect(html).toContain('Academic Performance');
     expect(html).toContain('Max Marks: 300');
     expect(html).toContain('Obtained');
     expect(html).toContain('Out Of');
-    expect(html).toContain('1st Assess. Total');
+    expect(html).toContain('First Assessment Total');
+    expect(html).not.toContain('1st Assess. Total');
     expect(html).toContain('Deeniyat');
-    expect(html).toContain('Total: 90');
-    expect(html).toContain('P: 81');
-    expect(html).toContain('A: 9');
+    expect(html).toContain('Total Days: 90');
+    expect(html).toContain('Present: 81');
+    expect(html).toContain('Absent: 9');
     expect(html).not.toContain('progressbar');
 
     // Two Outcome Cards ONLY (NO Fee Status, NO duplicate Grand Total cards)
@@ -220,14 +221,20 @@ describe('Redesigned A4 Official Academic Result Card', () => {
     expect(html).not.toContain('Fee Status');
     expect(html).not.toContain('Official Class Merit List');
 
-    // 4 Signature Lines + Marks & Grade Scale Footer
+    // 4 Signature Lines + Multi-Line Marks & Grade Scale Footer Card
     expect(html).toContain('Official Verification &amp; Signatures');
     expect(html).toContain('Class Teacher 1');
     expect(html).toContain('Class Teacher 2');
     expect(html).toContain('Controller of Exams');
     expect(html).toContain('Head of Maktab');
-    expect(html).toContain('Marks &amp; Grade Scale');
-    expect(html).toContain('Ihya-ul-Makatib Khrew · Official Academic Record');
+    const footerMatch = html.match(/<footer[\s\S]*?<\/footer>/i);
+    expect(footerMatch).toBeTruthy();
+    const footerHtml = footerMatch![0];
+    expect(footerHtml).toContain('Marks &amp; Grade Scale');
+    expect(footerHtml).toContain('Ihya-ul-Makatib Khrew · Official Academic Record');
+    expect(footerHtml.indexOf('Marks &amp; Grade Scale')).toBeLessThan(
+      footerHtml.indexOf('Ihya-ul-Makatib Khrew · Official Academic Record')
+    );
   });
 
   it('switches card label cleanly between Semester Marks Card and Monthly Marks Card and shows Quran Studied only when non-empty', () => {

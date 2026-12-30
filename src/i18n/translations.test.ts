@@ -90,6 +90,7 @@ describe('Bilingual i18n & RTL Urdu support', () => {
 
   it('translates dynamic subject and exam component names into Urdu accurately', () => {
     expect(translateDynamicTerm('First Assessment', 'ur')).toBe('پہلا جائزہ');
+    expect(translateDynamicTerm('First Assessment Total', 'ur')).toBe('پہلا جائزہ کل');
     expect(translateDynamicTerm('1st Assess. Total', 'ur')).toBe('پہلا جائزہ کل');
     expect(translateDynamicTerm('Second Assessment', 'ur')).toBe('دوسرا جائزہ');
     expect(translateDynamicTerm('Adayigi', 'ur')).toBe('ادائیگی');
@@ -104,6 +105,7 @@ describe('Bilingual i18n & RTL Urdu support', () => {
     expect(translateDynamicTerm('Monthly Marks Card', 'ur')).toBe('ماہانہ نمبرات کارڈ');
     expect(translateDynamicTerm('Semester Marks Card', 'ur')).toBe('سمسٹر نمبرات کارڈ');
     expect(translateDynamicTerm('Annual Marks Card', 'ur')).toBe('سالانہ نمبرات کارڈ');
+    expect(translateDynamicTerm('Semester / Six-Month Exam', 'ur')).toBe('سمسٹر / ششماہی امتحان');
     expect(translateDynamicTerm('Semester / 6-Month Exam', 'ur')).toBe('سمسٹر / ششماہی امتحان');
     expect(translateDynamicTerm('Annual / Yearly Exam', 'ur')).toBe('سالانہ امتحان');
     expect(translateDynamicTerm('Custom Seerah Field', 'ur')).toBe('Custom Seerah Field');
@@ -135,6 +137,9 @@ describe('Bilingual i18n & RTL Urdu support', () => {
       'result.sigHead',
       'result.marksGradeScale',
       'result.officialRecordFooter',
+      'result.totalDaysLabel',
+      'result.presentLabel',
+      'result.absentLabel',
       'exam.firstAssessment',
       'exam.firstAssessmentTotal',
       'exam.secondAssessment',

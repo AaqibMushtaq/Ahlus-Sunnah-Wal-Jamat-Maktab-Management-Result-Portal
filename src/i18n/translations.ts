@@ -312,7 +312,7 @@ export const TRANSLATIONS = {
 
   // Exam Basis & Subjects
   'exam.monthly': { en: 'Monthly Exam', ur: 'ماہانہ امتحان' },
-  'exam.sixMonth': { en: 'Semester / 6-Month Exam', ur: 'سمسٹر / ششماہی امتحان' },
+  'exam.sixMonth': { en: 'Semester / Six-Month Exam', ur: 'سمسٹر / ششماہی امتحان' },
   'exam.yearly': { en: 'Annual / Yearly Exam', ur: 'سالانہ امتحان' },
   'exam.cardMonthly': { en: 'Monthly Marks Card', ur: 'ماہانہ نمبرات کارڈ' },
   'exam.cardSemester': { en: 'Semester Marks Card', ur: 'سمسٹر نمبرات کارڈ' },
@@ -332,7 +332,7 @@ export const TRANSLATIONS = {
   'exam.quranQaida': { en: 'Quran & Qaida', ur: 'قرآن و قاعدہ' },
   'exam.quranSubtotal': { en: 'Quran & Qaida Subtotal', ur: 'قرآن و قاعدہ کل' },
   'exam.firstAssessment': { en: 'First Assessment', ur: 'پہلا جائزہ' },
-  'exam.firstAssessmentTotal': { en: '1st Assess. Total', ur: 'پہلا جائزہ کل' },
+  'exam.firstAssessmentTotal': { en: 'First Assessment Total', ur: 'پہلا جائزہ کل' },
   'exam.secondAssessment': { en: 'Second Assessment', ur: 'دوسرا جائزہ' },
   'exam.adayegi': { en: 'Adayegi', ur: 'ادائیگی' },
   'exam.adayigi': { en: 'Adayigi', ur: 'ادائیگی' },
@@ -420,9 +420,12 @@ export const TRANSLATIONS = {
     en: 'Ihya-ul-Makatib Khrew · Official Academic Record',
     ur: 'احیاء المکاتب کھریو · سرکاری تعلیمی ریکارڈ',
   },
-  'result.attTotalShort': { en: 'Total', ur: 'کل' },
-  'result.attPresentShort': { en: 'P', ur: 'حاضر' },
-  'result.attAbsentShort': { en: 'A', ur: 'غیر حاضر' },
+  'result.totalDaysLabel': { en: 'Total Days', ur: 'کل ایام' },
+  'result.presentLabel': { en: 'Present', ur: 'حاضر' },
+  'result.absentLabel': { en: 'Absent', ur: 'غیر حاضر' },
+  'result.attTotalShort': { en: 'Total Days', ur: 'کل ایام' },
+  'result.attPresentShort': { en: 'Present', ur: 'حاضر' },
+  'result.attAbsentShort': { en: 'Absent', ur: 'غیر حاضر' },
 } as const;
 
 export type TranslationKey = keyof typeof TRANSLATIONS;
@@ -440,7 +443,9 @@ export function translateDynamicTerm(text: string, locale: Locale): string {
   if (locale === 'en' || !text) return text;
   const lower = text.toLowerCase();
   if (lower === 'first assessment') return TRANSLATIONS['exam.firstAssessment'].ur;
-  if (lower === '1st assess. total') return TRANSLATIONS['exam.firstAssessmentTotal'].ur;
+  if (lower === 'first assessment total' || lower === '1st assess. total') {
+    return TRANSLATIONS['exam.firstAssessmentTotal'].ur;
+  }
   if (lower === 'second assessment') return TRANSLATIONS['exam.secondAssessment'].ur;
   if (lower === 'adayigi') return TRANSLATIONS['exam.adayigi'].ur;
   if (lower === 'rawani') return TRANSLATIONS['exam.rawani'].ur;
@@ -474,7 +479,13 @@ export function translateDynamicTerm(text: string, locale: Locale): string {
   if (lower === 'quran & qaida') return TRANSLATIONS['exam.quranQaida'].ur;
   if (lower === 'attendance') return TRANSLATIONS['exam.attendance'].ur;
   if (lower === 'monthly exam') return TRANSLATIONS['exam.monthly'].ur;
-  if (lower === '6-month exam' || lower === 'semester / 6-month exam') return TRANSLATIONS['exam.sixMonth'].ur;
+  if (
+    lower === '6-month exam' ||
+    lower === 'semester / 6-month exam' ||
+    lower === 'semester / six-month exam'
+  ) {
+    return TRANSLATIONS['exam.sixMonth'].ur;
+  }
   if (lower === 'yearly exam' || lower === 'annual / yearly exam') return TRANSLATIONS['exam.yearly'].ur;
   if (lower === 'monthly marks card') return TRANSLATIONS['exam.cardMonthly'].ur;
   if (lower === 'semester marks card') return TRANSLATIONS['exam.cardSemester'].ur;

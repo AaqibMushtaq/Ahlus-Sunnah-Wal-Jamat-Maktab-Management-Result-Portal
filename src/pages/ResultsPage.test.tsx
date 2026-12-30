@@ -99,7 +99,7 @@ function buildStudentResult(overrides: Partial<ComputedStudentResult> = {}): Com
 }
 
 describe('ResultsPage Grouped Headers & Shared ExamFieldTemplateModal UI', () => {
-  it('renders default 2-row grouped assessment headers (First Assessment: Adayigi/50, Rawani/30, Tajweed & Qawaid/20, 1st Assess. Total/100; Second Assessment: Deeniyat/100)', () => {
+  it('renders default 2-row grouped assessment headers (First Assessment: Adayigi/50, Rawani/30, Tajweed & Qawaid/20, First Assessment Total/100; Second Assessment: Deeniyat/100)', () => {
     const db = createInitialDatabase();
     db.examFieldTemplate = undefined;
     const savedNew = {
@@ -155,7 +155,7 @@ describe('ResultsPage Grouped Headers & Shared ExamFieldTemplateModal UI', () =>
     expect(html).toContain('/30');
     expect(html).toContain('Tajweed &amp; Qawaid');
     expect(html).toContain('/20');
-    expect(html).toContain('1st Assess. Total');
+    expect(html).toContain('First Assessment Total');
     expect(html).toContain('Second Assessment');
     expect(html).toContain('Deeniyat');
     expect(html).toContain('/100');
@@ -252,7 +252,7 @@ describe('ResultsPage Grouped Headers & Shared ExamFieldTemplateModal UI', () =>
 
     expect(html).toContain('Customize Exam Fields &amp; Out-Of Marks');
     expect(html).toContain('value="First Assessment"');
-    expect(html).toContain('value="1st Assess. Total"');
+    expect(html).toContain('value="First Assessment Total"');
     expect(html).toContain('value="Second Assessment"');
     expect(html).toContain('value="Adayigi"');
     expect(html).toContain('value="Rawani"');

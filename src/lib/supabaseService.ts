@@ -2190,7 +2190,7 @@ export async function upsertExamFieldTemplateSupabase(
   const extendedPayload = {
     ...basePayload,
     first_assessment_label: template.firstAssessmentLabel || 'First Assessment',
-    first_assessment_total_label: template.firstAssessmentTotalLabel || '1st Assess. Total',
+    first_assessment_total_label: template.firstAssessmentTotalLabel || 'First Assessment Total',
     second_assessment_label: template.secondAssessmentLabel || 'Second Assessment',
   };
 

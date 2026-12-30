@@ -174,7 +174,7 @@ export function downloadStudentResultPdf(
   });
 
   examRowsBody.push([
-    `${displayTpl.attendanceLabel} (Total: ${formatCompactMark(result.attendance.totalWorkingDays)} · P: ${formatCompactMark(result.attendance.totalPresentDays)} · A: ${formatCompactMark(result.attendance.totalAbsentDays)})`,
+    `${displayTpl.attendanceLabel} (Total Days: ${formatCompactMark(result.attendance.totalWorkingDays)} · Present: ${formatCompactMark(result.attendance.totalPresentDays)} · Absent: ${formatCompactMark(result.attendance.totalAbsentDays)})`,
     result.attendance.attendanceMarks.toFixed(2),
     formatCompactMark(result.attendance.attendanceMaxMarks),
     `${result.attendance.attendancePercentage.toFixed(2)}%`,
@@ -251,8 +251,8 @@ export function downloadStudentResultPdf(
     currentY += 14;
   }
 
-  // 5. Four Signatures & Marks/Grade Scale Footer
-  const sigY = Math.max(currentY + 18, 250);
+  // 5. Four Signatures & Multi-Line Marks/Grade Scale Footer Card
+  const sigY = Math.max(currentY + 14, 240);
   const sigLabels = ['Class Teacher 1', 'Class Teacher 2', 'Controller of Exams', 'Head of Maktab'];
   const colSpan = (pageWidth - 28) / 4;
   doc.setDrawColor(100, 116, 139);
@@ -267,6 +267,16 @@ export function downloadStudentResultPdf(
     doc.text(label, (startX + endX) / 2, sigY + 4.5, { align: 'center' });
   });
 
+  const dividerY = sigY + 11;
+  doc.setDrawColor(227, 220, 201);
+  doc.setLineWidth(0.35);
+  doc.line(14, dividerY, pageWidth - 14, dividerY);
+
+  const scaleCardY = dividerY + 3.5;
+  doc.setFillColor(250, 248, 243);
+  doc.setDrawColor(217, 210, 193);
+  doc.roundedRect(14, scaleCardY, pageWidth - 28, 13, 2, 2, 'FD');
+
   const sortedScale = [...(settings.gradeBoundaries ?? [])].sort(
     (a, b) => b.minPercentage - a.minPercentage
   );
@@ -276,12 +286,24 @@ export function downloadStudentResultPdf(
         ? `${g.grade} >=${g.minPercentage}%`
         : `${g.grade} <${sortedScale[i - 1]?.minPercentage ?? 33}%`
     )
-    .join('  |  ');
+    .join('   ·   ');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.5);
+  doc.setTextColor(15, 30, 54);
+  doc.text('MARKS & GRADE SCALE', pageWidth / 2, scaleCardY + 4.8, { align: 'center' });
+
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7);
+  doc.setFontSize(7.5);
+  doc.setTextColor(51, 65, 85);
+  doc.text(scaleText, pageWidth / 2, scaleCardY + 10.2, { align: 'center' });
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.5);
   doc.setTextColor(100, 116, 139);
-  doc.text(`Marks & Grade Scale: ${scaleText}`, 14, 286);
-  doc.text(`${UMBRELLA_NAME} · Official Academic Record`, pageWidth - 14, 286, { align: 'right' });
+  doc.text(`${UMBRELLA_NAME} · Official Academic Record`, pageWidth / 2, scaleCardY + 18, {
+    align: 'center',
+  });
 
   doc.save(
     `${formatRollNoPlain(result.student.rollNumber)}_${result.student.fullName.replace(/\s+/g, '_')}_Result.pdf`

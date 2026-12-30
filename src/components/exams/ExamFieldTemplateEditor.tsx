@@ -329,7 +329,7 @@ export const ExamFieldTemplateModal: React.FC<ExamFieldTemplateModalProps> = ({
                   setFirstAssessmentTotalLabel(e.target.value);
                 }}
                 className="input py-1.5 text-xs sm:text-sm font-bold"
-                placeholder="1st Assess. Total"
+                placeholder="First Assessment Total"
               />
             </div>
           </div>

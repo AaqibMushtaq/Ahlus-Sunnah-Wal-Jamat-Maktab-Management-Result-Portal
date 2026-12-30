@@ -66,6 +66,7 @@ export const TRANSLATIONS = {
   'common.add': { en: '+ Add', ur: '+ شامل کریں' },
   'common.print': { en: 'Print', ur: 'پرنٹ' },
   'common.downloadPdf': { en: 'Download PDF', ur: 'پی ڈی ایف ڈاؤنلوڈ' },
+  'common.downloadingPdf': { en: 'Generating PDF...', ur: 'پی ڈی ایف تیار ہو رہی ہے...' },
   'common.none': { en: 'None recorded', ur: 'کوئی اندراج نہیں' },
   'common.notAdded': { en: 'Not added', ur: 'درج نہیں' },
 

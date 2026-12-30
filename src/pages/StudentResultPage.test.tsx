@@ -235,6 +235,20 @@ describe('Redesigned A4 Official Academic Result Card', () => {
     expect(footerHtml.indexOf('Marks &amp; Grade Scale')).toBeLessThan(
       footerHtml.indexOf('Ihya-ul-Makatib Khrew · Official Academic Record')
     );
+
+    // Explicit A4 portrait proportions & zero action buttons inside captured <article>
+    const articleMatch = html.match(/<article[^>]*id="official-result-card-a4"[\s\S]*?<\/article>/i);
+    expect(articleMatch).toBeTruthy();
+    const articleHtml = articleMatch![0];
+    expect(articleHtml).toContain('data-testid="a4-result-card"');
+    expect(articleHtml).toContain('max-w-[210mm]');
+    expect(articleHtml).toContain('sm:min-h-[297mm]');
+    expect(articleHtml).toContain('print:w-[210mm]');
+    expect(articleHtml).toContain('print:min-h-[297mm]');
+    expect(articleHtml).toContain('a4-desktop-table');
+    expect(articleHtml).toContain('a4-mobile-only');
+    expect(articleHtml).not.toContain('no-print');
+    expect(articleHtml).not.toContain('Download PDF');
   });
 
   it('switches card label cleanly between Semester Marks Card and Monthly Marks Card and shows Quran Studied only when non-empty', () => {

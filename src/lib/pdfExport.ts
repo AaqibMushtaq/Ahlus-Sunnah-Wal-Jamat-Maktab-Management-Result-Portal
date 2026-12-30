@@ -18,11 +18,155 @@ import {
 import { UMBRELLA_NAME } from '@/lib/seedData';
 import { formatCompactMark, formatDate, getFeeStatusLabel, ordinalSuffix } from '@/lib/utils';
 
-export function downloadStudentResultPdf(
+export const A4_WIDTH_MM = 210;
+export const A4_HEIGHT_MM = 297;
+export const A4_WIDTH_PX = 794;
+export const A4_HEIGHT_PX = 1123;
+
+export interface A4FitRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface DownloadStudentPdfOptions {
+  element?: HTMLElement | null;
+  scale?: number;
+}
+
+/** Fits a captured image proportionally inside a 210mm × 297mm A4 portrait sheet. */
+export function computeA4FitDimensions(
+  imgWidthPx: number,
+  imgHeightPx: number,
+  paddingMm = 0
+): A4FitRect {
+  const availW = Math.max(1, A4_WIDTH_MM - paddingMm * 2);
+  const availH = Math.max(1, A4_HEIGHT_MM - paddingMm * 2);
+  if (
+    !Number.isFinite(imgWidthPx) ||
+    !Number.isFinite(imgHeightPx) ||
+    imgWidthPx <= 0 ||
+    imgHeightPx <= 0
+  ) {
+    return { x: paddingMm, y: paddingMm, width: availW, height: availH };
+  }
+  const scale = Math.min(availW / imgWidthPx, availH / imgHeightPx);
+  const width = Number((imgWidthPx * scale).toFixed(4));
+  const height = Number((imgHeightPx * scale).toFixed(4));
+  const x = Number(((A4_WIDTH_MM - width) / 2).toFixed(4));
+  return { x, y: paddingMm, width, height };
+}
+
+export function buildStudentResultPdfFilename(result: ComputedStudentResult): string {
+  return `${formatRollNoPlain(result.student.rollNumber)}_${result.student.fullName.replace(/\s+/g, '_')}_Result.pdf`;
+}
+
+/** Captures the rendered A4 Result Card DOM element identically into a single A4 portrait PDF. */
+export async function captureA4ElementToPdf(
+  element: HTMLElement,
+  filename: string,
+  options?: { scale?: number }
+): Promise<boolean> {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return false;
+  }
+
+  if (document.fonts?.ready) {
+    await document.fonts.ready;
+  }
+
+  const { default: html2canvas } = await import('html2canvas');
+  const captureScale = Math.max(2, options?.scale ?? 3);
+
+  const canvas = await html2canvas(element, {
+    scale: captureScale,
+    useCORS: true,
+    allowTaint: false,
+    backgroundColor: '#ffffff',
+    logging: false,
+    windowWidth: 1024,
+    windowHeight: Math.max(element.scrollHeight || 0, A4_HEIGHT_PX),
+    scrollX: 0,
+    scrollY: 0,
+    ignoreElements: (node) => {
+      if (typeof HTMLElement !== 'undefined' && node instanceof HTMLElement) {
+        return (
+          node.classList.contains('no-print') ||
+          node.classList.contains('a4-mobile-only') ||
+          node.dataset.pdfExclude === 'true'
+        );
+      }
+      return false;
+    },
+    onclone: (_clonedDoc, clonedEl) => {
+      clonedEl.classList?.add('pdf-capture-a4');
+      if (clonedEl.style) {
+        clonedEl.style.width = `${A4_WIDTH_PX}px`;
+        clonedEl.style.maxWidth = `${A4_WIDTH_PX}px`;
+        clonedEl.style.minWidth = `${A4_WIDTH_PX}px`;
+        clonedEl.style.minHeight = `${A4_HEIGHT_PX}px`;
+        clonedEl.style.margin = '0';
+        clonedEl.style.borderRadius = '0';
+        clonedEl.style.boxShadow = 'none';
+      }
+    },
+  });
+
+  if (!canvas || canvas.width <= 0 || canvas.height <= 0) {
+    return false;
+  }
+
+  const imgData = canvas.toDataURL('image/png', 1.0);
+  const fit = computeA4FitDimensions(canvas.width, canvas.height, 0);
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+    compress: true,
+  });
+  doc.addImage(imgData, 'PNG', fit.x, fit.y, fit.width, fit.height, undefined, 'FAST');
+  doc.save(filename);
+  return true;
+}
+
+/**
+ * Downloads an Official Academic Result Card as a single-page A4 PDF identical to
+ * the rendered website Result Card when DOM capture is available, with vector fallback.
+ */
+export async function downloadStudentResultPdf(
   result: ComputedStudentResult,
   session: AcademicSession,
   settings: ApplicationSettings,
-  activeTemplate?: SavedExamFieldTemplate
+  activeTemplate?: SavedExamFieldTemplate,
+  options?: DownloadStudentPdfOptions
+): Promise<void> {
+  const filename = buildStudentResultPdfFilename(result);
+  const targetElement =
+    options?.element ??
+    (typeof document !== 'undefined' ? document.getElementById('official-result-card-a4') : null);
+
+  if (targetElement) {
+    try {
+      const captured = await captureA4ElementToPdf(targetElement, filename, {
+        scale: options?.scale,
+      });
+      if (captured) return;
+    } catch (err) {
+      console.warn('A4 Result Card DOM capture failed; using vector PDF fallback:', err);
+    }
+  }
+
+  renderFallbackStudentResultPdf(result, session, settings, activeTemplate, filename);
+}
+
+/** Vector jsPDF fallback used only in non-DOM test/headless contexts. */
+export function renderFallbackStudentResultPdf(
+  result: ComputedStudentResult,
+  session: AcademicSession,
+  settings: ApplicationSettings,
+  activeTemplate?: SavedExamFieldTemplate,
+  filename?: string
 ): void {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
@@ -305,9 +449,7 @@ export function downloadStudentResultPdf(
     align: 'center',
   });
 
-  doc.save(
-    `${formatRollNoPlain(result.student.rollNumber)}_${result.student.fullName.replace(/\s+/g, '_')}_Result.pdf`
-  );
+  doc.save(filename ?? buildStudentResultPdfFilename(result));
 }
 
 export function downloadClassResultsPdf(

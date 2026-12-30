@@ -1,0 +1,272 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createInitialDatabase } from '@/lib/seedData';
+import type { ComputedStudentResult, Student } from '@/types/database';
+
+const addImageSpy = vi.fn();
+const saveSpy = vi.fn();
+const rectSpy = vi.fn();
+const lineSpy = vi.fn();
+const textSpy = vi.fn();
+const roundedRectSpy = vi.fn();
+const setFillColorSpy = vi.fn();
+const setDrawColorSpy = vi.fn();
+const setTextColorSpy = vi.fn();
+const setFontSpy = vi.fn();
+const setFontSizeSpy = vi.fn();
+const setLineWidthSpy = vi.fn();
+const jsPdfCtorSpy = vi.fn();
+
+const mockJsPdfInstance = {
+  internal: { pageSize: { getWidth: () => 210, getHeight: () => 297 } },
+  addImage: addImageSpy,
+  save: saveSpy,
+  rect: rectSpy,
+  line: lineSpy,
+  text: textSpy,
+  roundedRect: roundedRectSpy,
+  setFillColor: setFillColorSpy,
+  setDrawColor: setDrawColorSpy,
+  setTextColor: setTextColorSpy,
+  setFont: setFontSpy,
+  setFontSize: setFontSizeSpy,
+  setLineWidth: setLineWidthSpy,
+  lastAutoTable: { finalY: 165 },
+};
+
+vi.mock('jspdf', () => ({
+  default: class MockJsPdf {
+    internal = mockJsPdfInstance.internal;
+    addImage = addImageSpy;
+    save = saveSpy;
+    rect = rectSpy;
+    line = lineSpy;
+    text = textSpy;
+    roundedRect = roundedRectSpy;
+    setFillColor = setFillColorSpy;
+    setDrawColor = setDrawColorSpy;
+    setTextColor = setTextColorSpy;
+    setFont = setFontSpy;
+    setFontSize = setFontSizeSpy;
+    setLineWidth = setLineWidthSpy;
+    lastAutoTable = mockJsPdfInstance.lastAutoTable;
+
+    constructor(opts?: unknown) {
+      jsPdfCtorSpy(opts);
+    }
+  },
+}));
+
+const autoTableSpy = vi.fn();
+vi.mock('jspdf-autotable', () => ({
+  default: (...args: unknown[]) => autoTableSpy(...args),
+}));
+
+const html2canvasSpy = vi.fn();
+vi.mock('html2canvas', () => ({
+  default: (...args: unknown[]) => html2canvasSpy(...args),
+}));
+
+import {
+  A4_HEIGHT_MM,
+  A4_HEIGHT_PX,
+  A4_WIDTH_MM,
+  A4_WIDTH_PX,
+  computeA4FitDimensions,
+  downloadStudentResultPdf,
+} from './pdfExport';
+
+function buildFixture() {
+  const db = createInitialDatabase();
+  const session = db.sessions[0];
+  const student: Student = {
+    id: 'st-pdf-1',
+    maktabId: 'maktab-lone-masjid',
+    studentCode: 'ASWJ-2026-0001',
+    rollNumber: '#1',
+    fullName: 'Ikhlas Riyaz',
+    fatherName: 'Riyaz Ahmad Bhat',
+    classId: db.classes[0].id,
+    sessionId: session.id,
+    admissionDate: '2026-09-01',
+    quranProgress: 'Para 2 Complete',
+    status: 'active',
+    createdAt: '2026-09-01T00:00:00Z',
+    updatedAt: '2026-09-01T00:00:00Z',
+  };
+
+  const result: ComputedStudentResult = {
+    student,
+    className: 'Class 2 - Nazra',
+    attendance: {
+      totalWorkingDays: 90,
+      totalPresentDays: 81,
+      totalAbsentDays: 9,
+      attendancePercentage: 90,
+      attendanceMarks: 90,
+      attendanceMaxMarks: 100,
+      enteredPeriodsCount: 3,
+      totalPeriodsCount: 3,
+      hasMissingEntries: false,
+      breakdown: [],
+    },
+    exam: {
+      examObtained: 175,
+      examMaxMarks: 200,
+      configuredExamMaxMarks: 200,
+      examPercentage: 87.5,
+      hasMaxMarksMismatch: false,
+      enteredSubjectsCount: 4,
+      totalSubjectsCount: 4,
+      hasMissingMarks: false,
+      breakdown: [
+        {
+          subjectId: 'df-deeniyaat',
+          subjectName: 'Deeniyat',
+          groupId: 'deeniyaat',
+          maxMarks: 100,
+          obtainedMarks: 85,
+          isAbsent: false,
+          remarks: 'Clear response',
+        },
+      ],
+    },
+    fee: {
+      totalApplicableFee: 200,
+      totalPaid: 200,
+      totalWaived: 0,
+      outstandingFee: 0,
+      status: 'CLEARED',
+      paymentCount: 1,
+    },
+    grandTotal: 265,
+    grandMaxMarks: 300,
+    percentage: 88.33,
+    grade: 'A+',
+    gradeRemarks: 'Excellent',
+    isComplete: true,
+    isPass: true,
+    isRankingEligible: true,
+    ineligibilityReason: null,
+    officialRank: 1,
+  };
+
+  return { db, session, result };
+}
+
+describe('A4 Result Card PDF export', () => {
+  const origWindow = globalThis.window;
+  const origDocument = globalThis.document;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: origWindow });
+    Object.defineProperty(globalThis, 'document', { configurable: true, value: origDocument });
+  });
+
+  it('preserves exact A4 portrait aspect ratio across normal, wide, and tall captures', () => {
+    const exactMmRatio = computeA4FitDimensions(A4_WIDTH_MM * 10, A4_HEIGHT_MM * 10, 0);
+    expect(exactMmRatio.x).toBe(0);
+    expect(exactMmRatio.y).toBe(0);
+    expect(exactMmRatio.width).toBe(A4_WIDTH_MM);
+    expect(exactMmRatio.height).toBe(A4_HEIGHT_MM);
+
+    const cssA4 = computeA4FitDimensions(A4_WIDTH_PX * 3, A4_HEIGHT_PX * 3, 0);
+    expect(cssA4.x).toBeCloseTo(0, 1);
+    expect(cssA4.y).toBe(0);
+    expect(cssA4.width).toBeCloseTo(A4_WIDTH_MM, 1);
+    expect(cssA4.height).toBeCloseTo(A4_HEIGHT_MM, 1);
+
+    const wide = computeA4FitDimensions(1600, 1000, 0);
+    expect(wide.width).toBeCloseTo(A4_WIDTH_MM, 2);
+    expect(wide.height).toBeLessThan(A4_HEIGHT_MM);
+    expect(wide.width / wide.height).toBeCloseTo(1.6, 3);
+
+    const tall = computeA4FitDimensions(794, 1600, 0);
+    expect(tall.height).toBeCloseTo(A4_HEIGHT_MM, 2);
+    expect(tall.width).toBeLessThan(A4_WIDTH_MM);
+    expect(tall.x).toBeGreaterThan(0);
+
+    const padded = computeA4FitDimensions(A4_WIDTH_PX, A4_HEIGHT_PX, 5);
+    expect(padded.y).toBe(5);
+    expect(padded.width).toBeLessThanOrEqual(A4_WIDTH_MM - 10);
+    expect(padded.height).toBeLessThanOrEqual(A4_HEIGHT_MM - 10);
+  });
+
+  it('captures #official-result-card-a4 DOM at high DPI onto a single A4 page instead of legacy autoTable', async () => {
+    const { db, session, result } = buildFixture();
+    const addedClasses: string[] = [];
+    const clonedStyle: Record<string, string> = {};
+    const mockCardElement = {
+      id: 'official-result-card-a4',
+      scrollHeight: A4_HEIGHT_PX,
+    } as unknown as HTMLElement;
+
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {},
+    });
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: {
+        fonts: { ready: Promise.resolve() },
+        getElementById: (id: string) => (id === 'official-result-card-a4' ? mockCardElement : null),
+      },
+    });
+
+    html2canvasSpy.mockImplementation(async (_el: unknown, opts: {
+      onclone?: (doc: unknown, node: unknown) => void;
+    }) => {
+      opts.onclone?.(
+        {},
+        {
+          classList: { add: (cls: string) => addedClasses.push(cls) },
+          style: clonedStyle,
+        }
+      );
+      return {
+        width: A4_WIDTH_PX * 3,
+        height: A4_HEIGHT_PX * 3,
+        toDataURL: () => 'data:image/png;base64,MOCK_A4_CARD',
+      };
+    });
+
+    await downloadStudentResultPdf(result, session, db.settings, db.examFieldTemplate);
+
+    expect(html2canvasSpy).toHaveBeenCalledTimes(1);
+    const [capturedNode, captureOpts] = html2canvasSpy.mock.calls[0];
+    expect(capturedNode).toBe(mockCardElement);
+    expect(captureOpts.scale).toBe(3);
+    expect(captureOpts.backgroundColor).toBe('#ffffff');
+    expect(captureOpts.windowWidth).toBe(1024);
+    expect(addedClasses).toContain('pdf-capture-a4');
+    expect(clonedStyle.width).toBe(`${A4_WIDTH_PX}px`);
+    expect(clonedStyle.minHeight).toBe(`${A4_HEIGHT_PX}px`);
+
+    expect(jsPdfCtorSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        orientation: 'portrait',
+        unit: 'mm',
+        format: 'a4',
+      })
+    );
+    expect(addImageSpy).toHaveBeenCalledTimes(1);
+    expect(addImageSpy.mock.calls[0][0]).toBe('data:image/png;base64,MOCK_A4_CARD');
+    expect(addImageSpy.mock.calls[0][1]).toBe('PNG');
+    expect(addImageSpy.mock.calls[0][4]).toBeCloseTo(A4_WIDTH_MM, 0);
+    expect(addImageSpy.mock.calls[0][5]).toBeCloseTo(A4_HEIGHT_MM, 0);
+    expect(saveSpy).toHaveBeenCalledWith('1_Ikhlas_Riyaz_Result.pdf');
+    expect(autoTableSpy).not.toHaveBeenCalled();
+  });
+
+  it('falls back cleanly to vector PDF generation when no DOM element is present', async () => {
+    const { db, session, result } = buildFixture();
+    await downloadStudentResultPdf(result, session, db.settings, db.examFieldTemplate);
+
+    expect(html2canvasSpy).not.toHaveBeenCalled();
+    expect(autoTableSpy).toHaveBeenCalled();
+    expect(saveSpy).toHaveBeenCalledWith('1_Ikhlas_Riyaz_Result.pdf');
+  });
+});

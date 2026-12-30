@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
@@ -31,6 +31,8 @@ export const StudentResultPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const { db, currentSession, activeMaktab, assignedMaktabId, getClassResults } = usePortal();
   const { isRtl, t, tTerm } = useLanguage();
+  const cardRef = useRef<HTMLElement | null>(null);
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
 
   const student = db.students.find((s) => s.id === studentId);
   const requestedExamId = searchParams.get('examId') || '';
@@ -267,8 +269,20 @@ export const StudentResultPage: React.FC = () => {
     return <Badge variant="amber">{t('exam.pending')}</Badge>;
   };
 
+  const handleDownloadPdf = async () => {
+    if (isDownloadingPdf) return;
+    setIsDownloadingPdf(true);
+    try {
+      await downloadStudentResultPdf(result, session, db.settings, db.examFieldTemplate, {
+        element: cardRef.current,
+      });
+    } finally {
+      setIsDownloadingPdf(false);
+    }
+  };
+
   return (
-    <div className="space-y-4 max-w-4xl mx-auto bg-[#FAF8F3] print:bg-white print:max-w-none print:space-y-0 overflow-x-hidden">
+    <div className="space-y-4 max-w-[210mm] mx-auto bg-[#FAF8F3] print:bg-white print:max-w-none print:space-y-0 overflow-x-hidden">
       {/* Web Action Bar (Hidden in Print) */}
       <div className="flex flex-wrap items-center justify-between gap-2 no-print">
         <Link
@@ -284,10 +298,12 @@ export const StudentResultPage: React.FC = () => {
         <div className="hidden sm:flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={() => downloadStudentResultPdf(result, session, db.settings, db.examFieldTemplate)}
-            className="btn-gold px-3 py-1.5 text-xs"
+            disabled={isDownloadingPdf}
+            onClick={() => void handleDownloadPdf()}
+            className="btn-gold px-3 py-1.5 text-xs disabled:opacity-70"
           >
-            <Download className="h-3.5 w-3.5" /> {t('common.downloadPdf')}
+            <Download className="h-3.5 w-3.5" />{' '}
+            {isDownloadingPdf ? t('common.downloadingPdf') : t('common.downloadPdf')}
           </button>
           <button type="button" onClick={() => window.print()} className="btn-primary px-3 py-1.5 text-xs">
             <Printer className="h-3.5 w-3.5" /> {t('common.print')}
@@ -323,8 +339,13 @@ export const StudentResultPage: React.FC = () => {
         </div>
       )}
 
-      {/* Printable A4 Official Result Card */}
-      <article className="result-card-a4 rounded-2xl overflow-hidden border border-[#0F1E36]/15 bg-white shadow-card print:rounded-lg print:shadow-none">
+      {/* Printable A4 Official Result Card (210mm x 297mm proportions across screen, print, and PDF) */}
+      <article
+        ref={cardRef}
+        id="official-result-card-a4"
+        data-testid="a4-result-card"
+        className="result-card-a4 mx-auto w-full max-w-[210mm] sm:min-h-[297mm] print:w-[210mm] print:min-h-[297mm] print:max-w-none flex flex-col rounded-2xl overflow-hidden border border-[#0F1E36]/15 bg-white shadow-card print:rounded-none print:border-0 print:shadow-none"
+      >
         {/* 1. Clean Navy Masthead (Zero Pills, Zero Date Chips, Subtle Geometric Lattice) */}
         <header
           className="relative bg-[#0F1E36] text-white px-5 sm:px-8 py-4 sm:py-5 print:py-3.5 border-b-[3px] border-[#C59B27] text-center overflow-hidden"
@@ -352,14 +373,15 @@ export const StudentResultPage: React.FC = () => {
           </div>
         </header>
 
-        <div className="p-4 sm:p-6 print:p-4 space-y-4 print:space-y-3">
+        <div className="flex-1 flex flex-col justify-between p-4 sm:p-7 print:p-6 gap-4 print:gap-3.5">
+          <div className="space-y-4 print:space-y-3">
           {/* 2. Student Details Grid (No Student ID, No Avatar, Plain Roll No., Exam Type & Exam Date) */}
           <section
             aria-label="Student Details"
             className="rounded-xl border border-cream-300/90 border-s-4 border-s-[#C59B27] bg-[#FAF8F3] divide-y divide-cream-200/90 text-start"
           >
             {/* Row 1: Student Name | Father's Name */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x sm:rtl:divide-x-reverse divide-cream-200/90">
+            <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 a4-grid-2 divide-y sm:divide-y-0 sm:divide-x sm:rtl:divide-x-reverse print:divide-y-0 print:divide-x divide-cream-200/90">
               <div className="px-3.5 py-2.5">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-navy-400 block">
                   {t('result.studentName')}
@@ -377,7 +399,7 @@ export const StudentResultPage: React.FC = () => {
             </div>
 
             {/* Row 2: Class | Roll No. | Exam Type | Highlighted Exam Date */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x sm:rtl:divide-x-reverse divide-cream-200/90">
+            <div className="grid grid-cols-2 sm:grid-cols-4 print:grid-cols-4 a4-grid-4 divide-y sm:divide-y-0 sm:divide-x sm:rtl:divide-x-reverse print:divide-y-0 print:divide-x divide-cream-200/90">
               <div className="px-3.5 py-2.5">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-navy-400 block">
                   {t('dir.colClass')}
@@ -412,7 +434,7 @@ export const StudentResultPage: React.FC = () => {
 
             {/* Optional Row 3: Only rendered if Quran Memorised / Deeniyat Syllabus is non-empty */}
             {(quranStudiedText || deeniyaatSyllabusText) && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x sm:rtl:divide-x-reverse divide-cream-200/90">
+              <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 a4-grid-2 divide-y sm:divide-y-0 sm:divide-x sm:rtl:divide-x-reverse print:divide-y-0 print:divide-x divide-cream-200/90">
                 {quranStudiedText && (
                   <div className={cn('px-3.5 py-2', !deeniyaatSyllabusText && 'sm:col-span-2')}>
                     <span className="text-[10px] font-bold uppercase tracking-wider text-navy-400 block">
@@ -465,7 +487,10 @@ export const StudentResultPage: React.FC = () => {
             </div>
 
             {/* Mobile Stacked View (< sm) */}
-            <div className="sm:hidden rounded-b-xl border border-cream-300 bg-white divide-y divide-cream-200 overflow-hidden">
+            <div
+              data-pdf-exclude="true"
+              className="sm:hidden print:hidden a4-mobile-only rounded-b-xl border border-cream-300 bg-white divide-y divide-cream-200 overflow-hidden"
+            >
               {quranRows.length > 0 && (
                 <>
                   <div className="flex items-center justify-between bg-amber-50/80 border-s-4 border-s-[#C59B27] px-3 py-1.5 text-[11px] font-extrabold uppercase text-[#0F1E36]">
@@ -648,7 +673,7 @@ export const StudentResultPage: React.FC = () => {
             </div>
 
             {/* Desktop & Print Editorial 6-Column Table */}
-            <div className="hidden sm:block print:block overflow-x-auto rounded-b-xl border border-cream-300 bg-white">
+            <div className="hidden sm:block print:block a4-desktop-table overflow-x-auto rounded-b-xl border border-cream-300 bg-white">
               <table className="w-full text-xs sm:text-sm print:text-xs border-collapse">
                 <thead className="bg-[#0F1E36] text-cream-100 text-[11px] uppercase tracking-wider">
                   <tr>
@@ -877,7 +902,7 @@ export const StudentResultPage: React.FC = () => {
           {/* 4. Two Outcome Cards Only (Result & Official Rank — NO Fee Status, NO Duplicate Totals) */}
           <section
             aria-label="Result Outcome"
-            className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-3"
+            className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 a4-grid-2 gap-3"
           >
             <div className="rounded-xl border border-cream-300 bg-[#FAF8F3] px-4 py-3 flex items-center justify-between gap-3">
               <div>
@@ -925,14 +950,15 @@ export const StudentResultPage: React.FC = () => {
               </div>
             </div>
           </section>
+          </div>
 
           {/* 5. Four Signatures & Marks/Grade Scale Footer */}
-          <section aria-label="Official Verification and Signatures" className="pt-2 space-y-3">
+          <section aria-label="Official Verification and Signatures" className="mt-auto pt-3 space-y-3">
             <div className="flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-navy-500">
               <ShieldCheck className="h-3.5 w-3.5 text-[#C59B27]" />
               <span>{t('result.signaturesTitle')}</span>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 print:grid-cols-4 gap-4 sm:gap-5 pt-7 print:pt-6 text-center text-[11px] font-bold text-navy-700">
+            <div className="grid grid-cols-2 sm:grid-cols-4 print:grid-cols-4 a4-grid-4 gap-4 sm:gap-5 pt-7 print:pt-6 text-center text-[11px] font-bold text-navy-700">
               <div className="border-t border-navy-400 pt-1.5">{t('result.sigTeacher1')}</div>
               <div className="border-t border-navy-400 pt-1.5">{t('result.sigTeacher2')}</div>
               <div className="border-t border-navy-400 pt-1.5">{t('result.sigController')}</div>
@@ -966,22 +992,24 @@ export const StudentResultPage: React.FC = () => {
               </p>
             </footer>
           </section>
-
-          {/* Mobile Bottom Action Buttons (Hidden in Print) */}
-          <div className="sm:hidden grid grid-cols-2 gap-2.5 pt-2 no-print">
-            <button type="button" onClick={() => window.print()} className="btn-primary py-2 text-xs">
-              <Printer className="h-4 w-4" /> {t('common.print')}
-            </button>
-            <button
-              type="button"
-              onClick={() => downloadStudentResultPdf(result, session, db.settings, db.examFieldTemplate)}
-              className="btn-gold py-2 text-xs"
-            >
-              <Download className="h-4 w-4" /> {t('common.downloadPdf')}
-            </button>
-          </div>
         </div>
       </article>
+
+      {/* Mobile Bottom Action Buttons (Strictly outside the A4 Result Card) */}
+      <div className="sm:hidden grid grid-cols-2 gap-2.5 pt-1 no-print">
+        <button type="button" onClick={() => window.print()} className="btn-primary py-2 text-xs">
+          <Printer className="h-4 w-4" /> {t('common.print')}
+        </button>
+        <button
+          type="button"
+          disabled={isDownloadingPdf}
+          onClick={() => void handleDownloadPdf()}
+          className="btn-gold py-2 text-xs disabled:opacity-70"
+        >
+          <Download className="h-4 w-4" />{' '}
+          {isDownloadingPdf ? t('common.downloadingPdf') : t('common.downloadPdf')}
+        </button>
+      </div>
     </div>
   );
 };

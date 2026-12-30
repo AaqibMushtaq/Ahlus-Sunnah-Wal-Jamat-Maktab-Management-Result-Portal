@@ -92,17 +92,65 @@
   background: #9fb3c8;
 }
 
+/* Cloned offscreen A4 desktop layout used by html2canvas PDF capture (consistent across mobile & desktop) */
+.pdf-capture-a4 {
+  width: 794px !important;
+  max-width: 794px !important;
+  min-width: 794px !important;
+  min-height: 1123px !important;
+  margin: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: #ffffff !important;
+  display: flex !important;
+  flex-direction: column !important;
+}
+
+.pdf-capture-a4 .no-print,
+.pdf-capture-a4 .a4-mobile-only,
+.pdf-capture-a4 [data-pdf-exclude='true'] {
+  display: none !important;
+}
+
+.pdf-capture-a4 .a4-desktop-table {
+  display: block !important;
+  overflow: visible !important;
+}
+
+.pdf-capture-a4 .a4-grid-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+}
+
+.pdf-capture-a4 .a4-grid-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+}
+
 /* Professional A4 Printing */
 @media print {
   @page {
     size: A4 portrait;
-    margin: 8mm;
+    margin: 0;
   }
 
   .result-card-a4 {
-    border: 1px solid rgba(15, 30, 54, 0.18) !important;
+    width: 210mm !important;
+    max-width: 210mm !important;
+    min-height: 297mm !important;
+    margin: 0 auto !important;
+    border: none !important;
+    border-radius: 0 !important;
     box-shadow: none !important;
     break-inside: avoid;
+    box-sizing: border-box;
+  }
+
+  .a4-mobile-only {
+    display: none !important;
+  }
+
+  .a4-desktop-table {
+    display: block !important;
+    overflow: visible !important;
   }
 
   body {

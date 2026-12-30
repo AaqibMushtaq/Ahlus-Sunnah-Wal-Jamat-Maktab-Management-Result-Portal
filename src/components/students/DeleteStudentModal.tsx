@@ -59,12 +59,13 @@ export const DeleteStudentModal: React.FC<DeleteStudentModalProps> = ({
     return getStudentDeleteGuard({
       studentId: student.id,
       feePayments: db.feePayments,
+      feeWaivers: db.feeWaivers,
       examResults: db.examResults ?? [],
       studentMarks: db.studentMarks,
       attendanceRecords: db.attendanceRecords,
       classHistory: db.classHistory ?? [],
     });
-  }, [student, db.feePayments, db.examResults, db.studentMarks, db.attendanceRecords, db.classHistory]);
+  }, [student, db.feePayments, db.feeWaivers, db.examResults, db.studentMarks, db.attendanceRecords, db.classHistory]);
 
   const isCurrentlyArchived = student
     ? getStudentStatusBadgeMeta(student).statusKey === 'archived'
@@ -115,7 +116,11 @@ export const DeleteStudentModal: React.FC<DeleteStudentModalProps> = ({
     }
     const res = deleteStudent(student.id, { force: deleteGuard.hasLinkedRecords });
     if (!res.ok) {
-      setError(res.error || 'Could not delete student.');
+      setError(
+        res.error && /Cannot permanently delete this student|linked records still reference/i.test(res.error)
+          ? t('delete.fkBlockedError')
+          : res.error || 'Could not delete student.'
+      );
       return;
     }
     onClose();

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowRightLeft,
@@ -21,12 +21,15 @@ import { EmptyState } from '@/components/ui/StatCard';
 import { TransferClassModal } from '@/components/students/TransferClassModal';
 import { DeleteStudentModal } from '@/components/students/DeleteStudentModal';
 import {
-  isActiveRosterStudent,
   isClassArchived,
   isStudentTaggedTransferred,
   isStudentWithoutSession,
+  resolveAddStudentInitialClass,
   sortClassesNaturally,
+  suggestNextFreeRollForClass,
+  validateEnrollClassSelection,
 } from '@/lib/maktabModel';
+import { isSupabaseConfigured } from '@/lib/supabase';
 import { calculateFeeSummary } from '@/lib/calculations';
 import {
   countActiveScopedStudents,
@@ -89,29 +92,9 @@ export const StudentsPage: React.FC = () => {
   const [editSessionId, setEditSessionId] = useState<string>('');
   const [studentStatus, setStudentStatus] = useState<StudentStatus>('active');
   const [suspensionReason, setSuspensionReason] = useState('');
-
-  const activeClasses = useMemo(
-    () => sortClassesNaturally(db.classes.filter((c) => !isClassArchived(c))),
-    [db.classes]
-  );
-
-  useEffect(() => {
-    if (searchParams.get('new') === '1') {
-      openCreate();
-      searchParams.delete('new');
-      setSearchParams(searchParams, { replace: true });
-    }
-  }, [searchParams, setSearchParams]);
+  const pendingUrlClassRef = useRef<string | null>(null);
 
   const maktabs = useMemo(() => db.maktabs ?? [], [db.maktabs]);
-
-  useEffect(() => {
-    if (!isSuperAdmin) {
-      setMaktabFilter(assignedMaktabId || activeMaktabId || maktabs[0]?.id || 'all');
-      return;
-    }
-    setMaktabFilter(activeMaktabId || 'all');
-  }, [isSuperAdmin, assignedMaktabId, activeMaktabId, maktabs]);
 
   const effectiveMaktabFilter = useMemo(
     () =>
@@ -124,6 +107,58 @@ export const StudentsPage: React.FC = () => {
       }),
     [isSuperAdmin, maktabFilter, assignedMaktabId, activeMaktabId, maktabs]
   );
+
+  const activeClasses = useMemo(() => {
+    const scopedMkt = effectiveMaktabFilter !== 'all' ? effectiveMaktabFilter : null;
+    return sortClassesNaturally(
+      db.classes.filter(
+        (c) => !isClassArchived(c) && (!scopedMkt || !c.maktabId || c.maktabId === scopedMkt)
+      )
+    );
+  }, [db.classes, effectiveMaktabFilter]);
+
+  useEffect(() => {
+    if (searchParams.get('new') === '1') {
+      const requestedClassId = searchParams.get('classId');
+      pendingUrlClassRef.current = requestedClassId;
+      openCreate(requestedClassId || undefined);
+      searchParams.delete('new');
+      setSearchParams(searchParams, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
+
+  // If ?classId=...&new=1 opened before live classes finished loading, populate ONLY that explicit URL class (never classes[0])
+  useEffect(() => {
+    if (!modalOpen || editing || classId || !pendingUrlClassRef.current || activeClasses.length === 0) {
+      return;
+    }
+    const resolved = resolveAddStudentInitialClass({
+      classFilter: pendingUrlClassRef.current,
+      scopedClasses: activeClasses,
+    });
+    if (resolved) {
+      const matched = activeClasses.find((c) => c.id === resolved);
+      setClassId(resolved);
+      if (matched) setApplicableFee(String(matched.defaultFee));
+      setRollNumber(
+        suggestNextFreeRollForClass({
+          classId: resolved,
+          sessionId: currentSession?.id ?? null,
+          maktabId: effectiveMaktabFilter !== 'all' ? effectiveMaktabFilter : null,
+          students: db.students,
+        })
+      );
+      pendingUrlClassRef.current = null;
+    }
+  }, [modalOpen, editing, classId, activeClasses, currentSession, effectiveMaktabFilter, db.students]);
+
+  useEffect(() => {
+    if (!isSuperAdmin) {
+      setMaktabFilter(assignedMaktabId || activeMaktabId || maktabs[0]?.id || 'all');
+      return;
+    }
+    setMaktabFilter(activeMaktabId || 'all');
+  }, [isSuperAdmin, assignedMaktabId, activeMaktabId, maktabs]);
 
   const lockedMaktab = useMemo(
     () =>
@@ -300,32 +335,60 @@ export const StudentsPage: React.FC = () => {
     }
   };
 
-  const openCreate = () => {
+  const openCreate = (explicitClassFilter?: string) => {
     setEditing(null);
-    const defaultClass = activeClasses[0];
+    const chosenFilter = explicitClassFilter ?? searchParams.get('classId') ?? classFilter;
+    const initialClassId = resolveAddStudentInitialClass({
+      classFilter: chosenFilter,
+      scopedClasses: activeClasses,
+    });
+    const matchedClass = initialClassId
+      ? activeClasses.find((c) => c.id === initialClassId)
+      : undefined;
+    const targetMkt = effectiveMaktabFilter !== 'all' ? effectiveMaktabFilter : null;
+
     setFullName('');
     setFatherName('');
+    setClassId(initialClassId);
     setRollNumber(
-      String(
-        db.students.filter(
-          (s) => s.classId === defaultClass?.id && s.sessionId === currentSession?.id && isActiveRosterStudent(s)
-        ).length + 1
-      )
+      initialClassId
+        ? suggestNextFreeRollForClass({
+            classId: initialClassId,
+            sessionId: currentSession?.id ?? null,
+            maktabId: targetMkt,
+            students: db.students,
+          })
+        : '1'
     );
-    setClassId(defaultClass?.id || '');
     setAdmissionDate(new Date().toISOString().slice(0, 10));
     setQuranProgress('');
     setContactPhone('');
     setGuardianAddress('');
     setNotes('');
-    setApplicableFee(String(defaultClass?.defaultFee ?? currentSession?.defaultAnnualFee ?? 1500));
+    setApplicableFee(String(matchedClass?.defaultFee ?? currentSession?.defaultAnnualFee ?? 1500));
     setStudentStatus('active');
     setSuspensionReason('');
     setFormError('');
     setModalOpen(true);
   };
 
+  const selectedFormClass = useMemo(
+    () => (classId ? activeClasses.find((c) => c.id === classId) : undefined),
+    [classId, activeClasses]
+  );
+
+  const nextFreeRollForSelectedClass = useMemo(() => {
+    if (!classId) return '1';
+    return suggestNextFreeRollForClass({
+      classId,
+      sessionId: currentSession?.id ?? null,
+      maktabId: effectiveMaktabFilter !== 'all' ? effectiveMaktabFilter : null,
+      students: db.students,
+    });
+  }, [classId, currentSession, effectiveMaktabFilter, db.students]);
+
   const openEdit = (student: Student) => {
+    pendingUrlClassRef.current = null;
     setEditing(student);
     setFullName(student.fullName);
     setFatherName(student.fatherName);
@@ -347,16 +410,30 @@ export const StudentsPage: React.FC = () => {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fullName.trim() || !fatherName.trim() || !rollNumber.trim() || !classId) {
+    if (!fullName.trim() || !fatherName.trim() || !rollNumber.trim()) {
       setFormError('Name, Father name, Roll number, and Class are required.');
       return;
     }
+    const targetMkt =
+      editing?.maktabId ??
+      (effectiveMaktabFilter !== 'all' ? effectiveMaktabFilter : activeMaktabId || assignedMaktabId || null);
+    const classValidation = validateEnrollClassSelection({
+      classId,
+      targetMaktabId: targetMkt,
+      classes: activeClasses,
+      requireUuid: isSupabaseConfigured && !editing,
+    });
+    if (!classValidation.ok) {
+      setFormError(classValidation.error || t('dir.invalidClassError'));
+      return;
+    }
+
     if (editing) {
       const res = updateStudent(editing.id, {
         fullName,
         fatherName,
         rollNumber,
-        classId,
+        classId: classValidation.targetClass.id,
         sessionId: editSessionId || null,
         admissionDate,
         quranProgress,
@@ -376,7 +453,7 @@ export const StudentsPage: React.FC = () => {
         fullName,
         fatherName,
         rollNumber,
-        classId,
+        classId: classValidation.targetClass.id,
         admissionDate,
         quranProgress,
         contactPhone,
@@ -389,6 +466,7 @@ export const StudentsPage: React.FC = () => {
         return;
       }
     }
+    pendingUrlClassRef.current = null;
     setModalOpen(false);
   };
 
@@ -427,7 +505,7 @@ export const StudentsPage: React.FC = () => {
         </div>
         <button
           type="button"
-          onClick={openCreate}
+          onClick={() => openCreate()}
           className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#C59B27] hover:bg-[#dfb03b] text-[#0F1E36] px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-bold shadow-sm transition shrink-0"
         >
           <Plus className="h-3.5 w-3.5 sm:hidden" />
@@ -563,7 +641,7 @@ export const StudentsPage: React.FC = () => {
           title={t('dir.emptyTitle')}
           description={search ? t('dir.emptySearchDesc') : t('dir.emptyDefaultDesc')}
           action={
-            <button type="button" onClick={openCreate} className="btn-primary">
+            <button type="button" onClick={() => openCreate()} className="btn-primary">
               <Plus className="h-4 w-4" /> {t('dir.enrollStudent')}
             </button>
           }
@@ -942,25 +1020,36 @@ export const StudentsPage: React.FC = () => {
                 onChange={(e) => {
                   const id = e.target.value;
                   setClassId(id);
+                  setFormError('');
+                  pendingUrlClassRef.current = null;
                   if (!editing) {
                     const cls = activeClasses.find((c) => c.id === id);
                     if (cls) setApplicableFee(String(cls.defaultFee));
                     setRollNumber(
-                      String(
-                        db.students.filter(
-                          (s) => s.classId === id && s.sessionId === currentSession?.id && isActiveRosterStudent(s)
-                        ).length + 1
-                      )
+                      suggestNextFreeRollForClass({
+                        classId: id,
+                        sessionId: currentSession?.id ?? null,
+                        maktabId: effectiveMaktabFilter !== 'all' ? effectiveMaktabFilter : null,
+                        students: db.students,
+                      })
                     );
                   }
                 }}
                 className="input"
                 required
               >
+                <option value="">{t('dir.selectClassPlaceholder')}</option>
                 {activeClasses.map((c) => (
                   <option key={c.id} value={c.id}>{c.name}</option>
                 ))}
               </select>
+              {!editing && selectedFormClass && (
+                <p className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg border border-[#C59B27]/40 bg-[#FAF8F3] px-2.5 py-1 text-[11px] font-semibold text-[#0F1E36]">
+                  {t('dir.enrollingIntoHint')
+                    .replace('{className}', selectedFormClass.name)
+                    .replace('{roll}', nextFreeRollForSelectedClass)}
+                </p>
+              )}
             </div>
             <div>
               <label className="label">Roll Number *</label>

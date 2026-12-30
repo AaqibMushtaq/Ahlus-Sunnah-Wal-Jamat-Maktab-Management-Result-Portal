@@ -1104,6 +1104,7 @@ export interface StudentDeleteGuardResult {
   canHardDelete: boolean;
   hasLinkedRecords: boolean;
   feePaymentCount: number;
+  feeWaiverCount: number;
   examResultCount: number;
   legacyMarkCount: number;
   attendanceCount: number;
@@ -1115,23 +1116,27 @@ export interface StudentDeleteGuardResult {
 export function getStudentDeleteGuard(params: {
   studentId: string;
   feePayments: readonly { studentId: string }[];
+  feeWaivers?: readonly { studentId: string }[];
   examResults: readonly { studentId: string }[];
   studentMarks: readonly { studentId: string }[];
   attendanceRecords: readonly { studentId: string }[];
   classHistory?: readonly { studentId: string }[];
 }): StudentDeleteGuardResult {
   const feePaymentCount = params.feePayments.filter((p) => p.studentId === params.studentId).length;
+  const feeWaiverCount = (params.feeWaivers ?? []).filter((w) => w.studentId === params.studentId).length;
   const examResultCount = params.examResults.filter((e) => e.studentId === params.studentId).length;
   const legacyMarkCount = params.studentMarks.filter((m) => m.studentId === params.studentId).length;
   const attendanceCount = params.attendanceRecords.filter((a) => a.studentId === params.studentId).length;
   const classHistoryCount = (params.classHistory ?? []).filter((h) => h.studentId === params.studentId).length;
-  const totalLinked = feePaymentCount + examResultCount + legacyMarkCount + attendanceCount + classHistoryCount;
+  const totalLinked =
+    feePaymentCount + feeWaiverCount + examResultCount + legacyMarkCount + attendanceCount + classHistoryCount;
 
   if (totalLinked === 0) {
     return {
       canHardDelete: true,
       hasLinkedRecords: false,
       feePaymentCount,
+      feeWaiverCount,
       examResultCount,
       legacyMarkCount,
       attendanceCount,
@@ -1144,6 +1149,7 @@ export function getStudentDeleteGuard(params: {
   const parts: string[] = [];
   if (examResultCount > 0) parts.push(`${examResultCount} exam result${examResultCount === 1 ? '' : 's'}`);
   if (feePaymentCount > 0) parts.push(`${feePaymentCount} fee payment${feePaymentCount === 1 ? '' : 's'}`);
+  if (feeWaiverCount > 0) parts.push(`${feeWaiverCount} fee waiver${feeWaiverCount === 1 ? '' : 's'}`);
   if (legacyMarkCount > 0) parts.push(`${legacyMarkCount} subject mark${legacyMarkCount === 1 ? '' : 's'}`);
   if (attendanceCount > 0) parts.push(`${attendanceCount} attendance record${attendanceCount === 1 ? '' : 's'}`);
   if (classHistoryCount > 0) parts.push(`${classHistoryCount} class transfer${classHistoryCount === 1 ? '' : 's'}`);
@@ -1152,6 +1158,7 @@ export function getStudentDeleteGuard(params: {
     canHardDelete: false,
     hasLinkedRecords: true,
     feePaymentCount,
+    feeWaiverCount,
     examResultCount,
     legacyMarkCount,
     attendanceCount,
@@ -1159,6 +1166,88 @@ export function getStudentDeleteGuard(params: {
     totalLinked,
     reason: `Hard delete blocked to preserve history (${parts.join(' • ')}). Archive the student instead.`,
   };
+}
+
+/**
+ * Computes the lowest positive integer roll number not currently occupied by an active student
+ * inside the target (classId, sessionId, maktabId) roster.
+ */
+export function suggestNextFreeRollForClass(params: {
+  classId: string;
+  sessionId?: string | null;
+  maktabId?: string | null;
+  students: readonly Student[];
+}): string {
+  if (!params.classId) return '1';
+  const activeInClass = params.students.filter(
+    (s) =>
+      s.classId === params.classId &&
+      (!params.sessionId || s.sessionId === params.sessionId) &&
+      (!params.maktabId || !s.maktabId || s.maktabId === params.maktabId) &&
+      isActiveRosterStudent(s)
+  );
+  const takenLower = new Set(activeInClass.map((s) => s.rollNumber.trim().toLowerCase()));
+  const usedNumeric = new Set<number>();
+  for (const s of activeInClass) {
+    const trimmed = s.rollNumber.trim();
+    if (/^\d+$/.test(trimmed)) usedNumeric.add(Number.parseInt(trimmed, 10));
+  }
+  let nextNum = 1;
+  while (usedNumeric.has(nextNum) || takenLower.has(String(nextNum))) {
+    nextNum += 1;
+  }
+  return String(nextNum);
+}
+
+/**
+ * Resolves the initial class UUID for the Add Student dialog:
+ * - Honors an active filtered class UUID if valid & non-archived in scope.
+ * - Otherwise returns '' so admins pick intentionally instead of silently falling back to classes[0].
+ */
+export function resolveAddStudentInitialClass(params: {
+  classFilter?: string | null;
+  scopedClasses: readonly MaktabClass[];
+}): string {
+  const cleanFilter = params.classFilter?.trim() || '';
+  if (!cleanFilter || cleanFilter === 'all') return '';
+  const match = params.scopedClasses.find((c) => c.id === cleanFilter && !isClassArchived(c));
+  return match?.id ?? '';
+}
+
+/**
+ * Validates that a chosen classId corresponds to an active, non-archived class belonging
+ * to the target Maktab before creating a student record. Never falls back to classes[0].
+ */
+export function validateEnrollClassSelection(params: {
+  classId?: string | null;
+  targetMaktabId?: string | null;
+  classes: readonly MaktabClass[];
+  requireUuid?: boolean;
+}): { ok: true; targetClass: MaktabClass } | { ok: false; error: string } {
+  const cleanId = params.classId?.trim() || '';
+  if (!cleanId) {
+    return { ok: false, error: 'Please select a valid active class before enrolling.' };
+  }
+  if (
+    params.requireUuid &&
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(cleanId)
+  ) {
+    return { ok: false, error: 'Selected class ID is invalid. Refresh classes and try again.' };
+  }
+  const match = params.classes.find((c) => c.id === cleanId);
+  if (!match || isClassArchived(match)) {
+    return {
+      ok: false,
+      error: 'Selected class does not exist or is archived. Choose an active class.',
+    };
+  }
+  if (match.maktabId && params.targetMaktabId && match.maktabId !== params.targetMaktabId) {
+    return {
+      ok: false,
+      error: 'Selected class belongs to a different Maktab. Switch Maktab or pick a valid class.',
+    };
+  }
+  return { ok: true, targetClass: match };
 }
 
 export interface ClassDeleteGuardResult {

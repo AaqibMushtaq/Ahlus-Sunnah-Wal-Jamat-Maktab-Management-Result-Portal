@@ -7,6 +7,7 @@ import {
   deleteAcademicSessionSupabase,
   deleteAcademicSessionWithDetachSupabase,
   deleteClassSupabase,
+  deleteStudentSupabase,
   fetchServerMeritRankings,
   getStudentPhotoSignedUrl,
   insertAuditLogSupabase,
@@ -606,5 +607,86 @@ describe('Supabase Write Mutations (Mocked)', () => {
 
     const badMaktab = await assignStudentsSessionSupabase([studentUuid], 'not-a-uuid', targetSessionUuid, assignClient);
     expect(badMaktab.ok).toBe(false);
+  });
+
+  it('handles student permanent delete via RPC cleanup, safe empty fee_account fallback, and entity-aware 23503 blocking without "Cannot delete class"', async () => {
+    const maktabUuid = '550e8400-e29b-41d4-a716-446655440000';
+    const studentUuid = '880e8400-e29b-41d4-a716-446655440000';
+
+    // 1. Atomic cascade RPC (confirmForce=false) succeeds cleanly when student only has empty auto fee_accounts
+    const rpcOk = vi.fn(async () => ({ error: null }));
+    const rpcClient = { rpc: rpcOk } as unknown as SupabaseClient;
+    const rpcRes = await deleteStudentSupabase(studentUuid, rpcClient, maktabUuid);
+    expect(rpcRes.ok).toBe(true);
+    expect(rpcOk).toHaveBeenCalledWith('permanently_delete_student_cascade', {
+      p_student_id: studentUuid,
+      p_confirm_force: false,
+    });
+
+    // 2. Real FK 23503 error returns student-specific guidance (NEVER "Cannot delete class")
+    const fkRpcErr = {
+      rpc: vi.fn(async () => ({
+        error: {
+          code: '23503',
+          message:
+            'update or delete on table "students" violates foreign key constraint "exam_results_student_id_fkey" on table "exam_results"',
+          details: 'still referenced from table "exam_results"',
+        },
+      })),
+    } as unknown as SupabaseClient;
+    const blockedRes = await deleteStudentSupabase(studentUuid, fkRpcErr, maktabUuid);
+    expect(blockedRes.ok).toBe(false);
+    expect(blockedRes.error).not.toMatch(/Cannot delete class/i);
+    expect(blockedRes.error).toContain('Archive the student instead');
+
+    // 3. Fallback (42883 RPC missing): cleans unreferenced empty fee_accounts row & retries delete cleanly
+    let studentDeleteAttempts = 0;
+    const fallbackDeleteClient = {
+      rpc: vi.fn(async () => ({ error: { code: '42883', message: 'function not found' } })),
+      from: vi.fn((table: string) => {
+        if (table === 'fee_payments' || table === 'fee_waivers') {
+          return {
+            select: vi.fn(() => ({
+              eq: vi.fn(() => ({
+                limit: vi.fn(async () => ({ data: [], error: null })),
+              })),
+            })),
+          };
+        }
+        if (table === 'fee_accounts') {
+          return {
+            delete: vi.fn(() => ({
+              eq: vi.fn(() => ({
+                eq: vi.fn(async () => ({ error: null })),
+              })),
+            })),
+          };
+        }
+        return {
+          delete: vi.fn(() => ({
+            eq: vi.fn(() => ({
+              eq: vi.fn(async () => {
+                studentDeleteAttempts += 1;
+                if (studentDeleteAttempts === 1) {
+                  return {
+                    error: {
+                      code: '23503',
+                      message:
+                        'update or delete on table "students" violates foreign key constraint "fee_accounts_student_id_fkey"',
+                      details: 'still referenced from table "fee_accounts"',
+                    },
+                  };
+                }
+                return { error: null };
+              }),
+            })),
+          })),
+        };
+      }),
+    } as unknown as SupabaseClient;
+
+    const cleanFallbackRes = await deleteStudentSupabase(studentUuid, fallbackDeleteClient, maktabUuid);
+    expect(cleanFallbackRes.ok).toBe(true);
+    expect(studentDeleteAttempts).toBe(2);
   });
 });

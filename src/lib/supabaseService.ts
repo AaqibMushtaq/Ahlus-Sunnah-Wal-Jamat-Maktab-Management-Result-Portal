@@ -426,6 +426,7 @@ export async function loadPortalDatabaseFromSupabase(
 
   const classes: MaktabClass[] = (classesRes.data ?? []).map((r) => ({
     id: r.id,
+    maktabId: r.maktab_id ?? null,
     name: r.name,
     code: r.code,
     description: r.description || '',
@@ -868,17 +869,23 @@ export async function saveSettingsSupabase(
   const { error } = await client
     .from('application_settings')
     .upsert(payload, onConflict ? { onConflict } : undefined);
-  return error ? { ok: false, error: formatPostgresConflictError(error) } : { ok: true };
+  return error ? { ok: false, error: formatPostgresConflictError(error, { entity: 'generic' }) } : { ok: true };
 }
 
-export function formatPostgresConflictError(error: {
-  code?: string;
-  message?: string;
-  details?: string;
-}): string {
+export type ConflictErrorEntity = 'student' | 'class' | 'session' | 'exam' | 'fee' | 'generic';
+
+export function formatPostgresConflictError(
+  error: {
+    code?: string;
+    message?: string;
+    details?: string;
+  },
+  context?: { entity?: ConflictErrorEntity }
+): string {
   const msg = error.message || 'Database error';
   const details = error.details || '';
   const combined = `${msg} ${details}`.toLowerCase();
+  const entity: ConflictErrorEntity = context?.entity ?? 'generic';
 
   if (error.code === '23505' || combined.includes('duplicate key') || combined.includes('409')) {
     if (combined.includes('student_code')) {
@@ -897,11 +904,38 @@ export function formatPostgresConflictError(error: {
     return `Duplicate record conflict: ${msg}`;
   }
   if (error.code === '23503' || combined.includes('foreign key')) {
-    if (
+    const isDeleteOrUpdateChildRef =
       combined.includes('still referenced from table') ||
-      combined.includes('update or delete on table "classes"')
+      combined.includes('update or delete on table');
+
+    if (
+      isDeleteOrUpdateChildRef &&
+      (entity === 'student' ||
+        combined.includes('update or delete on table "students"') ||
+        (combined.includes('on table "students"') && combined.includes('fee_accounts_student_id_fkey')))
+    ) {
+      return 'Cannot permanently delete this student because linked exam, attendance, fee, or class-history records still reference them. Archive the student instead to preserve records.';
+    }
+    if (entity === 'student' && !combined.includes('insert or update')) {
+      return 'Cannot permanently delete this student because linked exam, attendance, fee, or class-history records still reference them. Archive the student instead to preserve records.';
+    }
+    if (
+      isDeleteOrUpdateChildRef &&
+      (entity === 'class' || combined.includes('update or delete on table "classes"'))
     ) {
       return 'Cannot delete class because linked students, exams, or history records still reference it. Reassign students or archive the class instead.';
+    }
+    if (
+      isDeleteOrUpdateChildRef &&
+      (entity === 'session' || combined.includes('update or delete on table "academic_sessions"'))
+    ) {
+      return 'Cannot delete this academic session because linked student, exam, fee, or attendance records still reference it. Archive the session or detach its students instead.';
+    }
+    if (isDeleteOrUpdateChildRef && entity === 'exam') {
+      return 'Cannot permanently delete this exam record because dependent entries still reference it.';
+    }
+    if (isDeleteOrUpdateChildRef && entity === 'fee') {
+      return 'Cannot permanently delete this fee record because linked ledger entries still reference it.';
     }
     if (combined.includes('session_id')) {
       return 'Selected academic session does not exist in Supabase yet. Save/create the session first.';
@@ -912,7 +946,13 @@ export function formatPostgresConflictError(error: {
     if (combined.includes('maktab_id')) {
       return 'Selected Maktab does not exist in Supabase.';
     }
-    return `Linked record missing: ${msg}`;
+    if (entity === 'class') {
+      return 'Cannot delete class because linked students, exams, or history records still reference it. Reassign students or archive the class instead.';
+    }
+    if (entity === 'session') {
+      return 'Cannot delete this academic session because linked student, exam, fee, or attendance records still reference it. Archive the session or detach its students instead.';
+    }
+    return `Cannot complete operation because linked records still reference this item: ${msg}`;
   }
   return msg;
 }
@@ -950,7 +990,7 @@ export async function upsertSessionSupabase(
       rpcErr.code !== 'PGRST202' &&
       !/save_academic_session/i.test(rpcErr.message)
     ) {
-      return { ok: false, error: formatPostgresConflictError(rpcErr) };
+      return { ok: false, error: formatPostgresConflictError(rpcErr, { entity: 'session' }) };
     }
   }
 
@@ -980,10 +1020,13 @@ export async function upsertSessionSupabase(
       if (res?.error) {
         return {
           ok: false,
-          error: formatPostgresConflictError({
-            message: res.error.message || 'Could not switch active session.',
-            code: res.error.code,
-          }),
+          error: formatPostgresConflictError(
+            {
+              message: res.error.message || 'Could not switch active session.',
+              code: res.error.code,
+            },
+            { entity: 'session' }
+          ),
         };
       }
     }
@@ -1008,7 +1051,7 @@ export async function upsertSessionSupabase(
   };
   if (cleanMaktab) payload.maktab_id = cleanMaktab;
   const { error } = await client.from('academic_sessions').upsert(payload);
-  return error ? { ok: false, error: formatPostgresConflictError(error) } : { ok: true };
+  return error ? { ok: false, error: formatPostgresConflictError(error, { entity: 'session' }) } : { ok: true };
 }
 
 export async function setActiveAcademicSessionSupabase(
@@ -1034,7 +1077,7 @@ export async function setActiveAcademicSessionSupabase(
       rpcErr.code !== 'PGRST202' &&
       !/set_active_academic_session/i.test(rpcErr.message)
     ) {
-      return { ok: false, error: formatPostgresConflictError(rpcErr) };
+      return { ok: false, error: formatPostgresConflictError(rpcErr, { entity: 'session' }) };
     }
   }
 
@@ -1044,14 +1087,14 @@ export async function setActiveAcademicSessionSupabase(
     .eq('maktab_id', cleanMaktab)
     .eq('is_current', true)
     .neq('id', sessionId);
-  if (clearErr) return { ok: false, error: formatPostgresConflictError(clearErr) };
+  if (clearErr) return { ok: false, error: formatPostgresConflictError(clearErr, { entity: 'session' }) };
 
   const { error: actErr } = await client
     .from('academic_sessions')
     .update({ is_current: true, status: 'active' })
     .eq('id', sessionId)
     .eq('maktab_id', cleanMaktab);
-  return actErr ? { ok: false, error: formatPostgresConflictError(actErr) } : { ok: true };
+  return actErr ? { ok: false, error: formatPostgresConflictError(actErr, { entity: 'session' }) } : { ok: true };
 }
 
 export async function deleteAcademicSessionSupabase(
@@ -1071,7 +1114,7 @@ export async function deleteAcademicSessionSupabase(
     .eq('id', sessionId)
     .eq('maktab_id', cleanMaktab)
     .select('id');
-  if (error) return { ok: false, error: formatPostgresConflictError(error) };
+  if (error) return { ok: false, error: formatPostgresConflictError(error, { entity: 'session' }) };
   if (!data || data.length === 0) {
     return {
       ok: false,
@@ -1123,7 +1166,7 @@ export async function deleteAcademicSessionWithDetachSupabase(
       error.code !== 'PGRST202' &&
       !/delete_academic_session_with_detach/i.test(error.message)
     ) {
-      return { ok: false, error: formatPostgresConflictError(error) };
+      return { ok: false, error: formatPostgresConflictError(error, { entity: 'session' }) };
     }
   }
 
@@ -1134,7 +1177,7 @@ export async function deleteAcademicSessionWithDetachSupabase(
       .update({ session_id: cleanTarget })
       .eq('maktab_id', cleanMaktab)
       .eq('session_id', sessionId);
-    if (moveErr) return { ok: false, error: formatPostgresConflictError(moveErr) };
+    if (moveErr) return { ok: false, error: formatPostgresConflictError(moveErr, { entity: 'session' }) };
   }
 
   const delRes = await deleteAcademicSessionSupabase(sessionId, cleanMaktab, client);
@@ -1167,7 +1210,7 @@ export async function assignStudentsSessionSupabase(
     .eq('maktab_id', cleanMaktab)
     .select('id');
 
-  if (error) return { ok: false, error: formatPostgresConflictError(error) };
+  if (error) return { ok: false, error: formatPostgresConflictError(error, { entity: 'student' }) };
   return { ok: true, updatedCount: data?.length ?? studentIds.length };
 }
 
@@ -1195,7 +1238,7 @@ export async function upsertClassSupabase(
     display_order: cls.displayOrder,
     is_archived: cls.isArchived,
   });
-  return error ? { ok: false, error: error.message } : { ok: true };
+  return error ? { ok: false, error: formatPostgresConflictError(error, { entity: 'class' }) } : { ok: true };
 }
 
 export async function deleteClassSupabase(
@@ -1212,7 +1255,7 @@ export async function deleteClassSupabase(
   }
   const { data, error } = await query.select('id');
   if (error) {
-    return { ok: false, error: formatPostgresConflictError(error) };
+    return { ok: false, error: formatPostgresConflictError(error, { entity: 'class' }) };
   }
   if (!data || data.length === 0) {
     return {
@@ -1248,7 +1291,7 @@ export async function reassignClassDependenciesSupabase(
     if (error.code === '42883' || error.code === 'PGRST202' || /reassign_class_dependencies/i.test(error.message)) {
       return { ok: false, missingRpc: true, error: error.message };
     }
-    return { ok: false, error: formatPostgresConflictError(error) };
+    return { ok: false, error: formatPostgresConflictError(error, { entity: 'class' }) };
   }
   return { ok: true };
 }
@@ -1319,7 +1362,7 @@ export async function upsertStudentSupabase(
       error: "Database constraint missing 'suspended' status. Run supabase/migrations/011_suspended_students_and_subject_remarks.sql in Supabase SQL Editor.",
     };
   }
-  return error ? { ok: false, error: formatPostgresConflictError(error) } : { ok: true };
+  return error ? { ok: false, error: formatPostgresConflictError(error, { entity: 'student' }) } : { ok: true };
 }
 
 export async function deleteStudentSupabase(
@@ -1329,13 +1372,74 @@ export async function deleteStudentSupabase(
 ): Promise<{ ok: boolean; error?: string }> {
   const client = clientOverride ?? getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
-  let query = client.from('students').delete().eq('id', studentId);
-  const cleanMaktab = maktabId?.trim() || null;
-  if (cleanMaktab && isValidUuid(cleanMaktab)) {
-    query = query.eq('maktab_id', cleanMaktab);
+
+  if (typeof client.rpc === 'function') {
+    const { error: rpcErr } = await client.rpc('permanently_delete_student_cascade', {
+      p_student_id: studentId,
+      p_confirm_force: false,
+    });
+    if (!rpcErr) return { ok: true };
+    if (
+      rpcErr.code !== '42883' &&
+      rpcErr.code !== 'PGRST202' &&
+      !/permanently_delete_student_cascade/i.test(rpcErr.message)
+    ) {
+      return { ok: false, error: formatPostgresConflictError(rpcErr, { entity: 'student' }) };
+    }
   }
-  const { error } = await query;
-  return error ? { ok: false, error: formatPostgresConflictError(error) } : { ok: true };
+
+  const runStudentDelete = () => {
+    let query = client.from('students').delete().eq('id', studentId);
+    const cleanMaktab = maktabId?.trim() || null;
+    if (cleanMaktab && isValidUuid(cleanMaktab)) {
+      query = query.eq('maktab_id', cleanMaktab);
+    }
+    return query;
+  };
+
+  let { error } = await runStudentDelete();
+
+  if (
+    error &&
+    (error.code === '23503' || /foreign key|still referenced/i.test(error.message || '')) &&
+    /fee_accounts/i.test(`${error.message || ''} ${error.details || ''}`)
+  ) {
+    try {
+      const feeAccountsTable = client.from('fee_accounts');
+      const payTable = client.from('fee_payments');
+      const waiverTable = client.from('fee_waivers');
+      if (
+        typeof payTable?.select === 'function' &&
+        typeof waiverTable?.select === 'function' &&
+        typeof feeAccountsTable?.delete === 'function'
+      ) {
+        const [payRes, waiverRes] = await Promise.all([
+          payTable.select('id').eq('student_id', studentId).limit(1),
+          waiverTable.select('id').eq('student_id', studentId).limit(1),
+        ]);
+        const hasFinancialEntries =
+          Boolean(payRes.error || waiverRes.error) ||
+          (payRes.data?.length ?? 0) > 0 ||
+          (waiverRes.data?.length ?? 0) > 0;
+        if (!hasFinancialEntries) {
+          const cleanMaktab = maktabId?.trim() || null;
+          let delAccQ = feeAccountsTable.delete().eq('student_id', studentId);
+          if (cleanMaktab && isValidUuid(cleanMaktab)) {
+            delAccQ = delAccQ.eq('maktab_id', cleanMaktab);
+          }
+          const { error: accErr } = await delAccQ;
+          if (!accErr) {
+            const retry = await runStudentDelete();
+            error = retry.error;
+          }
+        }
+      }
+    } catch {
+      // Fall through cleanly to entity-aware student FK formatting
+    }
+  }
+
+  return error ? { ok: false, error: formatPostgresConflictError(error, { entity: 'student' }) } : { ok: true };
 }
 
 export async function removeStudentPhotoStorageSupabase(
@@ -1371,7 +1475,7 @@ export async function permanentlyDeleteStudentCascadeSupabase(
           'Permanent student delete RPC missing. Run supabase/migrations/012_student_class_history_and_delete_support.sql in Supabase SQL Editor.',
       };
     }
-    return { ok: false, error: formatPostgresConflictError(error) };
+    return { ok: false, error: formatPostgresConflictError(error, { entity: 'student' }) };
   }
   return { ok: true };
 }
@@ -1421,7 +1525,7 @@ export async function insertStudentClassHistorySupabase(
           'Table "student_class_history" is missing. Run supabase/migrations/012_student_class_history_and_delete_support.sql in Supabase SQL Editor.',
       };
     }
-    return { ok: false, error: formatPostgresConflictError(error) };
+    return { ok: false, error: formatPostgresConflictError(error, { entity: 'student' }) };
   }
   return { ok: true };
 }
@@ -2259,7 +2363,7 @@ export async function saveStudentFeePlanSupabase(
       return { ok: true, autoResult: payload.autoResult ?? null };
     }
     if (error.code !== '42883' && error.code !== 'PGRST202' && !/save_student_fee_plan/i.test(error.message)) {
-      return { ok: false, error: formatPostgresConflictError(error) };
+      return { ok: false, error: formatPostgresConflictError(error, { entity: 'fee' }) };
     }
   }
 

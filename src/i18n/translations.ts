@@ -135,6 +135,15 @@ export const TRANSLATIONS = {
   // Student Directory
   'dir.title': { en: 'Student Directory', ur: 'طلبہ کی فہرست' },
   'dir.addStudent': { en: 'Add Student', ur: 'طالب علم شامل کریں' },
+  'dir.selectClassPlaceholder': { en: '-- Select Class --', ur: '-- کلاس منتخب کریں --' },
+  'dir.invalidClassError': {
+    en: 'Please select a valid active class before enrolling.',
+    ur: 'داخلہ سے قبل درست فعال کلاس منتخب کریں۔',
+  },
+  'dir.enrollingIntoHint': {
+    en: 'Enrolling into: {className} · Next free roll: #{roll}',
+    ur: 'داخلہ کلاس: {className} · اگلا خالی رول نمبر: #{roll}',
+  },
   'dir.shown': { en: 'Shown', ur: 'ظاہر' },
   'dir.allClasses': { en: 'All Classes', ur: 'تمام کلاسز' },
   'dir.listView': { en: 'List view', ur: 'فہرست' },
@@ -258,6 +267,10 @@ export const TRANSLATIONS = {
   'delete.zeroLinkedSafe': {
     en: 'Zero linked exam, attendance, fee, or transfer records found. Safe to delete permanently.',
     ur: 'کوئی متعلقہ امتحان، حاضری، فیس یا منتقلی ریکارڈ موجود نہیں۔ مستقل حذف کرنا محفوظ ہے۔',
+  },
+  'delete.fkBlockedError': {
+    en: 'Cannot permanently delete this student because linked exam, attendance, fee, or class-history records still reference them. Archive the student instead to preserve records.',
+    ur: 'اس طالب علم کو مستقل حذف نہیں کیا جا سکتا کیونکہ امتحانات، حاضری، فیس یا کلاس ہسٹری کا ریکارڈ منسلک ہے۔ ریکارڈ محفوظ رکھنے کے لیے آرکائیو کریں۔',
   },
   'history.previousClasses': { en: 'Previous Classes', ur: 'سابقہ کلاسز' },
   'history.previousMarks': { en: 'Previous Marks', ur: 'سابقہ نمبرات' },

@@ -14,13 +14,17 @@ import {
   getNextMonthKey,
   getSessionDeleteImpact,
   getSessionDisplayLabel,
+  getStudentDeleteGuard,
   isClassArchived,
   isStudentWithoutSession,
   rankStandardizedExamResults,
+  resolveAddStudentInitialClass,
   resolveNextActiveSessionAfterDelete,
   resolveStudentExamRow,
   simulateMonthlyAutoDeduct,
   sortClassesNaturally,
+  suggestNextFreeRollForClass,
+  validateEnrollClassSelection,
   validateExamFieldTemplate,
   validateStandardizedMarks,
   type MaktabExpense,
@@ -623,5 +627,129 @@ describe('Easy Session Deletion, Detach ("No Session") & Active Fallback (017)',
         sessions: [activeLone, otherMaktab],
       })
     ).toBeNull();
+  });
+});
+
+describe('Add Student Class Selection Fidelity & Guardrails', () => {
+  it('never silently defaults to classes[0] (1st & 2nd class), preserves selected 3rd class UUID, computes next free roll, and rejects invalid classId', () => {
+    const firstClass = {
+      id: 'cls-1st-2nd-uuid',
+      maktabId: 'mkt-1',
+      name: '1st and 2nd class-Deeniyat 1st and 2nd',
+      code: 'CLS-1',
+      description: '',
+      defaultFee: 200,
+      displayOrder: 1,
+      isArchived: false,
+      createdAt: '',
+      updatedAt: '',
+    };
+    const thirdClass = {
+      ...firstClass,
+      id: 'cls-3rd-uuid',
+      name: '3rd class-Deeniyaat 3rd',
+      code: 'CLS-3',
+      defaultFee: 250,
+      displayOrder: 2,
+    };
+    const archivedClass = {
+      ...firstClass,
+      id: 'cls-arch-uuid',
+      name: 'Archived Class',
+      code: 'CLS-9',
+      isArchived: true,
+    };
+    const otherMaktabClass = {
+      ...thirdClass,
+      id: 'cls-other-mkt-uuid',
+      maktabId: 'mkt-2',
+    };
+
+    const sorted = sortClassesNaturally([thirdClass, firstClass]);
+    expect(sorted[0].id).toBe(firstClass.id);
+    expect(sorted[1].id).toBe(thirdClass.id);
+
+    // 1. When classFilter is 'all', initial selection is '' (never silently classes[0])
+    expect(resolveAddStudentInitialClass({ classFilter: 'all', scopedClasses: sorted })).toBe('');
+    // When filtered to 3rd class UUID, preserves exact 3rd class UUID
+    expect(resolveAddStudentInitialClass({ classFilter: thirdClass.id, scopedClasses: sorted })).toBe(
+      thirdClass.id
+    );
+
+    // 2. Suggests next free active roll #2 in 3rd class (ignores archived roll #2!)
+    const activeRoll1InThird: Student = {
+      id: 'stu-3-1',
+      maktabId: 'mkt-1',
+      studentCode: 'ASWJ-1',
+      rollNumber: '1',
+      fullName: 'Existing 3rd Class Student',
+      fatherName: 'Father',
+      classId: thirdClass.id,
+      sessionId: 'sess-1',
+      admissionDate: '2026-09-01',
+      quranProgress: '',
+      status: 'active',
+      createdAt: '',
+      updatedAt: '',
+    };
+    const archivedRoll2InThird: Student = {
+      ...activeRoll1InThird,
+      id: 'stu-3-arch',
+      studentCode: 'ASWJ-2',
+      rollNumber: '2',
+      status: 'archived',
+      archived: true,
+    };
+    expect(
+      suggestNextFreeRollForClass({
+        classId: thirdClass.id,
+        sessionId: 'sess-1',
+        maktabId: 'mkt-1',
+        students: [activeRoll1InThird, archivedRoll2InThird],
+      })
+    ).toBe('2');
+
+    // 3. Validate chosen class UUID strictly — blocks '', archived, unknown, non-UUID, and cross-Maktab
+    const validThird = validateEnrollClassSelection({
+      classId: thirdClass.id,
+      targetMaktabId: 'mkt-1',
+      classes: [firstClass, thirdClass, archivedClass, otherMaktabClass],
+    });
+    expect(validThird.ok).toBe(true);
+    if (validThird.ok) expect(validThird.targetClass.id).toBe(thirdClass.id);
+
+    expect(
+      validateEnrollClassSelection({
+        classId: '',
+        targetMaktabId: 'mkt-1',
+        classes: sorted,
+      }).ok
+    ).toBe(false);
+    expect(
+      validateEnrollClassSelection({
+        classId: archivedClass.id,
+        targetMaktabId: 'mkt-1',
+        classes: [firstClass, thirdClass, archivedClass],
+      }).ok
+    ).toBe(false);
+    expect(
+      validateEnrollClassSelection({
+        classId: otherMaktabClass.id,
+        targetMaktabId: 'mkt-1',
+        classes: [firstClass, thirdClass, otherMaktabClass],
+      }).ok
+    ).toBe(false);
+
+    // 4. getStudentDeleteGuard also counts feeWaivers cleanly
+    const waiverGuard = getStudentDeleteGuard({
+      studentId: 'stu-w',
+      feePayments: [],
+      feeWaivers: [{ studentId: 'stu-w' }],
+      examResults: [],
+      studentMarks: [],
+      attendanceRecords: [],
+    });
+    expect(waiverGuard.canHardDelete).toBe(false);
+    expect(waiverGuard.feeWaiverCount).toBe(1);
   });
 });

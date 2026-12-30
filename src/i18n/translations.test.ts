@@ -151,6 +151,10 @@ describe('Bilingual i18n & RTL Urdu support', () => {
       'sessions.assignAllToSession',
       'sessions.noSessionBanner',
       'sessions.detachNotice',
+      'dir.selectClassPlaceholder',
+      'dir.invalidClassError',
+      'dir.enrollingIntoHint',
+      'delete.fkBlockedError',
     ];
     for (const k of requiredKeys) {
       expect(getTranslation('en', k).trim().length).toBeGreaterThan(0);

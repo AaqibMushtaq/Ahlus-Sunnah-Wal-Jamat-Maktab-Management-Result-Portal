@@ -83,6 +83,7 @@ export interface AcademicSession {
 
 export interface MaktabClass {
   id: string;
+  maktabId?: string | null;
   name: string;
   code: string;
   description: string;

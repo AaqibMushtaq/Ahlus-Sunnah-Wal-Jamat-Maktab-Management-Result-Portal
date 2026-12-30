@@ -48,6 +48,7 @@ import {
   resolveRestoreRollNumber,
   sortClassesNaturally,
   validateAcademicSessionInput,
+  validateEnrollClassSelection,
 } from '@/lib/maktabModel';
 import { buildBackupBundle, validateBackupJson } from '@/lib/backup';
 import { computeIncomingAutoCollections, getCurrentKolkataMonthKey } from '@/lib/feeMode';
@@ -1023,6 +1024,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const now = new Date().toISOString();
       const newClass: MaktabClass = {
         id: generateId(),
+        maktabId: targetMaktabId,
         name: input.name.trim(),
         code,
         description: input.description.trim(),
@@ -1318,12 +1320,22 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           error: 'Please select a specific Maktab from the header switcher before enrolling a student.',
         };
       }
+      const classCheck = validateEnrollClassSelection({
+        classId: input.classId,
+        targetMaktabId,
+        classes: db.classes,
+        requireUuid: isSupabaseConfigured,
+      });
+      if (!classCheck.ok) {
+        return { ok: false, error: classCheck.error };
+      }
+      const cls = classCheck.targetClass;
       const roll = input.rollNumber.trim();
       const dup = sessionId
         ? db.students.find(
             (s) =>
               s.sessionId === sessionId &&
-              s.classId === input.classId &&
+              s.classId === cls.id &&
               (!targetMaktabId || !s.maktabId || s.maktabId === targetMaktabId) &&
               s.rollNumber.trim().toLowerCase() === roll.toLowerCase() &&
               isActiveRosterStudent(s)
@@ -1332,7 +1344,6 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (dup) {
         return { ok: false, error: `Roll number "${roll}" already exists in this class (held by ${dup.fullName}).` };
       }
-      const cls = db.classes.find((c) => c.id === input.classId);
       const now = new Date().toISOString();
       const year = new Date().getFullYear();
       const studentCode = generateUniqueStudentCode(
@@ -1347,7 +1358,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         rollNumber: roll,
         fullName: input.fullName.trim(),
         fatherName: input.fatherName.trim(),
-        classId: input.classId,
+        classId: cls.id,
         sessionId,
         admissionDate: input.admissionDate,
         quranProgress: input.quranProgress.trim(),
@@ -1935,6 +1946,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const guard = getStudentDeleteGuard({
         studentId,
         feePayments: db.feePayments,
+        feeWaivers: db.feeWaivers,
         examResults: db.examResults ?? [],
         studentMarks: db.studentMarks,
         attendanceRecords: db.attendanceRecords,

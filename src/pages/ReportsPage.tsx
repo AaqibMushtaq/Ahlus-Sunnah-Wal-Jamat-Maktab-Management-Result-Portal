@@ -263,10 +263,10 @@ export const ReportsPage: React.FC = () => {
                 <tr>
                   <th className="px-4 py-3">Student</th>
                   <th className="px-4 py-3">Class</th>
-                  <th className="px-4 py-3 text-right">Applicable</th>
-                  <th className="px-4 py-3 text-right">Paid</th>
-                  <th className="px-4 py-3 text-right">Waived</th>
-                  <th className="px-4 py-3 text-right">Outstanding</th>
+                  <th className="px-4 py-3 text-end">Applicable</th>
+                  <th className="px-4 py-3 text-end">Paid</th>
+                  <th className="px-4 py-3 text-end">Waived</th>
+                  <th className="px-4 py-3 text-end">Outstanding</th>
                   <th className="px-4 py-3 text-center">Status</th>
                 </tr>
               </thead>
@@ -278,10 +278,10 @@ export const ReportsPage: React.FC = () => {
                   <tr key={r.student.id}>
                     <td className="px-4 py-2.5 font-bold">{r.student.fullName}</td>
                     <td className="px-4 py-2.5">{r.className}</td>
-                    <td className="px-4 py-2.5 text-right">{formatCurrency(r.fee.totalApplicableFee)}</td>
-                    <td className="px-4 py-2.5 text-right text-emerald-700 font-semibold">{formatCurrency(r.fee.totalPaid)}</td>
-                    <td className="px-4 py-2.5 text-right text-gold-700">{formatCurrency(r.fee.totalWaived)}</td>
-                    <td className="px-4 py-2.5 text-right font-bold text-red-600">{formatCurrency(r.fee.outstandingFee)}</td>
+                    <td className="px-4 py-2.5 text-end">{formatCurrency(r.fee.totalApplicableFee)}</td>
+                    <td className="px-4 py-2.5 text-end text-emerald-700 font-semibold">{formatCurrency(r.fee.totalPaid)}</td>
+                    <td className="px-4 py-2.5 text-end text-gold-700">{formatCurrency(r.fee.totalWaived)}</td>
+                    <td className="px-4 py-2.5 text-end font-bold text-red-600">{formatCurrency(r.fee.outstandingFee)}</td>
                     <td className="px-4 py-2.5 text-center"><FeeStatusBadge status={r.fee.status} /></td>
                   </tr>
                 ))}
@@ -298,7 +298,7 @@ export const ReportsPage: React.FC = () => {
                   <th className="px-4 py-3">Student</th>
                   <th className="px-4 py-3">Method</th>
                   <th className="px-4 py-3">Type</th>
-                  <th className="px-4 py-3 text-right">Amount</th>
+                  <th className="px-4 py-3 text-end">Amount</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-cream-200">
@@ -314,14 +314,14 @@ export const ReportsPage: React.FC = () => {
                         <td className="px-4 py-2.5 font-bold">
                           {st?.fullName || '—'}
                           {st && isArchivedStudent(st) && (
-                            <span className="ml-1.5 inline-flex rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                            <span className="ms-1.5 inline-flex rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
                               Archived
                             </span>
                           )}
                         </td>
                         <td className="px-4 py-2.5 uppercase text-xs">{p.paymentMethod.replace('_', ' ')}</td>
                         <td className="px-4 py-2.5"><Badge variant={p.entryType === 'payment' ? 'green' : 'red'}>{p.entryType}</Badge></td>
-                        <td className={`px-4 py-2.5 text-right font-bold ${p.amount < 0 ? 'text-red-600' : 'text-emerald-700'}`}>
+                        <td className={`px-4 py-2.5 text-end font-bold ${p.amount < 0 ? 'text-red-600' : 'text-emerald-700'}`}>
                           {formatCurrency(p.amount)}
                         </td>
                       </tr>

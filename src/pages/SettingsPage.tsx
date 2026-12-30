@@ -1,42 +1,76 @@
-import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
+  Archive,
+  Building2,
   CalendarDays,
+  CheckCircle2,
   DatabaseBackup,
   Download,
+  Edit3,
   History,
   Plus,
   RotateCcw,
   Save,
   Settings as SettingsIcon,
   ShieldCheck,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import { usePortal } from '@/context/PortalContext';
+import { useLanguage } from '@/context/LanguageContext';
 import { Badge } from '@/components/ui/Badge';
+import { Modal } from '@/components/ui/Modal';
+import { getMaktabBadgeMeta } from '@/lib/studentDirectory';
+import { getSessionDeleteGuard } from '@/lib/maktabModel';
 import { getSupabaseClient, isSupabaseConfigured } from '@/lib/supabase';
 import { changeOwnPasswordSupabase } from '@/lib/supabaseService';
-import { downloadFile, formatDate } from '@/lib/utils';
-import type { RankingBasis, TieStrategy } from '@/types/database';
+import { cn, downloadFile, formatCurrency, formatDate } from '@/lib/utils';
+import type { AcademicSession, RankingBasis, TieStrategy } from '@/types/database';
 
 export const SettingsPage: React.FC = () => {
   const {
     db,
     currentSession,
-    scopedSessions,
     isSuperAdmin,
+    assignedMaktabId,
     activeMaktabId,
     activeMaktab,
     updateSettings,
     createSession,
     setCurrentSession,
     updateSession,
+    toggleArchiveSession,
+    deleteSession,
     exportBackupJson,
     restoreBackupJson,
     resetPortalData,
   } = usePortal();
+  const { isRtl, t } = useLanguage();
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const [tab, setTab] = useState<'general' | 'sessions' | 'backup' | 'audit'>('general');
+  const resolveInitialTab = (): 'general' | 'sessions' | 'backup' | 'audit' => {
+    const qTab = searchParams.get('tab');
+    if (qTab === 'sessions' || qTab === 'backup' || qTab === 'audit' || qTab === 'general') {
+      return qTab;
+    }
+    return 'general';
+  };
+  const [tab, setTab] = useState<'general' | 'sessions' | 'backup' | 'audit'>(resolveInitialTab);
+
+  useEffect(() => {
+    const qTab = searchParams.get('tab');
+    if (qTab === 'sessions' || qTab === 'backup' || qTab === 'audit' || qTab === 'general') {
+      setTab(qTab);
+    }
+  }, [searchParams]);
+
+  const switchSettingsTab = (nextTab: 'general' | 'sessions' | 'backup' | 'audit') => {
+    setTab(nextTab);
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', nextTab);
+    setSearchParams(next, { replace: true });
+  };
 
   // General form (synced whenever activeMaktabId / settings / session changes)
   const [orgName, setOrgName] = useState(activeMaktab?.name || db.settings.organizationName);
@@ -63,11 +97,84 @@ export const SettingsPage: React.FC = () => {
     setPassPct(String(currentSession?.passingPercentage ?? 33));
   }, [activeMaktabId, activeMaktab?.name, db.settings.id, currentSession?.id]);
 
-  // New session form
+  // Multi-Maktab Session CRUD filters & modal state (ALL hooks at top level before any conditional UI)
+  const [sessionMaktabFilter, setSessionMaktabFilter] = useState<string>(
+    () => activeMaktabId || (!isSuperAdmin && assignedMaktabId ? assignedMaktabId : 'all')
+  );
+  const [sessionStatusFilter, setSessionStatusFilter] = useState<'active' | 'archived' | 'all'>('active');
+
+  useEffect(() => {
+    if (!isSuperAdmin && assignedMaktabId) {
+      setSessionMaktabFilter(assignedMaktabId);
+    } else if (activeMaktabId) {
+      setSessionMaktabFilter(activeMaktabId);
+    } else {
+      setSessionMaktabFilter('all');
+    }
+  }, [isSuperAdmin, assignedMaktabId, activeMaktabId]);
+
+  const [sessionModalOpen, setSessionModalOpen] = useState(false);
+  const [editingSession, setEditingSession] = useState<AcademicSession | null>(null);
+  const [sessMaktabId, setSessMaktabId] = useState('');
   const [sessName, setSessName] = useState('');
-  const [sessStart, setSessStart] = useState('2027-01-01');
-  const [sessEnd, setSessEnd] = useState('2027-04-30');
-  const [sessFee, setSessFee] = useState('1500');
+  const [sessStart, setSessStart] = useState(`${new Date().getFullYear()}-01-01`);
+  const [sessEnd, setSessEnd] = useState(`${new Date().getFullYear()}-12-31`);
+  const [sessFee, setSessFee] = useState('500');
+  const [sessExamMax, setSessExamMax] = useState('200');
+  const [sessAttMax, setSessAttMax] = useState('100');
+  const [sessPassPct, setSessPassPct] = useState('33');
+  const [sessIsCurrent, setSessIsCurrent] = useState(false);
+  const [sessFormError, setSessFormError] = useState('');
+  const [sessSubmitting, setSessSubmitting] = useState(false);
+
+  const [deleteSessionTarget, setDeleteSessionTarget] = useState<AcademicSession | null>(null);
+  const [deleteSessionError, setDeleteSessionError] = useState('');
+  const [deleteSessionBusy, setDeleteSessionBusy] = useState(false);
+
+  const maktabsList = db.maktabs ?? [];
+  const maktabById = useMemo(() => new Map(maktabsList.map((m) => [m.id, m])), [maktabsList]);
+
+  const visibleSessions = useMemo(() => {
+    const scopeId = !isSuperAdmin && assignedMaktabId ? assignedMaktabId : sessionMaktabFilter;
+    return db.sessions
+      .filter((s) => {
+        if (!isSuperAdmin && assignedMaktabId && s.maktabId !== assignedMaktabId) return false;
+        if (scopeId !== 'all' && s.maktabId !== scopeId) return false;
+        if (sessionStatusFilter === 'archived') return s.status === 'archived';
+        if (sessionStatusFilter === 'active') return s.status !== 'archived';
+        return true;
+      })
+      .sort((a, b) => {
+        if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1;
+        return b.startDate.localeCompare(a.startDate);
+      });
+  }, [db.sessions, isSuperAdmin, assignedMaktabId, sessionMaktabFilter, sessionStatusFilter]);
+
+  const deleteSessionGuard = useMemo(
+    () =>
+      deleteSessionTarget
+        ? getSessionDeleteGuard({
+            session: deleteSessionTarget,
+            students: db.students,
+            attendancePeriods: db.attendancePeriods,
+            attendanceRecords: db.attendanceRecords,
+            subjects: db.subjects,
+            examResults: db.examResults ?? [],
+            feePayments: db.feePayments,
+            feeWaivers: db.feeWaivers,
+          })
+        : null,
+    [
+      deleteSessionTarget,
+      db.students,
+      db.attendancePeriods,
+      db.attendanceRecords,
+      db.subjects,
+      db.examResults,
+      db.feePayments,
+      db.feeWaivers,
+    ]
+  );
 
   // Backup state
   const [restoreMsg, setRestoreMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -140,22 +247,111 @@ export const SettingsPage: React.FC = () => {
     }
   };
 
-  const handleCreateSession = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!sessName.trim()) return;
-    createSession({
-      name: sessName.trim(),
-      startDate: sessStart,
-      endDate: sessEnd,
-      examMaxMarks: 200,
-      attendanceMaxMarks: 100,
-      passingPercentage: 33,
-      defaultAnnualFee: Number(sessFee) || 1500,
-      status: 'active',
-      isCurrent: true,
-      resultsPublished: false,
-    });
+  const openCreateSessionModal = () => {
+    const defaultMktId =
+      (!isSuperAdmin && assignedMaktabId) ||
+      (sessionMaktabFilter !== 'all' ? sessionMaktabFilter : '') ||
+      activeMaktabId ||
+      (maktabsList.length === 1 ? maktabsList[0].id : '');
+    const mktHasActive = Boolean(
+      defaultMktId && db.sessions.some((s) => s.maktabId === defaultMktId && s.isCurrent && s.status !== 'archived')
+    );
+    const yr = new Date().getFullYear();
+    setEditingSession(null);
+    setSessMaktabId(defaultMktId);
     setSessName('');
+    setSessStart(`${yr}-01-01`);
+    setSessEnd(`${yr}-12-31`);
+    setSessFee('500');
+    setSessExamMax('200');
+    setSessAttMax('100');
+    setSessPassPct('33');
+    setSessIsCurrent(!mktHasActive);
+    setSessFormError('');
+    setSessionModalOpen(true);
+  };
+
+  const openEditSessionModal = (session: AcademicSession) => {
+    setEditingSession(session);
+    setSessMaktabId(session.maktabId || activeMaktabId || assignedMaktabId || '');
+    setSessName(session.name);
+    setSessStart(session.startDate);
+    setSessEnd(session.endDate);
+    setSessFee(String(session.defaultAnnualFee ?? 0));
+    setSessExamMax(String(session.examMaxMarks ?? 200));
+    setSessAttMax(String(session.attendanceMaxMarks ?? 100));
+    setSessPassPct(String(session.passingPercentage ?? 33));
+    setSessIsCurrent(session.isCurrent);
+    setSessFormError('');
+    setSessionModalOpen(true);
+  };
+
+  const handleSaveSessionForm = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (sessSubmitting) return;
+    setSessFormError('');
+    const targetMktId = !isSuperAdmin && assignedMaktabId ? assignedMaktabId : sessMaktabId;
+    if (!targetMktId) {
+      setSessFormError('Please select a target Maktab.');
+      return;
+    }
+    const feeVal = Math.max(0, Number(sessFee) || 0);
+    const examMaxVal = Math.max(1, Number(sessExamMax) || 200);
+    const attMaxVal = Math.max(0, Number(sessAttMax) || 100);
+    const passVal = Math.max(0, Math.min(100, Number(sessPassPct) || 33));
+
+    setSessSubmitting(true);
+    if (editingSession) {
+      const res = updateSession(editingSession.id, {
+        maktabId: targetMktId,
+        name: sessName.trim(),
+        startDate: sessStart,
+        endDate: sessEnd,
+        defaultAnnualFee: feeVal,
+        examMaxMarks: examMaxVal,
+        attendanceMaxMarks: attMaxVal,
+        passingPercentage: passVal,
+        isCurrent: sessIsCurrent,
+      });
+      setSessSubmitting(false);
+      if (!res.ok) {
+        setSessFormError(res.error || 'Could not update session.');
+        return;
+      }
+    } else {
+      const res = createSession({
+        maktabId: targetMktId,
+        name: sessName.trim(),
+        startDate: sessStart,
+        endDate: sessEnd,
+        examMaxMarks: examMaxVal,
+        attendanceMaxMarks: attMaxVal,
+        passingPercentage: passVal,
+        defaultAnnualFee: feeVal,
+        status: 'active',
+        isCurrent: sessIsCurrent,
+        resultsPublished: false,
+      });
+      setSessSubmitting(false);
+      if (!res.ok) {
+        setSessFormError(res.error || 'Could not create session.');
+        return;
+      }
+    }
+    setSessionModalOpen(false);
+  };
+
+  const handleConfirmDeleteSession = async () => {
+    if (!deleteSessionTarget || deleteSessionBusy) return;
+    setDeleteSessionError('');
+    setDeleteSessionBusy(true);
+    const res = await deleteSession(deleteSessionTarget.id);
+    setDeleteSessionBusy(false);
+    if (!res.ok) {
+      setDeleteSessionError(res.error || 'Could not delete academic session.');
+      return;
+    }
+    setDeleteSessionTarget(null);
   };
 
   const handleDownloadBackup = () => {
@@ -207,7 +403,7 @@ export const SettingsPage: React.FC = () => {
           return (
             <button
               key={t.id}
-              onClick={() => setTab(t.id as typeof tab)}
+              onClick={() => switchSettingsTab(t.id as typeof tab)}
               className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition ${
                 tab === t.id ? 'bg-navy-800 text-gold-300' : 'bg-white border border-cream-300 text-navy-700 hover:bg-cream-50'
               }`}
@@ -359,53 +555,465 @@ export const SettingsPage: React.FC = () => {
       )}
 
       {tab === 'sessions' && (
-        <div className="space-y-6">
-          <div className="card overflow-hidden">
-            <div className="px-5 py-4 border-b border-cream-200">
-              <h3 className="text-base font-bold text-navy-900">Academic Sessions</h3>
-              <p className="text-xs text-navy-500">Previous session records are never overwritten when creating a new session.</p>
+        <div dir={isRtl ? 'rtl' : 'ltr'} className="space-y-4">
+          {/* Multi-Maktab Session Header & Filter Toolbar */}
+          <div className="card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-extrabold text-[#0F1E36]">{t('sessions.title')}</h3>
+              <p className="text-xs text-navy-500 mt-0.5">{t('sessions.subtitle')}</p>
             </div>
-            <div className="divide-y divide-cream-200">
-              {(activeMaktabId ? scopedSessions : db.sessions).length === 0 ? (
-                <div className="px-5 py-6 text-center text-xs text-navy-500">
-                  No academic sessions configured for this Maktab yet. Create one below.
-                </div>
-              ) : (
-                (activeMaktabId ? scopedSessions : db.sessions).map((s) => (
-                  <div key={s.id} className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <p className="font-bold text-navy-900 flex items-center gap-2">
-                        {s.name}
-                        {s.isCurrent && <Badge variant="green">Active</Badge>}
-                        {s.status === 'archived' && <Badge variant="slate">Archived</Badge>}
-                      </p>
-                      <p className="text-xs text-navy-500">
-                        {formatDate(s.startDate)} → {formatDate(s.endDate)} • Exam Max: {s.examMaxMarks} • Att Max: {s.attendanceMaxMarks}
-                      </p>
-                    </div>
-                    {!s.isCurrent && (
-                      <button onClick={() => setCurrentSession(s.id)} className="btn-secondary py-1.5 text-xs">
-                        Set Active
-                      </button>
-                    )}
-                  </div>
-                ))
-              )}
+            <button
+              type="button"
+              onClick={openCreateSessionModal}
+              className="btn-gold py-2 px-3.5 text-xs shrink-0 self-start sm:self-auto"
+            >
+              <Plus className="h-3.5 w-3.5" /> {t('sessions.addSession')}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {isSuperAdmin ? (
+              <div className="flex items-center gap-1.5 rounded-xl border border-gold-300 bg-white px-3 py-2 text-xs">
+                <Building2 className="h-3.5 w-3.5 text-gold-700 shrink-0" />
+                <select
+                  value={sessionMaktabFilter}
+                  onChange={(e) => setSessionMaktabFilter(e.target.value)}
+                  className="bg-transparent font-bold text-[#0F1E36] focus:outline-none cursor-pointer"
+                  aria-label="Filter Sessions by Maktab"
+                >
+                  <option value="all">{t('app.allMaktabs')}</option>
+                  {maktabsList.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <div className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-900">
+                <Building2 className="h-3.5 w-3.5 text-emerald-700" />
+                <span>{activeMaktab?.name || t('app.assignedMaktab')}</span>
+              </div>
+            )}
+
+            <div className="inline-flex rounded-xl border border-cream-300 bg-white p-1 text-xs">
+              {(
+                [
+                  { id: 'active', label: t('status.activeOnly') },
+                  { id: 'archived', label: t('status.archived') },
+                  { id: 'all', label: t('status.all') },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setSessionStatusFilter(item.id)}
+                  className={cn(
+                    'rounded-lg px-3 py-1 font-bold transition',
+                    sessionStatusFilter === item.id
+                      ? 'bg-[#0F1E36] text-[#C59B27]'
+                      : 'text-navy-600 hover:bg-cream-50'
+                  )}
+                >
+                  {item.label}
+                </button>
+              ))}
             </div>
           </div>
 
-          <form onSubmit={handleCreateSession} className="card p-5 space-y-4">
-            <h3 className="text-base font-bold text-navy-900">Create New Academic Session</h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              <input value={sessName} onChange={(e) => setSessName(e.target.value)} placeholder="e.g. 2027 Term 1" className="input" required />
-              <input type="date" value={sessStart} onChange={(e) => setSessStart(e.target.value)} className="input" required />
-              <input type="date" value={sessEnd} onChange={(e) => setSessEnd(e.target.value)} className="input" required />
-              <input type="number" min="0" value={sessFee} onChange={(e) => setSessFee(e.target.value)} placeholder="Default Fee" className="input" />
+          {visibleSessions.length === 0 ? (
+            <div className="card p-8 text-center space-y-2">
+              <CalendarDays className="h-8 w-8 text-navy-300 mx-auto" />
+              <p className="text-sm font-bold text-navy-900">{t('sessions.emptyTitle')}</p>
+              <p className="text-xs text-navy-500">{t('sessions.emptyDesc')}</p>
             </div>
-            <button type="submit" className="btn-gold">
-              <Plus className="h-4 w-4" /> Create Session (Auto 4 Months)
-            </button>
-          </form>
+          ) : (
+            <>
+              {/* Mobile Cards */}
+              <div className="md:hidden space-y-2.5">
+                {visibleSessions.map((s) => {
+                  const mkt = s.maktabId ? maktabById.get(s.maktabId) : undefined;
+                  const mktMeta = getMaktabBadgeMeta(mkt, activeMaktab?.name || t('app.assignedMaktab'));
+                  return (
+                    <div key={s.id} className="card p-3.5 space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="font-extrabold text-[#0F1E36] truncate">{s.name}</p>
+                          <p className="text-[11px] text-navy-500 ltr-num">
+                            {formatDate(s.startDate)} → {formatDate(s.endDate)}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {s.isCurrent && <Badge variant="green">{t('status.active')}</Badge>}
+                          {s.status === 'archived' && <Badge variant="slate">{t('status.archived')}</Badge>}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        {isSuperAdmin && (
+                          <Badge variant={mktMeta.variant}>
+                            <span className={cn('h-1.5 w-1.5 rounded-full shrink-0', mktMeta.dotClass)} />
+                            <span>{mktMeta.shortLabel}</span>
+                          </Badge>
+                        )}
+                        <span className="text-navy-600 ltr-num">
+                          Exam {s.examMaxMarks} • Att {s.attendanceMaxMarks} • Fee {formatCurrency(s.defaultAnnualFee)}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-cream-200">
+                        {!s.isCurrent && s.status !== 'archived' && (
+                          <button
+                            type="button"
+                            onClick={() => setCurrentSession(s.id)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
+                          >
+                            <CheckCircle2 className="h-3 w-3" /> {t('sessions.setActive')}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openEditSessionModal(s)}
+                          className="btn-secondary py-1 px-2.5 text-[11px]"
+                        >
+                          <Edit3 className="h-3 w-3" /> {t('common.edit')}
+                        </button>
+                        {!s.isCurrent && (
+                          <button
+                            type="button"
+                            onClick={() => toggleArchiveSession(s.id)}
+                            className="btn-secondary py-1 px-2.5 text-[11px]"
+                          >
+                            {s.status === 'archived' ? (
+                              <>
+                                <RotateCcw className="h-3 w-3" /> {t('sessions.restoreSession')}
+                              </>
+                            ) : (
+                              <>
+                                <Archive className="h-3 w-3" /> {t('sessions.archiveSession')}
+                              </>
+                            )}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeleteSessionError('');
+                            setDeleteSessionTarget(s);
+                          }}
+                          className="ms-auto rounded-lg border border-red-200 bg-red-50 p-1.5 text-red-600 hover:bg-red-100"
+                          title={t('sessions.deleteSession')}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden md:block card overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead className="bg-[#0F1E36] text-start text-xs font-semibold uppercase tracking-wider text-cream-100">
+                      <tr>
+                        {isSuperAdmin && <th className="px-4 py-3 text-start">{t('dir.colMaktab')}</th>}
+                        <th className="px-4 py-3 text-start">{t('sessions.name')}</th>
+                        <th className="px-4 py-3 text-start">{t('sessions.colDates')}</th>
+                        <th className="px-4 py-3 text-start">{t('sessions.colMaxMarks')}</th>
+                        <th className="px-4 py-3 text-center">{t('dir.colStatus')}</th>
+                        <th className="px-4 py-3 text-end">{t('super.colActions')}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-cream-200">
+                      {visibleSessions.map((s) => {
+                        const mkt = s.maktabId ? maktabById.get(s.maktabId) : undefined;
+                        const mktMeta = getMaktabBadgeMeta(mkt, activeMaktab?.name || t('app.assignedMaktab'));
+                        return (
+                          <tr key={s.id} className="hover:bg-[#FAF8F3]">
+                            {isSuperAdmin && (
+                              <td className="px-4 py-3 whitespace-nowrap" title={mktMeta.label}>
+                                <Badge variant={mktMeta.variant}>
+                                  <span className={cn('h-1.5 w-1.5 rounded-full shrink-0', mktMeta.dotClass)} />
+                                  <span>{mktMeta.shortLabel}</span>
+                                </Badge>
+                              </td>
+                            )}
+                            <td className="px-4 py-3 font-extrabold text-[#0F1E36]">{s.name}</td>
+                            <td className="px-4 py-3 text-xs text-navy-600 whitespace-nowrap ltr-num">
+                              {formatDate(s.startDate)} → {formatDate(s.endDate)}
+                            </td>
+                            <td className="px-4 py-3 text-xs text-navy-700 whitespace-nowrap ltr-num">
+                              Exam {s.examMaxMarks} • Att {s.attendanceMaxMarks} • Pass {s.passingPercentage}% •{' '}
+                              <span className="font-bold text-navy-900">{formatCurrency(s.defaultAnnualFee)}</span>
+                            </td>
+                            <td className="px-4 py-3 text-center whitespace-nowrap">
+                              {s.isCurrent ? (
+                                <Badge variant="green">{t('status.active')}</Badge>
+                              ) : s.status === 'archived' ? (
+                                <Badge variant="slate">{t('status.archived')}</Badge>
+                              ) : (
+                                <Badge variant="gold">Inactive</Badge>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-end whitespace-nowrap">
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                {!s.isCurrent && s.status !== 'archived' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setCurrentSession(s.id)}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                                  >
+                                    <CheckCircle2 className="h-3.5 w-3.5" /> {t('sessions.setActive')}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => openEditSessionModal(s)}
+                                  className="rounded-lg border border-cream-300 bg-white px-2.5 py-1.5 text-xs font-bold text-navy-700 hover:bg-cream-100"
+                                  title={t('common.edit')}
+                                >
+                                  <Edit3 className="h-3.5 w-3.5 inline me-1" />
+                                  {t('common.edit')}
+                                </button>
+                                {!s.isCurrent && (
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleArchiveSession(s.id)}
+                                    className="rounded-lg border border-cream-300 bg-white px-2.5 py-1.5 text-xs font-bold text-navy-700 hover:bg-cream-100"
+                                  >
+                                    {s.status === 'archived' ? t('sessions.restoreSession') : t('sessions.archiveSession')}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDeleteSessionError('');
+                                    setDeleteSessionTarget(s);
+                                  }}
+                                  className="rounded-lg border border-red-200 bg-red-50 p-1.5 text-red-600 hover:bg-red-100"
+                                  title={t('sessions.deleteSession')}
+                                  aria-label={`${t('sessions.deleteSession')}: ${s.name}`}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* Create / Edit Academic Session Modal */}
+          <Modal
+            open={sessionModalOpen}
+            onClose={() => setSessionModalOpen(false)}
+            title={editingSession ? t('sessions.editSession') : t('sessions.addSession')}
+            subtitle={t('sessions.subtitle')}
+            size="md"
+          >
+            <form onSubmit={handleSaveSessionForm} className="space-y-4">
+              {sessFormError && (
+                <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700">
+                  {sessFormError}
+                </div>
+              )}
+
+              <div>
+                <label className="label">{t('dir.colMaktab')} *</label>
+                {isSuperAdmin ? (
+                  <select
+                    value={sessMaktabId}
+                    onChange={(e) => {
+                      const nextMkt = e.target.value;
+                      setSessMaktabId(nextMkt);
+                      if (!editingSession && nextMkt) {
+                        const hasActive = db.sessions.some(
+                          (s) => s.maktabId === nextMkt && s.isCurrent && s.status !== 'archived'
+                        );
+                        setSessIsCurrent(!hasActive);
+                      }
+                    }}
+                    className="input"
+                    disabled={Boolean(editingSession)}
+                    required
+                  >
+                    <option value="">Select target Maktab…</option>
+                    {maktabsList.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    value={activeMaktab?.name || t('app.assignedMaktab')}
+                    className="input bg-cream-100 text-navy-700"
+                    disabled
+                  />
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="label">{t('sessions.name')} *</label>
+                  <input
+                    value={sessName}
+                    onChange={(e) => setSessName(e.target.value)}
+                    placeholder="e.g. 2027-2028"
+                    className="input"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="label">{t('sessions.startDate')} *</label>
+                  <input
+                    type="date"
+                    value={sessStart}
+                    onChange={(e) => setSessStart(e.target.value)}
+                    className="input ltr-num"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="label">{t('sessions.endDate')} *</label>
+                  <input
+                    type="date"
+                    value={sessEnd}
+                    onChange={(e) => setSessEnd(e.target.value)}
+                    className="input ltr-num"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="label">{t('sessions.defaultFee')}</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={sessFee}
+                    onChange={(e) => setSessFee(e.target.value)}
+                    className="input ltr-num"
+                  />
+                </div>
+                <div>
+                  <label className="label">{t('sessions.passingPct')}</label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    value={sessPassPct}
+                    onChange={(e) => setSessPassPct(e.target.value)}
+                    className="input ltr-num"
+                  />
+                </div>
+                <div>
+                  <label className="label">{t('sessions.examMaxMarks')}</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={sessExamMax}
+                    onChange={(e) => setSessExamMax(e.target.value)}
+                    className="input ltr-num"
+                  />
+                </div>
+                <div>
+                  <label className="label">{t('sessions.attMaxMarks')}</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={sessAttMax}
+                    onChange={(e) => setSessAttMax(e.target.value)}
+                    className="input ltr-num"
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 rounded-xl border border-cream-200 bg-cream-50 px-3.5 py-2.5 text-xs font-bold text-navy-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={sessIsCurrent}
+                  onChange={(e) => setSessIsCurrent(e.target.checked)}
+                />
+                <span>{t('sessions.setAsActive')}</span>
+              </label>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setSessionModalOpen(false)} className="btn-secondary">
+                  {t('common.cancel')}
+                </button>
+                <button type="submit" disabled={sessSubmitting} className="btn-gold">
+                  {sessSubmitting ? 'Saving…' : t('common.save')}
+                </button>
+              </div>
+            </form>
+          </Modal>
+
+          {/* Delete Session Confirmation Modal */}
+          <Modal
+            open={Boolean(deleteSessionTarget)}
+            onClose={() => setDeleteSessionTarget(null)}
+            title={t('sessions.deleteSession')}
+            subtitle={deleteSessionTarget?.name}
+            size="sm"
+          >
+            {deleteSessionTarget && deleteSessionGuard && (
+              <div className="space-y-4">
+                {deleteSessionError && (
+                  <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700">
+                    {deleteSessionError}
+                  </div>
+                )}
+
+                {deleteSessionGuard.canDelete ? (
+                  <p className="text-xs text-navy-700 leading-relaxed">
+                    Delete <strong>{deleteSessionTarget.name}</strong> permanently? This session has 0 linked students, exams, or fee records.
+                  </p>
+                ) : (
+                  <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 space-y-2">
+                    <p className="font-bold">{deleteSessionGuard.reason}</p>
+                    <p className="text-[11px] text-amber-800">
+                      Students: {deleteSessionGuard.studentCount} • Exams: {deleteSessionGuard.examResultCount} • Payments: {deleteSessionGuard.paymentCount} • Attendance: {deleteSessionGuard.periodCount + deleteSessionGuard.attendanceCount}
+                    </p>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setDeleteSessionTarget(null)}
+                    className="btn-secondary text-xs"
+                  >
+                    {t('common.cancel')}
+                  </button>
+                  {!deleteSessionTarget.isCurrent && deleteSessionTarget.status !== 'archived' && !deleteSessionGuard.canDelete && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = toggleArchiveSession(deleteSessionTarget.id);
+                        if (res.ok) setDeleteSessionTarget(null);
+                        else setDeleteSessionError(res.error || 'Could not archive session.');
+                      }}
+                      className="btn-primary text-xs"
+                    >
+                      <Archive className="h-3.5 w-3.5" /> {t('sessions.archiveSession')}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={!deleteSessionGuard.canDelete || deleteSessionBusy}
+                    onClick={handleConfirmDeleteSession}
+                    className="btn-danger text-xs disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> {deleteSessionBusy ? 'Deleting…' : t('sessions.deleteSession')}
+                  </button>
+                </div>
+              </div>
+            )}
+          </Modal>
         </div>
       )}
 

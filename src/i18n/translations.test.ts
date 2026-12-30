@@ -123,6 +123,21 @@ describe('Bilingual i18n & RTL Urdu support', () => {
       'restore.conflictNotice',
       'restore.restoreAsRollBtn',
       'class.deleteNotEnabledError',
+      'fee.manual',
+      'fee.auto',
+      'fee.monthlyBase',
+      'fee.autoCollect',
+      'fee.savePlan',
+      'fee.previewAfterSave',
+      'sessions.title',
+      'sessions.manageSessions',
+      'sessions.addSession',
+      'sessions.editSession',
+      'sessions.deleteSession',
+      'sessions.archiveSession',
+      'sessions.restoreSession',
+      'sessions.setActive',
+      'sessions.setAsActive',
     ];
     for (const k of requiredKeys) {
       expect(getTranslation('en', k).trim().length).toBeGreaterThan(0);

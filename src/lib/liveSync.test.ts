@@ -428,4 +428,135 @@ describe('liveSync Coordinator (Mocked Supabase)', () => {
     expect(res.ok).toBe(true);
     expect(callOrder.slice(0, 2)).toEqual(['rpc:reassign_class_dependencies', 'delete:classes']);
   });
+
+  it('saves student fee plan via saveStudentFeePlan RPC, reloads live fee state, and refreshes merit rankings', async () => {
+    const maktabUuid = '550e8400-e29b-41d4-a716-446655440000';
+    const sessionUuid = '660e8400-e29b-41d4-a716-446655440000';
+    const studentUuid = '770e8400-e29b-41d4-a716-446655440000';
+
+    const rpc = vi.fn(async () => ({
+      data: { ok: true, autoResult: { payments_posted: 1, amount_posted: 500, skipped_existing: 0 } },
+      error: null,
+    }));
+    const from = vi.fn((table: string) => {
+      if (table === 'fee_accounts') {
+        return {
+          select: vi.fn(() => ({
+            eq: vi.fn(async () => ({
+              data: [
+                {
+                  id: 'fa-live',
+                  session_id: sessionUuid,
+                  student_id: studentUuid,
+                  total_applicable_fee: 500,
+                  created_at: '2026-12-01T00:00:00Z',
+                  updated_at: '2026-12-29T00:00:00Z',
+                },
+              ],
+              error: null,
+            })),
+          })),
+        };
+      }
+      if (table === 'fee_payments') {
+        return {
+          select: vi.fn(() => ({
+            eq: vi.fn(() => ({
+              order: vi.fn(async () => ({
+                data: [
+                  {
+                    id: 'fp-auto-1',
+                    fee_account_id: 'fa-live',
+                    session_id: sessionUuid,
+                    student_id: studentUuid,
+                    receipt_number: 'AUTO-202612-ASWJ-0001',
+                    amount: 500,
+                    payment_date: '2026-12-01',
+                    payment_method: 'other',
+                    entry_type: 'payment',
+                    entry_source: 'auto_deduct',
+                    fee_month: '2026-12',
+                    covered_from_date: '2026-12-01',
+                    covered_till_date: '2026-12-31',
+                    created_at: '2026-12-01T00:00:00Z',
+                  },
+                ],
+                error: null,
+              })),
+            })),
+          })),
+        };
+      }
+      return {
+        select: vi.fn(() => ({
+          eq: vi.fn(async () => ({ data: [], error: null })),
+        })),
+      };
+    });
+
+    const client = { rpc, from } as unknown as SupabaseClient;
+    const res = await liveSync.saveStudentFeePlan(
+      {
+        studentId: studentUuid,
+        maktabId: maktabUuid,
+        sessionId: sessionUuid,
+        isActiveStudent: true,
+        feePaymentMode: 'auto',
+        monthlyFeeAmount: 500,
+        applicableFeeTotal: 500,
+        autoStartMonth: '2026-12',
+        autoDeductDay: 1,
+        legacyArrearsAmount: 0,
+      },
+      client
+    );
+
+    expect(res.ok).toBe(true);
+    expect(res.data?.autoResult?.payments_posted).toBe(1);
+    expect(res.data?.feeAccounts[0].totalApplicableFee).toBe(500);
+    expect(res.data?.feePayments[0].entrySource).toBe('auto_deduct');
+    expect(res.data?.feePayments[0].feeMonth).toBe('2026-12');
+    expect(rpc).toHaveBeenCalledWith('save_student_fee_plan', expect.objectContaining({
+      p_student_id: studentUuid,
+      p_fee_payment_mode: 'auto',
+      p_monthly_fee_amount: 500,
+      p_applicable_fee_total: 500,
+    }));
+  });
+
+  it('activates and deletes academic sessions safely via liveSync RPC and 0-row delete protection', async () => {
+    const maktabUuid = '550e8400-e29b-41d4-a716-446655440000';
+    const sessionUuid = '660e8400-e29b-41d4-a716-446655440000';
+
+    const rpc = vi.fn(async () => ({ data: { ok: true }, error: null }));
+    const from = vi.fn((table: string) => {
+      if (table === 'v_class_merit_rankings') {
+        return { select: vi.fn(() => ({ eq: vi.fn(async () => ({ data: [], error: null })) })) };
+      }
+      if (table === 'audit_logs') {
+        return { insert: vi.fn(async () => ({ error: null })) };
+      }
+      return {
+        delete: vi.fn(() => ({
+          eq: vi.fn(() => ({
+            eq: vi.fn(() => ({
+              select: vi.fn(async () => ({ data: [], error: null })),
+            })),
+          })),
+        })),
+      };
+    });
+
+    const client = { rpc, from } as unknown as SupabaseClient;
+    const actRes = await liveSync.setActiveSession(sessionUuid, client, maktabUuid);
+    expect(actRes.ok).toBe(true);
+    expect(rpc).toHaveBeenCalledWith('set_active_academic_session', {
+      p_maktab_id: maktabUuid,
+      p_session_id: sessionUuid,
+    });
+
+    const delFail = await liveSync.deleteSession({ id: sessionUuid, name: '2026' }, client, maktabUuid);
+    expect(delFail.ok).toBe(false);
+    expect(delFail.error).toContain('0 rows affected');
+  });
 });

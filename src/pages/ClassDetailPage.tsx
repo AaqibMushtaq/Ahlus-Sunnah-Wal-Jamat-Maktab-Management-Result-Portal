@@ -152,7 +152,7 @@ export const ClassDetailPage: React.FC = () => {
                     <th className="px-4 py-3">Student</th>
                     <th className="px-4 py-3">Father's Name</th>
                     <th className="px-4 py-3 text-center">Fee Status</th>
-                    <th className="px-4 py-3 text-right">Profile</th>
+                    <th className="px-4 py-3 text-end">Profile</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-cream-200">
@@ -162,7 +162,7 @@ export const ClassDetailPage: React.FC = () => {
                       <td className="px-4 py-3 font-bold text-navy-900">{r.student.fullName}</td>
                       <td className="px-4 py-3 text-navy-600">{r.student.fatherName}</td>
                       <td className="px-4 py-3 text-center"><FeeStatusBadge status={r.fee.status} /></td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-4 py-3 text-end">
                         <Link to={`/students/${r.student.id}`} className="text-xs font-bold text-navy-700 hover:text-gold-600">
                           Open Profile →
                         </Link>

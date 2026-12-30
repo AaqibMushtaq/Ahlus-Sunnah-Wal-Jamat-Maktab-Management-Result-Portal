@@ -361,7 +361,7 @@ export const AppLayout: React.FC = () => {
                   <select
                     value={activeSessionId || currentSession?.id || ''}
                     onChange={(e) => setActiveSessionId(e.target.value)}
-                    className="bg-transparent text-xs font-bold text-[#0F1E36] focus:outline-none cursor-pointer max-w-[200px] ltr-num"
+                    className="bg-transparent text-xs font-bold text-[#0F1E36] focus:outline-none cursor-pointer max-w-[180px] ltr-num"
                     aria-label="Select Academic Session"
                   >
                     {scopedSessions.map((s) => {
@@ -373,6 +373,13 @@ export const AppLayout: React.FC = () => {
                       );
                     })}
                   </select>
+                  <Link
+                    to="/settings?tab=sessions"
+                    className="inline-flex items-center gap-0.5 rounded-md border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] font-bold text-[#0F1E36] hover:border-[#C59B27] hover:bg-gold-50 whitespace-nowrap"
+                    title={t('sessions.manageSessions')}
+                  >
+                    + {t('sessions.manageSessions')}
+                  </Link>
                 </div>
               )
             )}

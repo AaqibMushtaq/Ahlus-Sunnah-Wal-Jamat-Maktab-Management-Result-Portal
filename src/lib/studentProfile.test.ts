@@ -10,14 +10,17 @@ import {
   findActiveRollConflict,
   getHistoryEntryExams,
   getLatestStudentTransferEntry,
+  getSessionDeleteGuard,
   getStudentDeleteGuard,
   inferTransferTypeForTargetClass,
   isStudentTaggedTransferred,
+  resolveEffectiveStudentApplicableFee,
   resolveRestoreRollNumber,
   resolveScopedResultRowBadge,
   resolveTransferRollSuggestion,
   suggestNextClassForTransfer,
   suggestNextRollNumber,
+  validateAcademicSessionInput,
 } from './maktabModel';
 import type { ComputedStudentResult, MaktabClass, SavedExamResultRecord, Student } from '@/types/database';
 
@@ -699,5 +702,150 @@ describe('Class Transfer Workflow, Historical Marks Preservation & Linked Delete
     expect(conflictedRestore.resolvedRollNumber).toBe('2');
     expect(conflictedRestore.conflictHolderName).toBe('Amaan Tariq');
     expect(archivedStudent.studentCode).toBe('ASWJ-2026-7777');
+  });
+
+  it('validates multi-Maktab Academic Sessions & delete guards cleanly', () => {
+    const db = createInitialDatabase();
+    const mktA = '550e8400-e29b-41d4-a716-446655440001';
+    const mktB = '550e8400-e29b-41d4-a716-446655440002';
+    const sessA = { ...db.sessions[0], id: 'sess-a', maktabId: mktA, name: '2026-2027', isCurrent: true };
+
+    // 1. Blocks duplicate name within SAME Maktab (case-insensitive)
+    const dupSameMkt = validateAcademicSessionInput({
+      maktabId: mktA,
+      name: ' 2026-2027 ',
+      startDate: '2026-01-01',
+      endDate: '2026-12-31',
+      existingSessions: [sessA],
+      isSupabaseConfigured: true,
+    });
+    expect(dupSameMkt.ok).toBe(false);
+
+    // 2. Allows same name in DIFFERENT Maktab
+    const sameNameOtherMkt = validateAcademicSessionInput({
+      maktabId: mktB,
+      name: '2026-2027',
+      startDate: '2026-01-01',
+      endDate: '2026-12-31',
+      existingSessions: [sessA],
+      isSupabaseConfigured: true,
+    });
+    expect(sameNameOtherMkt.ok).toBe(true);
+
+    // 3. Blocks invalid date order & non-UUID in Live Mode
+    expect(
+      validateAcademicSessionInput({
+        maktabId: mktA,
+        name: '2027',
+        startDate: '2027-06-01',
+        endDate: '2027-01-01',
+        existingSessions: [],
+        isSupabaseConfigured: false,
+      }).ok
+    ).toBe(false);
+    expect(
+      validateAcademicSessionInput({
+        maktabId: 'maktab-slug-not-uuid',
+        name: '2027',
+        startDate: '2027-01-01',
+        endDate: '2027-12-31',
+        existingSessions: [],
+        isSupabaseConfigured: true,
+      }).ok
+    ).toBe(false);
+
+    // 4. Delete guard blocks active session & linked sessions, allows empty inactive session
+    const activeGuard = getSessionDeleteGuard({
+      session: sessA,
+      students: [],
+      attendancePeriods: [],
+      attendanceRecords: [],
+      subjects: [],
+      examResults: [],
+      feePayments: [],
+      feeWaivers: [],
+    });
+    expect(activeGuard.canDelete).toBe(false);
+    expect(activeGuard.reason).toContain('Active session');
+
+    const linkedGuard = getSessionDeleteGuard({
+      session: { ...sessA, isCurrent: false },
+      students: [{ ...db.students[0], id: 'st-1', sessionId: 'sess-a' } as Student],
+      attendancePeriods: [],
+      attendanceRecords: [],
+      subjects: [],
+      examResults: [],
+      feePayments: [],
+      feeWaivers: [],
+    });
+    expect(linkedGuard.canDelete).toBe(false);
+    expect(linkedGuard.reason).toContain('1 student');
+
+    const emptyGuard = getSessionDeleteGuard({
+      session: { ...sessA, isCurrent: false },
+      students: [],
+      attendancePeriods: [],
+      attendanceRecords: [],
+      subjects: [],
+      examResults: [],
+      feePayments: [],
+      feeWaivers: [],
+    });
+    expect(emptyGuard.canDelete).toBe(true);
+  });
+
+  it('resolves canonical applicable fee for monthly overrides, ranges, and auto mode', () => {
+    expect(
+      resolveEffectiveStudentApplicableFee({
+        feePaymentMode: 'monthly',
+        monthlyFeeAmount: 500,
+        existingApplicableFee: 200,
+        classDefaultFee: 200,
+      })
+    ).toBe(500);
+
+    expect(
+      resolveEffectiveStudentApplicableFee({
+        feePaymentMode: 'monthly',
+        monthlyFeeAmount: 200,
+        feePendingFromDate: '2024-03-01',
+        feePendingTillDate: '2026-12-24',
+        existingApplicableFee: 200,
+      })
+    ).toBe(6800);
+
+    expect(
+      resolveEffectiveStudentApplicableFee({
+        feePaymentMode: 'auto',
+        monthlyFeeAmount: 500,
+        feePendingFromDate: '2024-03-01',
+        feePendingTillDate: '2026-12-24',
+        existingApplicableFee: 200,
+      })
+    ).toBe(500);
+  });
+
+  it('removes all student avatars/photo UI controls from UI pages while keeping admin header initials', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const read = (rel: string) => fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+
+    for (const file of [
+      'src/pages/StudentsPage.tsx',
+      'src/pages/StudentProfilePage.tsx',
+      'src/pages/StudentResultPage.tsx',
+      'src/lib/pdfExport.ts',
+    ]) {
+      const code = read(file);
+      expect(code).not.toContain('getStudentInitials');
+      expect(code).not.toContain('photoDataUrl');
+      expect(code).not.toContain('<Camera');
+    }
+
+    const settingsCode = read('src/pages/SettingsPage.tsx');
+    expect(settingsCode).not.toContain('Auto 4 Months');
+
+    const appLayoutCode = read('src/components/layout/AppLayout.tsx');
+    expect(appLayoutCode).toContain('presentation.accountInitials');
   });
 });

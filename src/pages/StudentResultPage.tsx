@@ -10,7 +10,7 @@ import {
   formatExamBasisLabel,
   resolveScopedResultRowBadge,
 } from '@/lib/maktabModel';
-import { getFeeDotMeta, getStudentInitials, resolveStudentMaktab } from '@/lib/studentDirectory';
+import { getFeeDotMeta, resolveStudentMaktab } from '@/lib/studentDirectory';
 import { UMBRELLA_NAME } from '@/lib/seedData';
 import { cn, formatDate, formatNumber, ordinalSuffix } from '@/lib/utils';
 
@@ -335,23 +335,9 @@ export const StudentResultPage: React.FC = () => {
         </div>
 
         <div className="p-4 sm:p-6 space-y-5">
-          {/* Compact Student Identity Card */}
-          <div className="flex flex-col sm:flex-row gap-4 sm:gap-5 rounded-xl border border-cream-300 bg-[#FAF8F3] p-4">
-            <div className="h-24 w-20 sm:h-28 sm:w-24 shrink-0 rounded-xl border-2 border-[#C59B27]/70 bg-white overflow-hidden flex items-center justify-center mx-auto sm:mx-0">
-              {student.photoDataUrl ? (
-                <img
-                  src={student.photoDataUrl}
-                  alt={student.fullName}
-                  className="h-full w-full object-contain"
-                />
-              ) : (
-                <span className="text-xl font-extrabold text-navy-400 ltr-num">
-                  {getStudentInitials(student.fullName)}
-                </span>
-              )}
-            </div>
-
-            <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-xs sm:text-sm">
+          {/* Compact Full-Width Student Identity Card (4-Column Grid, No Avatar Box) */}
+          <div className="rounded-xl border border-cream-300 bg-[#FAF8F3] p-4 text-start">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-5 gap-y-2.5 text-xs sm:text-sm">
               <div>
                 <span className="text-[11px] font-semibold uppercase text-navy-400 block">{t('result.studentName')}</span>
                 <span className="font-extrabold text-[#0F1E36] text-sm sm:text-base">{student.fullName}</span>
@@ -370,14 +356,14 @@ export const StudentResultPage: React.FC = () => {
                   #{student.rollNumber} • <span className="font-mono text-xs">{student.studentCode}</span>
                 </span>
               </div>
-              <div className={savedExam?.deeniyaatSyllabusCovered ? '' : 'sm:col-span-2'}>
+              <div className={savedExam?.deeniyaatSyllabusCovered ? 'sm:col-span-2' : 'sm:col-span-2 lg:col-span-4'}>
                 <span className="text-[11px] font-semibold uppercase text-navy-400 block">{t('result.quranMemorised')}</span>
                 <span className="font-semibold text-navy-800">
                   {savedExam?.quranSyllabusCovered || student.quranProgress || '—'}
                 </span>
               </div>
               {savedExam?.deeniyaatSyllabusCovered && (
-                <div>
+                <div className="sm:col-span-2">
                   <span className="text-[11px] font-semibold uppercase text-navy-400 block">{t('exam.deeniyaatSyllabus')}</span>
                   <span className="font-semibold text-navy-800">{savedExam.deeniyaatSyllabusCovered}</span>
                 </div>

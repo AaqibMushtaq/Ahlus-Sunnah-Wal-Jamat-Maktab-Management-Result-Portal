@@ -14,12 +14,16 @@ export { isActiveRosterStudent, isArchivedStudent, isSuspendedStudent };
 import type {
   AcademicSession,
   ApplicationSettings,
+  AttendanceRecord,
   ComputedStudentResult,
+  FeePayment,
+  FeeWaiver,
   MaktabClass,
   PeriodAttendanceBreakdown,
   SavedExamResultRecord,
   Student,
   StudentClassHistory,
+  Subject,
   SubjectMarkBreakdown,
   TransferType,
 } from '@/types/database';
@@ -1731,4 +1735,211 @@ export function resolveScopedResultRowBadge(params: {
   return pct >= passingPercentage
     ? { showBadge: true, tone: 'green', statusKey: 'passed' }
     : { showBadge: true, tone: 'red', statusKey: 'failed' };
+}
+
+/**
+ * Resolves the canonical applicable fee total for a student in a session:
+ * 1) Monthly mode with valid From->Till date range -> months * monthlyFee
+ * 2) Explicit monthlyFeeAmount saved on the student
+ * 3) Fee account applicable total or class/session fallback
+ */
+export function resolveEffectiveStudentApplicableFee(params: {
+  feePaymentMode?: 'monthly' | 'auto';
+  monthlyFeeAmount?: number | null;
+  feePendingFromDate?: string | null;
+  feePendingTillDate?: string | null;
+  existingApplicableFee?: number | null;
+  classDefaultFee?: number | null;
+  sessionDefaultFee?: number | null;
+}): number {
+  const monthlyRate =
+    params.monthlyFeeAmount !== null &&
+    params.monthlyFeeAmount !== undefined &&
+    Number.isFinite(params.monthlyFeeAmount) &&
+    params.monthlyFeeAmount >= 0
+      ? params.monthlyFeeAmount
+      : params.existingApplicableFee ?? params.classDefaultFee ?? params.sessionDefaultFee ?? 0;
+
+  if (
+    params.feePaymentMode !== 'auto' &&
+    params.feePendingFromDate &&
+    params.feePendingTillDate &&
+    params.feePendingTillDate >= params.feePendingFromDate
+  ) {
+    const [fy, fm] = params.feePendingFromDate.slice(0, 7).split('-').map(Number);
+    const [ty, tm] = params.feePendingTillDate.slice(0, 7).split('-').map(Number);
+    if (Number.isFinite(fy) && Number.isFinite(fm) && Number.isFinite(ty) && Number.isFinite(tm)) {
+      const months = Math.max(0, (ty - fy) * 12 + (tm - fm) + 1);
+      if (months > 0) {
+        return Math.round(months * monthlyRate * 100) / 100;
+      }
+    }
+  }
+
+  return Math.max(0, Math.round(monthlyRate * 100) / 100);
+}
+
+export interface SessionValidationResult {
+  ok: boolean;
+  cleanName: string;
+  error?: string;
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/**
+ * Validates Academic Session create/update inputs scoped strictly per Maktab:
+ * - Blocks empty name or invalid dates (`endDate < startDate`)
+ * - Blocks missing/non-UUID maktabId in Supabase Live Mode
+ * - Blocks duplicate session names within the SAME Maktab (case-insensitive),
+ *   while allowing the same session name across separate Maktabs.
+ */
+export function validateAcademicSessionInput(params: {
+  id?: string;
+  maktabId: string | null | undefined;
+  name: string;
+  startDate: string;
+  endDate: string;
+  existingSessions: readonly AcademicSession[];
+  isSupabaseConfigured: boolean;
+}): SessionValidationResult {
+  const cleanName = params.name.trim();
+  const cleanMaktabId = params.maktabId?.trim() || null;
+
+  if (!cleanMaktabId) {
+    return {
+      ok: false,
+      cleanName,
+      error: 'Please select a Maktab for this academic session.',
+    };
+  }
+  if (params.isSupabaseConfigured && !UUID_PATTERN.test(cleanMaktabId)) {
+    return {
+      ok: false,
+      cleanName,
+      error: 'A valid Maktab UUID is required before saving an academic session.',
+    };
+  }
+  if (!cleanName) {
+    return { ok: false, cleanName, error: 'Session name is required.' };
+  }
+  if (!params.startDate || !params.endDate) {
+    return { ok: false, cleanName, error: 'Start date and end date are required.' };
+  }
+  if (params.endDate < params.startDate) {
+    return { ok: false, cleanName, error: 'End date must be on or after start date.' };
+  }
+
+  const lower = cleanName.toLowerCase();
+  const dup = params.existingSessions.find(
+    (s) =>
+      s.id !== params.id &&
+      (s.maktabId ?? null) === cleanMaktabId &&
+      s.name.trim().toLowerCase() === lower
+  );
+  if (dup) {
+    return {
+      ok: false,
+      cleanName,
+      error: `Session "${cleanName}" already exists in this Maktab.`,
+    };
+  }
+
+  return { ok: true, cleanName };
+}
+
+export interface SessionDeleteGuardResult {
+  canDelete: boolean;
+  totalLinked: number;
+  studentCount: number;
+  examResultCount: number;
+  paymentCount: number;
+  attendanceCount: number;
+  periodCount: number;
+  subjectCount: number;
+  waiverCount: number;
+  reason: string | null;
+}
+
+/**
+ * Guards against deleting an active session or any session with linked student/exam/fee records.
+ */
+export function getSessionDeleteGuard(params: {
+  session: AcademicSession;
+  students: readonly Student[];
+  attendancePeriods: readonly { sessionId: string }[];
+  attendanceRecords: readonly AttendanceRecord[];
+  subjects: readonly Subject[];
+  examResults: readonly SavedExamResultRecord[];
+  feePayments: readonly FeePayment[];
+  feeWaivers: readonly FeeWaiver[];
+}): SessionDeleteGuardResult {
+  const sid = params.session.id;
+  const studentCount = params.students.filter((s) => s.sessionId === sid).length;
+  const periodCount = params.attendancePeriods.filter((p) => p.sessionId === sid).length;
+  const attendanceCount = params.attendanceRecords.filter((r) => r.sessionId === sid).length;
+  const subjectCount = params.subjects.filter((s) => s.sessionId === sid).length;
+  const examResultCount = params.examResults.filter((er) => er.sessionId === sid).length;
+  const paymentCount = params.feePayments.filter((p) => p.sessionId === sid).length;
+  const waiverCount = params.feeWaivers.filter((w) => w.sessionId === sid).length;
+
+  const totalLinked =
+    studentCount +
+    periodCount +
+    attendanceCount +
+    subjectCount +
+    examResultCount +
+    paymentCount +
+    waiverCount;
+
+  if (params.session.isCurrent) {
+    return {
+      canDelete: false,
+      totalLinked,
+      studentCount,
+      examResultCount,
+      paymentCount,
+      attendanceCount,
+      periodCount,
+      subjectCount,
+      waiverCount,
+      reason: 'Active session cannot be deleted. Set another session as active first.',
+    };
+  }
+
+  if (totalLinked > 0) {
+    const parts: string[] = [];
+    if (studentCount > 0) parts.push(`${studentCount} student${studentCount === 1 ? '' : 's'}`);
+    if (examResultCount > 0) parts.push(`${examResultCount} exam result${examResultCount === 1 ? '' : 's'}`);
+    if (paymentCount > 0) parts.push(`${paymentCount} fee payment${paymentCount === 1 ? '' : 's'}`);
+    if (periodCount + attendanceCount > 0) parts.push(`${periodCount + attendanceCount} attendance record(s)`);
+    if (subjectCount > 0) parts.push(`${subjectCount} subject${subjectCount === 1 ? '' : 's'}`);
+    if (waiverCount > 0) parts.push(`${waiverCount} fee waiver${waiverCount === 1 ? '' : 's'}`);
+
+    return {
+      canDelete: false,
+      totalLinked,
+      studentCount,
+      examResultCount,
+      paymentCount,
+      attendanceCount,
+      periodCount,
+      subjectCount,
+      waiverCount,
+      reason: `Cannot delete session with linked records (${parts.join(' • ')}). Archive this session instead.`,
+    };
+  }
+
+  return {
+    canDelete: true,
+    totalLinked: 0,
+    studentCount: 0,
+    examResultCount: 0,
+    paymentCount: 0,
+    attendanceCount: 0,
+    periodCount: 0,
+    subjectCount: 0,
+    waiverCount: 0,
+    reason: null,
+  };
 }

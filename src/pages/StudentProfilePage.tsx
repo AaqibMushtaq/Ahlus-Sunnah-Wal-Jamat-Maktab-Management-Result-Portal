@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   Archive,
@@ -7,7 +7,6 @@ import {
   Award,
   BookOpen,
   CalendarCheck,
-  Camera,
   ChevronDown,
   ChevronUp,
   Edit3,
@@ -32,7 +31,6 @@ import { resolveGrade } from '@/lib/calculations';
 import {
   getFeeDotMeta,
   getMaktabBadgeMeta,
-  getStudentInitials,
   getStudentStatusBadgeMeta,
   resolveStudentMaktab,
 } from '@/lib/studentDirectory';
@@ -53,6 +51,7 @@ import {
   isClassArchived,
   isStudentTaggedTransferred,
   isSuspendedStudent,
+  resolveEffectiveStudentApplicableFee,
   resolveRestoreRollNumber,
   sortClassesNaturally,
   type ExamAttendanceMonth,
@@ -73,9 +72,6 @@ import type { SavedExamResultRecord } from '@/types/database';
 
 type ProfileTab = 'overview' | 'exams' | 'history' | 'attendance' | 'fees';
 
-const MAX_PHOTO_BYTES = 2 * 1024 * 1024; // 2 MB
-const ALLOWED_PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
-
 function normalizeNumInput(raw: string): string {
   if (raw === '') return '';
   if (/^0+\d/.test(raw)) return raw.replace(/^0+/, '');
@@ -86,7 +82,6 @@ export const StudentProfilePage: React.FC = () => {
   const { studentId } = useParams<{ studentId: string }>();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   const {
     db,
@@ -97,7 +92,7 @@ export const StudentProfilePage: React.FC = () => {
     getClassResults,
     updateStudent,
     transferStudent,
-    updateApplicableFee,
+    saveStudentFeePlan,
     upsertExamResult,
     publishExamResult,
     deleteExamResult,
@@ -154,15 +149,56 @@ export const StudentProfilePage: React.FC = () => {
     { monthKey: '2026-12', workingDays: getMonthDateBounds('2026-12').daysInMonth, presentDays: 0 },
   ]);
 
-  // 006 Fee Plan state
+  const studentFeeAccForHydrate = student
+    ? db.feeAccounts.find((f) => f.studentId === student.id && f.sessionId === student.sessionId)
+    : undefined;
+  const studentClsForHydrate = student
+    ? db.classes.find((c) => c.id === student.classId)
+    : undefined;
+  const savedMonthlyRate =
+    student?.monthlyFeeAmount ??
+    studentFeeAccForHydrate?.totalApplicableFee ??
+    studentClsForHydrate?.defaultFee ??
+    0;
+
+  // 006 Fee Plan state (always hydrated when student or saved fee plan updates)
   const [feeMode, setFeeMode] = useState<FeePaymentMode>(student?.feePaymentMode === 'auto' ? 'auto' : 'monthly');
-  const [monthlyFee, setMonthlyFee] = useState(String(student?.monthlyFeeAmount ?? 500));
+  const [monthlyFee, setMonthlyFee] = useState(String(savedMonthlyRate));
   const [autoStartMonth, setAutoStartMonth] = useState(student?.autoStartMonth || getCurrentKolkataMonthKey());
   const [deductDay, setDeductDay] = useState(String(student?.autoDeductDay ?? 1));
   const [pendingFrom, setPendingFrom] = useState(student?.feePendingFromDate || '');
   const [pendingTill, setPendingTill] = useState(student?.feePendingTillDate || '');
   const [legacyArrears, setLegacyArrears] = useState(String(student?.legacyArrearsAmount ?? 0));
   const [showMonthsList, setShowMonthsList] = useState(false);
+  const [feeSaveBusy, setFeeSaveBusy] = useState(false);
+  const feePlanHydratedKeyRef = useRef<string>('');
+
+  const feeHydrateKey = student
+    ? [
+        student.id,
+        student.feePaymentMode ?? 'monthly',
+        student.monthlyFeeAmount ?? '',
+        student.autoStartMonth ?? '',
+        student.autoDeductDay ?? 1,
+        student.feePendingFromDate ?? '',
+        student.feePendingTillDate ?? '',
+        student.legacyArrearsAmount ?? 0,
+        studentFeeAccForHydrate?.totalApplicableFee ?? '',
+        studentClsForHydrate?.defaultFee ?? '',
+      ].join('|')
+    : '';
+
+  useEffect(() => {
+    if (!student || feePlanHydratedKeyRef.current === feeHydrateKey) return;
+    feePlanHydratedKeyRef.current = feeHydrateKey;
+    setFeeMode(student.feePaymentMode === 'auto' ? 'auto' : 'monthly');
+    setMonthlyFee(String(savedMonthlyRate));
+    setAutoStartMonth(student.autoStartMonth || getCurrentKolkataMonthKey());
+    setDeductDay(String(student.autoDeductDay ?? 1));
+    setPendingFrom(student.feePendingFromDate || '');
+    setPendingTill(student.feePendingTillDate || '');
+    setLegacyArrears(String(student.legacyArrearsAmount ?? 0));
+  }, [student, feeHydrateKey, savedMonthlyRate]);
 
   // Edit Details Modal state
   const [editModalOpen, setEditModalOpen] = useState(false);
@@ -410,27 +446,6 @@ export const StudentProfilePage: React.FC = () => {
     setEditingExamId(null);
   };
 
-  const handlePhotoUpload = (file: File | undefined) => {
-    if (!file) return;
-    if (!ALLOWED_PHOTO_TYPES.includes(file.type)) {
-      notify('error', 'Unsupported photo format', 'Please choose a JPG, PNG, or WebP image.');
-      return;
-    }
-    if (file.size > MAX_PHOTO_BYTES) {
-      notify('error', 'Photo too large', 'Please upload an image under 2 MB.');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        const res = updateStudent(student.id, { photoDataUrl: reader.result });
-        if (!res.ok) notify('error', 'Photo update failed', res.error);
-      }
-    };
-    reader.onerror = () => notify('error', 'Could not read image file');
-    reader.readAsDataURL(file);
-  };
-
   const openEditModal = () => {
     setEditFullName(student.fullName);
     setEditFatherName(student.fatherName);
@@ -605,39 +620,9 @@ export const StudentProfilePage: React.FC = () => {
         </p>
       </div>
 
-      {/* Compact Student Hero Card */}
-      <div className="card p-4 sm:p-5 flex flex-col sm:flex-row gap-4 items-center sm:items-start">
-        <div className="relative h-20 w-[72px] sm:h-24 sm:w-20 shrink-0">
-          <div className="h-full w-full rounded-2xl border-2 border-[#C59B27]/70 bg-cream-50 overflow-hidden flex items-center justify-center">
-            {student.photoDataUrl ? (
-              <img src={student.photoDataUrl} alt={student.fullName} className="h-full w-full object-contain" />
-            ) : (
-              <span className="text-lg sm:text-xl font-extrabold text-[#0F1E36]/60 ltr-num">
-                {getStudentInitials(student.fullName)}
-              </span>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={() => photoInputRef.current?.click()}
-            className="no-print absolute -bottom-1.5 -end-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-[#0F1E36] text-[#C59B27] border-2 border-white shadow hover:bg-navy-900"
-            title="Upload student photo (JPG/PNG/WebP, max 2 MB)"
-          >
-            <Camera className="h-3 w-3" />
-          </button>
-          <input
-            ref={photoInputRef}
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            className="hidden"
-            onChange={(e) => {
-              handlePhotoUpload(e.target.files?.[0]);
-              e.target.value = '';
-            }}
-          />
-        </div>
-
-        <div className="flex-1 min-w-0 text-center sm:text-start">
+      {/* Compact Student Hero Card (Two-Zone Responsive Flex, No Avatar Box) */}
+      <div className="card p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div className="flex-1 min-w-0 text-start">
           <h2 className="text-lg sm:text-xl font-extrabold text-[#0F1E36] truncate">{student.fullName}</h2>
           <p className="text-xs sm:text-sm text-navy-600 mt-0.5 break-words">
             {t('dir.sonOf')} <strong>{student.fatherName}</strong> •{' '}
@@ -651,7 +636,7 @@ export const StudentProfilePage: React.FC = () => {
             )}{' '}
             • <span className="ltr-num">#{student.rollNumber} · {student.studentCode}</span>
           </p>
-          <div className="mt-2.5 flex flex-wrap items-center justify-center sm:justify-start gap-2">
+          <div className="mt-2.5 flex flex-wrap items-center justify-start gap-2">
             <Badge variant={studentStatusMeta.variant}>
               {t(`status.${studentStatusMeta.statusKey}` as 'status.active' | 'status.suspended' | 'status.archived')}
             </Badge>
@@ -681,6 +666,20 @@ export const StudentProfilePage: React.FC = () => {
               {t('profile.archivedNotice')}
             </div>
           )}
+        </div>
+
+        <div className="flex flex-wrap lg:flex-col items-start lg:items-end gap-2 border-t lg:border-t-0 lg:border-s border-cream-200 pt-3 lg:pt-0 lg:ps-5 shrink-0">
+          <div className="text-start lg:text-end">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-navy-400">{effectiveFeeLabel}</p>
+            {result && (
+              <p className="text-xs font-bold text-navy-800 ltr-num mt-0.5">
+                {formatCurrency(result.fee.totalPaid)} {t('fee.paid')} •{' '}
+                <span className={result.fee.outstandingFee > 0 ? 'text-red-600' : 'text-emerald-700'}>
+                  {formatCurrency(result.fee.outstandingFee)} {t('fee.due')}
+                </span>
+              </p>
+            )}
+          </div>
         </div>
       </div>
 
@@ -2004,10 +2003,10 @@ export const StudentProfilePage: React.FC = () => {
               </div>
             )}
 
-            {/* Unsaved Changes Notice */}
+            {/* Unsaved Changes & After-Save Preview */}
             {(() => {
               const savedMode = student.feePaymentMode === 'auto' ? 'auto' : 'monthly';
-              const savedFee = String(student.monthlyFeeAmount ?? 500);
+              const savedFee = String(savedMonthlyRate);
               const savedFrom = student.feePendingFromDate || '';
               const savedTill = student.feePendingTillDate || '';
               const savedStart = student.autoStartMonth || getCurrentKolkataMonthKey();
@@ -2018,10 +2017,24 @@ export const StudentProfilePage: React.FC = () => {
                 monthlyFee !== savedFee ||
                 (feeMode === 'monthly' && (pendingFrom !== savedFrom || pendingTill !== savedTill)) ||
                 (feeMode === 'auto' && (autoStartMonth !== savedStart || deductDay !== savedDay || legacyArrears !== savedArrears));
+              const previewApplicable = resolveEffectiveStudentApplicableFee({
+                feePaymentMode: feeMode,
+                monthlyFeeAmount: monthlyFee.trim() === '' ? null : Number(monthlyFee),
+                feePendingFromDate: feeMode === 'monthly' ? (pendingFrom || null) : null,
+                feePendingTillDate: feeMode === 'monthly' ? (pendingTill || null) : null,
+                existingApplicableFee: studentFeeAccForHydrate?.totalApplicableFee,
+                classDefaultFee: studentClsForHydrate?.defaultFee,
+                sessionDefaultFee: sessionObj?.defaultAnnualFee,
+              });
               if (!dirty) return null;
               return (
-                <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900">
-                  Unsaved changes — click <strong>Save Fee Plan</strong> to update KPI cards, Fee Management &amp; Dashboard.
+                <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    Unsaved changes — click <strong>Save Fee Plan</strong> to update KPI cards, Fee Management &amp; Dashboard.
+                  </span>
+                  <span className="rounded-md bg-white border border-amber-300 px-2 py-0.5 font-extrabold text-navy-900 ltr-num">
+                    {t('fee.previewAfterSave')}: {formatCurrency(previewApplicable)}
+                  </span>
                 </div>
               );
             })()}
@@ -2083,13 +2096,15 @@ export const StudentProfilePage: React.FC = () => {
 
             <button
               type="button"
-              onClick={() => {
+              disabled={feeSaveBusy}
+              onClick={async () => {
                 if (feeMode === 'monthly' && pendingFrom && pendingTill && pendingTill < pendingFrom) {
                   notify('error', 'Invalid date range', 'Pending Till date cannot be earlier than Pending From date.');
                   return;
                 }
                 const feeVal = monthlyFee.trim() === '' ? null : Number(monthlyFee);
-                updateStudent(student.id, {
+                setFeeSaveBusy(true);
+                const res = await saveStudentFeePlan(student.id, {
                   feePaymentMode: feeMode,
                   monthlyFeeAmount: feeVal,
                   autoStartMonth: feeMode === 'auto' ? autoStartMonth : null,
@@ -2098,20 +2113,14 @@ export const StudentProfilePage: React.FC = () => {
                   feePendingTillDate: feeMode === 'monthly' && pendingTill ? pendingTill : null,
                   legacyArrearsAmount: feeMode === 'auto' ? Math.max(0, Number(legacyArrears) || 0) : 0,
                 });
-                if (feeMode === 'monthly' && feeVal !== null && pendingFrom && pendingTill) {
-                  const preview = calculateMonthlyPendingPreview(feeVal, pendingFrom, pendingTill);
-                  if (preview.totalDue > 0) {
-                    updateApplicableFee(
-                      student.id,
-                      preview.totalDue,
-                      `Pending period ${pendingFrom} → ${pendingTill} (${preview.months} months × ₹${feeVal})`
-                    );
-                  }
+                setFeeSaveBusy(false);
+                if (res.ok) {
+                  feePlanHydratedKeyRef.current = '';
                 }
               }}
               className="btn-gold py-2 text-xs"
             >
-              <Save className="h-3.5 w-3.5" /> Save Fee Plan
+              <Save className="h-3.5 w-3.5" /> {feeSaveBusy ? 'Saving…' : t('fee.savePlan')}
             </button>
           </div>
 
@@ -2121,15 +2130,20 @@ export const StudentProfilePage: React.FC = () => {
               <p className="text-xs text-navy-400">No payments recorded yet.</p>
             ) : (
               studentPayments.map((p) => (
-                <div key={p.id} className="flex items-center justify-between rounded-xl border border-cream-200 bg-white px-4 py-2 text-xs">
-                  <div>
+                <div key={p.id} className="flex items-center justify-between gap-2 rounded-xl border border-cream-200 bg-white px-4 py-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-mono font-bold text-navy-800">{p.receiptNumber}</span>
-                    <span className="ml-2 text-navy-500">{formatDate(p.paymentDate)}</span>
-                    <Badge variant={p.entrySource === 'auto_deduct' ? 'green' : 'gold'} className="ml-2">
-                      {p.entrySource === 'auto_deduct' ? 'Auto' : 'Manual'}
+                    <span className="text-navy-500 ltr-num">{formatDate(p.paymentDate)}</span>
+                    <Badge variant={p.amount < 0 ? 'red' : p.entrySource === 'auto_deduct' ? 'green' : 'gold'}>
+                      {p.amount < 0 ? 'Reversal' : p.entrySource === 'auto_deduct' ? t('fee.auto') : t('fee.manual')}
                     </Badge>
+                    {p.feeMonth && (
+                      <Badge variant="navy" className="ltr-num">
+                        {formatMonthLabel(p.feeMonth)}
+                      </Badge>
+                    )}
                   </div>
-                  <span className={`font-extrabold ${p.amount < 0 ? 'text-red-600' : 'text-emerald-700'}`}>
+                  <span className={`font-extrabold ltr-num ${p.amount < 0 ? 'text-red-600' : 'text-emerald-700'}`}>
                     {formatCurrency(p.amount)}
                   </span>
                 </div>

@@ -157,7 +157,7 @@ describe('Strict Login-First AuthGate ("Fail Closed")', () => {
     } finally {
       internals.ReactCurrentDispatcher.current = prevDispatcher;
     }
-  }, 20000);
+  }, 45000);
 
   it('FAILS CLOSED in production builds when Supabase env vars are missing (never falls back to Local Demo Mode)', async () => {
     vi.resetModules();

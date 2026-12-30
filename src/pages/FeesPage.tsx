@@ -36,7 +36,7 @@ export const FeesPage: React.FC = () => {
     addFeeWaiver,
     revokeFeeWaiver,
     updateApplicableFee,
-    updateStudent,
+    saveStudentFeePlan,
     syncIncomingAutoCollections,
   } = usePortal();
 
@@ -50,6 +50,7 @@ export const FeesPage: React.FC = () => {
   const [historyTarget, setHistoryTarget] = useState<ComputedStudentResult | null>(null);
   const [editFeeTarget, setEditFeeTarget] = useState<ComputedStudentResult | null>(null);
   const [planTarget, setPlanTarget] = useState<ComputedStudentResult | null>(null);
+  const [planSaving, setPlanSaving] = useState(false);
 
   const [planMode, setPlanMode] = useState<FeePaymentMode>('monthly');
   const [planMonthlyFee, setPlanMonthlyFee] = useState('');
@@ -92,7 +93,10 @@ export const FeesPage: React.FC = () => {
   }, [allResults, statusFilter, modeFilter, search, urlStudentId]);
 
   const paidSplit = useMemo(() => {
-    const sessionPayments = db.feePayments.filter((p) => p.sessionId === currentSession?.id);
+    const activeStudentIds = new Set(allResults.map((r) => r.student.id));
+    const sessionPayments = db.feePayments.filter(
+      (p) => p.sessionId === currentSession?.id && activeStudentIds.has(p.studentId)
+    );
     const manual = sessionPayments
       .filter((p) => p.entrySource !== 'auto_deduct')
       .reduce((s, p) => s + p.amount, 0);
@@ -100,7 +104,7 @@ export const FeesPage: React.FC = () => {
       .filter((p) => p.entrySource === 'auto_deduct')
       .reduce((s, p) => s + p.amount, 0);
     return { manual, auto };
-  }, [db.feePayments, currentSession]);
+  }, [db.feePayments, currentSession, allResults]);
 
   const totals = useMemo(
     () => ({
@@ -112,16 +116,20 @@ export const FeesPage: React.FC = () => {
     [allResults]
   );
 
-  const handleSyncAutoMonths = () => {
-    syncIncomingAutoCollections(getCurrentKolkataMonthKey());
+  const handleSyncAutoMonths = async () => {
+    await syncIncomingAutoCollections(getCurrentKolkataMonthKey());
   };
 
-  const handleSaveFeePlan = (e: React.FormEvent) => {
+  const handleSaveFeePlan = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!planTarget) return;
+    if (!planTarget || planSaving) return;
+    if (planMode === 'monthly' && planFromDate && planTillDate && planTillDate < planFromDate) {
+      return;
+    }
     const feeVal = planMonthlyFee.trim() === '' ? null : Number(planMonthlyFee);
     const arrearsVal = Number(planLegacyArrears) || 0;
-    updateStudent(planTarget.student.id, {
+    setPlanSaving(true);
+    const res = await saveStudentFeePlan(planTarget.student.id, {
       feePaymentMode: planMode,
       monthlyFeeAmount: feeVal,
       autoStartMonth: planMode === 'auto' ? planAutoStartMonth : null,
@@ -130,13 +138,10 @@ export const FeesPage: React.FC = () => {
       feePendingTillDate: planMode === 'monthly' && planTillDate ? planTillDate : null,
       legacyArrearsAmount: planMode === 'auto' ? Math.max(0, arrearsVal) : 0,
     });
-    if (planMode === 'monthly' && feeVal !== null && planFromDate && planTillDate) {
-      const preview = calculateMonthlyPendingPreview(feeVal, planFromDate, planTillDate);
-      if (preview.totalDue > 0) {
-        updateApplicableFee(planTarget.student.id, preview.totalDue, `Period ${planFromDate} → ${planTillDate}`);
-      }
+    setPlanSaving(false);
+    if (res.ok) {
+      setPlanTarget(null);
     }
-    setPlanTarget(null);
   };
 
   const handleRecordPayment = (e: React.FormEvent) => {
@@ -385,9 +390,12 @@ export const FeesPage: React.FC = () => {
                         </button>
                         <button
                           onClick={() => {
+                            const cls = db.classes.find((c) => c.id === r.student.classId);
                             setPlanTarget(r);
                             setPlanMode(r.student.feePaymentMode === 'auto' ? 'auto' : 'monthly');
-                            setPlanMonthlyFee(String(r.student.monthlyFeeAmount ?? r.fee.totalApplicableFee));
+                            setPlanMonthlyFee(
+                              String(r.student.monthlyFeeAmount ?? cls?.defaultFee ?? r.fee.totalApplicableFee)
+                            );
                             setPlanFromDate(r.student.feePendingFromDate || '');
                             setPlanTillDate(r.student.feePendingTillDate || '');
                             setPlanAutoStartMonth(r.student.autoStartMonth || getCurrentKolkataMonthKey());
@@ -593,7 +601,9 @@ export const FeesPage: React.FC = () => {
 
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => setPlanTarget(null)} className="btn-secondary">Cancel</button>
-            <button type="submit" className="btn-gold">Save Fee Plan</button>
+            <button type="submit" disabled={planSaving} className="btn-gold">
+              {planSaving ? 'Saving…' : 'Save Fee Plan'}
+            </button>
           </div>
         </form>
       </Modal>

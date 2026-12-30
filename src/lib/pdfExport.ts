@@ -64,36 +64,26 @@ export function downloadStudentResultPdf(
   doc.text('Quran Studied:', 20, 78);
 
   doc.setFont('helvetica', 'normal');
-  doc.text(result.student.fullName, 58, 54);
-  doc.text(result.student.fatherName, 58, 62);
-  doc.text(result.className, 58, 70);
-  doc.text(result.savedExam?.quranSyllabusCovered || result.student.quranProgress || '—', 58, 78);
+  doc.text(result.student.fullName, 54, 54);
+  doc.text(result.student.fatherName, 54, 62);
+  doc.text(result.className, 54, 70);
+  doc.text(result.savedExam?.quranSyllabusCovered || result.student.quranProgress || '—', 54, 78);
 
   doc.setFont('helvetica', 'bold');
-  doc.text('Student ID:', 118, 54);
-  doc.text('Roll Number:', 118, 62);
-  doc.text('Fee Status:', 118, 70);
-  doc.text('Official Rank:', 118, 78);
+  doc.text('Student ID:', 114, 54);
+  doc.text('Roll Number:', 114, 62);
+  doc.text('Fee Status:', 114, 70);
+  doc.text('Official Rank:', 114, 78);
 
   doc.setFont('helvetica', 'normal');
-  doc.text(result.student.studentCode, 145, 54);
-  doc.text(result.student.rollNumber, 145, 62);
-  doc.text(getFeeStatusLabel(result.fee.status), 145, 70);
+  doc.text(result.student.studentCode, 144, 54);
+  doc.text(result.student.rollNumber, 144, 62);
+  doc.text(getFeeStatusLabel(result.fee.status), 144, 70);
   doc.text(
     result.isRankingEligible ? ordinalSuffix(result.officialRank) : 'Withheld',
-    145,
+    144,
     78
   );
-
-  // Add student photo if available as data URL
-  if (result.student.photoDataUrl && result.student.photoDataUrl.startsWith('data:image/')) {
-    try {
-      const format = result.student.photoDataUrl.includes('png') ? 'PNG' : 'JPEG';
-      doc.addImage(result.student.photoDataUrl, format, pageWidth - 42, 48, 24, 30, undefined, 'FAST');
-    } catch {
-      // Skip invalid image safely
-    }
-  }
 
   let currentY = 94;
 

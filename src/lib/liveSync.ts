@@ -19,9 +19,11 @@ import type {
 import {
   batchUpsertSavedExamResultsSupabase,
   dataUrlToFile,
+  deleteAcademicSessionSupabase,
   deleteClassSupabase,
   deleteExamResultSupabase,
   deleteStudentSupabase,
+  fetchMaktabFeeStateSupabase,
   fetchServerMeritRankings,
   insertAuditLogSupabase,
   insertFeePaymentSupabase,
@@ -32,7 +34,10 @@ import {
   reassignClassDependenciesSupabase,
   removeStudentPhotoStorageSupabase,
   revokeFeeWaiverSupabase,
+  runIncomingAutoCollectionsSupabase,
   saveSettingsSupabase,
+  saveStudentFeePlanSupabase,
+  setActiveAcademicSessionSupabase,
   uploadStudentPhotoToSupabase,
   upsertAttendancePeriodSupabase,
   upsertAttendanceRecordSupabase,
@@ -44,6 +49,7 @@ import {
   upsertStudentMarkSupabase,
   upsertStudentSupabase,
   upsertSubjectSupabase,
+  type IncomingAutoCollectResponse,
   type ServerMeritRow,
 } from '@/lib/supabaseService';
 
@@ -127,7 +133,35 @@ export const liveSync = {
 
   upsertSession: (session: AcademicSession, action: string, client?: SupabaseClient, maktabId?: string | null) =>
     runWriteWithAudit(() => upsertSessionSupabase(session, client, maktabId), {
-      audit: { action, entityType: 'academic_session', entityId: session.id, details: { name: session.name } },
+      audit: {
+        action,
+        entityType: 'academic_session',
+        entityId: session.id,
+        details: { name: session.name, status: session.status, isCurrent: session.isCurrent },
+      },
+      client,
+      maktabId,
+    }),
+
+  setActiveSession: (sessionId: string, client?: SupabaseClient, maktabId?: string | null) =>
+    runWriteWithAudit(() => setActiveAcademicSessionSupabase(maktabId || '', sessionId, client), {
+      refreshRankingsSessionId: sessionId,
+      client,
+      maktabId,
+    }),
+
+  deleteSession: (
+    session: Pick<AcademicSession, 'id' | 'name'>,
+    client?: SupabaseClient,
+    maktabId?: string | null
+  ) =>
+    runWriteWithAudit(() => deleteAcademicSessionSupabase(session.id, maktabId || '', client), {
+      audit: {
+        action: 'DELETE_SESSION',
+        entityType: 'academic_session',
+        entityId: session.id,
+        details: { name: session.name },
+      },
       client,
       maktabId,
     }),
@@ -377,6 +411,97 @@ export const liveSync = {
       client,
       maktabId,
     }),
+
+  saveStudentFeePlan: async (
+    input: {
+      studentId: string;
+      maktabId: string;
+      sessionId: string;
+      isActiveStudent: boolean;
+      feePaymentMode: 'monthly' | 'auto';
+      monthlyFeeAmount: number | null;
+      applicableFeeTotal: number;
+      autoStartMonth?: string | null;
+      autoDeductDay?: number;
+      feePendingFromDate?: string | null;
+      feePendingTillDate?: string | null;
+      legacyArrearsAmount?: number;
+      feeAccountId?: string;
+    },
+    client?: SupabaseClient
+  ): Promise<
+    SyncResult<{
+      autoResult: IncomingAutoCollectResponse | null;
+      feeAccounts: FeeAccount[];
+      feePayments: FeePayment[];
+    }>
+  > => {
+    const saveRes = await saveStudentFeePlanSupabase(input, client);
+    if (!saveRes.ok) {
+      return { ok: false, error: saveRes.error || 'Could not save student fee plan.' };
+    }
+
+    const stateRes = await fetchMaktabFeeStateSupabase(input.maktabId, client);
+    let warning = stateRes.ok ? undefined : `Balance refresh warning: ${stateRes.error}`;
+
+    const rankRes = await fetchServerMeritRankings(input.sessionId, undefined, client);
+    if (!rankRes.ok) {
+      warning = warning
+        ? `${warning}; Rankings refresh failed: ${rankRes.error}`
+        : `Rankings refresh failed: ${rankRes.error}`;
+    }
+
+    return {
+      ok: true,
+      data: {
+        autoResult: saveRes.autoResult ?? null,
+        feeAccounts: stateRes.ok ? stateRes.feeAccounts : [],
+        feePayments: stateRes.ok ? stateRes.feePayments : [],
+      },
+      rankings: rankRes.ok ? rankRes.rows : undefined,
+      auditWarning: warning,
+    };
+  },
+
+  syncIncomingAutoCollections: async (
+    maktabId: string,
+    sessionId?: string | null,
+    upToMonth?: string,
+    client?: SupabaseClient
+  ): Promise<
+    SyncResult<{
+      autoResult: IncomingAutoCollectResponse | null;
+      feeAccounts: FeeAccount[];
+      feePayments: FeePayment[];
+    }>
+  > => {
+    const runRes = await runIncomingAutoCollectionsSupabase(maktabId, upToMonth, client);
+    if (!runRes.ok) {
+      return { ok: false, error: runRes.error || 'Auto-Collect sync failed.' };
+    }
+
+    const stateRes = await fetchMaktabFeeStateSupabase(maktabId, client);
+    let warning = stateRes.ok ? undefined : `Fee ledger reload warning: ${stateRes.error}`;
+
+    if (sessionId) {
+      const rankRes = await fetchServerMeritRankings(sessionId, undefined, client);
+      if (!rankRes.ok) {
+        warning = warning
+          ? `${warning}; Rankings refresh failed: ${rankRes.error}`
+          : `Rankings refresh failed: ${rankRes.error}`;
+      }
+    }
+
+    return {
+      ok: true,
+      data: {
+        autoResult: runRes.result ?? null,
+        feeAccounts: stateRes.ok ? stateRes.feeAccounts : [],
+        feePayments: stateRes.ok ? stateRes.feePayments : [],
+      },
+      auditWarning: warning,
+    };
+  },
 
   /**
    * Append-only fee payment or reversal insert. Immediately re-fetches `v_class_merit_rankings`.

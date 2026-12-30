@@ -3,7 +3,6 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowRightLeft,
   Building2,
-  Camera,
   ChevronRight,
   LayoutGrid,
   List,
@@ -32,7 +31,6 @@ import {
   filterDirectoryStudents,
   getFeeDotMeta,
   getMaktabBadgeMeta,
-  getStudentInitials,
   getStudentStatusBadgeMeta,
   resolveEffectiveMaktabFilter,
   resolveStudentMaktab,
@@ -85,7 +83,6 @@ export const StudentsPage: React.FC = () => {
   const [guardianAddress, setGuardianAddress] = useState('');
   const [notes, setNotes] = useState('');
   const [applicableFee, setApplicableFee] = useState('');
-  const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
   const [studentStatus, setStudentStatus] = useState<StudentStatus>('active');
   const [suspensionReason, setSuspensionReason] = useState('');
 
@@ -291,7 +288,6 @@ export const StudentsPage: React.FC = () => {
     setGuardianAddress('');
     setNotes('');
     setApplicableFee(String(defaultClass?.defaultFee ?? currentSession?.defaultAnnualFee ?? 1500));
-    setPhotoDataUrl(null);
     setStudentStatus('active');
     setSuspensionReason('');
     setFormError('');
@@ -310,31 +306,11 @@ export const StudentsPage: React.FC = () => {
     setGuardianAddress(student.guardianAddress || '');
     setNotes(student.notes || '');
     setApplicableFee('');
-    setPhotoDataUrl(student.photoDataUrl ?? null);
     const meta = getStudentStatusBadgeMeta(student);
     setStudentStatus(meta.statusKey);
     setSuspensionReason(student.suspensionReason || '');
     setFormError('');
     setModalOpen(true);
-  };
-
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      setFormError('Please upload a JPG, PNG, or WebP photograph.');
-      return;
-    }
-    if (file.size > 3 * 1024 * 1024) {
-      setFormError('Photograph must be smaller than 3 MB.');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      setPhotoDataUrl(reader.result as string);
-      setFormError('');
-    };
-    reader.readAsDataURL(file);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -354,7 +330,6 @@ export const StudentsPage: React.FC = () => {
         contactPhone,
         guardianAddress,
         notes,
-        photoDataUrl,
         status: studentStatus,
         suspensionReason: studentStatus === 'suspended' ? suspensionReason.trim() || null : null,
       });
@@ -374,7 +349,6 @@ export const StudentsPage: React.FC = () => {
         contactPhone,
         guardianAddress,
         notes,
-        photoDataUrl,
         applicableFee: feeNum,
       });
       if (!res.ok) {
@@ -573,20 +547,11 @@ export const StudentsPage: React.FC = () => {
                 className="rounded-xl bg-white border border-cream-300/90 shadow-card hover:shadow-card-hover hover:border-[#C59B27]/60 p-3 flex flex-col justify-between gap-2 transition min-w-0 cursor-pointer text-start"
               >
                 <div className="space-y-2 min-w-0">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="relative h-10 w-10 shrink-0">
-                      <div className="h-10 w-10 rounded-xl bg-navy-100 border border-cream-300 overflow-hidden flex items-center justify-center">
-                        {s.photoDataUrl ? (
-                          <img src={s.photoDataUrl} alt={s.fullName} className="h-full w-full object-contain bg-white" />
-                        ) : (
-                          <span className="text-xs font-extrabold text-navy-700 ltr-num">
-                            {getStudentInitials(s.fullName)}
-                          </span>
-                        )}
-                      </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="inline-flex items-center gap-1.5 min-w-0">
                       <span
                         className={cn(
-                          'absolute -bottom-0.5 -end-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-white',
+                          'h-2 w-2 rounded-full shrink-0',
                           statusMeta.statusKey === 'active'
                             ? 'bg-emerald-500'
                             : statusMeta.statusKey === 'suspended'
@@ -594,6 +559,9 @@ export const StudentsPage: React.FC = () => {
                               : 'bg-slate-400'
                         )}
                       />
+                      <span className="text-[11px] font-bold text-navy-700 ltr-num truncate">
+                        #{s.rollNumber} · <span className="font-mono text-navy-400">{s.studentCode}</span>
+                      </span>
                     </div>
                     {renderFeeDot(res?.fee.status)}
                   </div>
@@ -602,9 +570,6 @@ export const StudentsPage: React.FC = () => {
                     <p className="text-sm font-bold text-[#0F1E36] truncate">{s.fullName}</p>
                     <p className="text-xs text-navy-500 truncate">
                       {t('dir.sonOf')} {s.fatherName}
-                    </p>
-                    <p className="text-[11px] font-semibold text-navy-600 truncate mt-0.5 ltr-num">
-                      #{s.rollNumber} · <span className="font-mono text-navy-400">{s.studentCode}</span>
                     </p>
                   </div>
 
@@ -691,22 +656,11 @@ export const StudentsPage: React.FC = () => {
                 >
                   {/* Line 1 */}
                   <div className="flex items-center justify-between gap-2.5 min-w-0">
-                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                      <div className="h-9 w-9 shrink-0 rounded-lg bg-navy-100 border border-cream-300 overflow-hidden flex items-center justify-center">
-                        {s.photoDataUrl ? (
-                          <img src={s.photoDataUrl} alt={s.fullName} className="h-full w-full object-contain bg-white" />
-                        ) : (
-                          <span className="text-xs font-extrabold text-navy-700 ltr-num">
-                            {getStudentInitials(s.fullName)}
-                          </span>
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold text-[#0F1E36] truncate">{s.fullName}</p>
-                        <p className="text-xs text-navy-500 truncate">
-                          {t('dir.sonOf')} {s.fatherName}
-                        </p>
-                      </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-bold text-[#0F1E36] truncate">{s.fullName}</p>
+                      <p className="text-xs text-navy-500 truncate">
+                        {t('dir.sonOf')} {s.fatherName}
+                      </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       {renderFeeDot(res?.fee.status)}
@@ -806,29 +760,18 @@ export const StudentsPage: React.FC = () => {
                         }}
                         className="hover:bg-[#FAF8F3] cursor-pointer transition"
                       >
-                        <td className="px-4 py-2.5">
-                          <div className="flex items-center gap-2.5">
-                            <div className="h-9 w-9 shrink-0 rounded-lg bg-navy-100 border border-cream-300 overflow-hidden flex items-center justify-center">
-                              {s.photoDataUrl ? (
-                                <img src={s.photoDataUrl} alt={s.fullName} className="h-full w-full object-contain bg-white" />
-                              ) : (
-                                <span className="text-xs font-extrabold text-navy-700 ltr-num">
-                                  {getStudentInitials(s.fullName)}
-                                </span>
-                              )}
-                            </div>
-                            <div className="min-w-0">
-                              <Link
-                                to={`/students/${s.id}`}
-                                onClick={(e) => e.stopPropagation()}
-                                className="font-bold text-[#0F1E36] truncate hover:text-[#C59B27] block"
-                              >
-                                {s.fullName}
-                              </Link>
-                              <p className="text-xs text-navy-500 truncate">
-                                {t('dir.sonOf')} {s.fatherName}
-                              </p>
-                            </div>
+                        <td className="px-4 py-2.5 text-start">
+                          <div className="min-w-0">
+                            <Link
+                              to={`/students/${s.id}`}
+                              onClick={(e) => e.stopPropagation()}
+                              className="font-bold text-[#0F1E36] truncate hover:text-[#C59B27] block"
+                            >
+                              {s.fullName}
+                            </Link>
+                            <p className="text-xs text-navy-500 truncate">
+                              {t('dir.sonOf')} {s.fatherName}
+                            </p>
                           </div>
                         </td>
                         <td className="px-3 py-2.5 whitespace-nowrap ltr-num">
@@ -906,7 +849,7 @@ export const StudentsPage: React.FC = () => {
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title={editing ? 'Edit Student Profile' : 'Enroll New Student'}
-        subtitle="Original photograph aspect ratio is preserved automatically without cropping"
+        subtitle="Enter student personal, class, guardian, and monthly fee details"
         size="lg"
       >
         <form onSubmit={handleSubmit} className="space-y-5">
@@ -915,32 +858,6 @@ export const StudentsPage: React.FC = () => {
               {formError}
             </div>
           )}
-
-          {/* Photo upload */}
-          <div className="flex flex-col sm:flex-row items-center gap-4 rounded-xl bg-cream-50 p-4 border border-cream-200">
-            <div className="h-24 w-20 rounded-xl border border-cream-300 bg-white flex items-center justify-center overflow-hidden shrink-0">
-              {photoDataUrl ? (
-                <img src={photoDataUrl} alt="Preview" className="h-full w-full object-contain" />
-              ) : (
-                <Camera className="h-6 w-6 text-navy-300" />
-              )}
-            </div>
-            <div className="flex-1 text-center sm:text-left">
-              <p className="text-sm font-bold text-navy-900">Student Photograph</p>
-              <p className="text-xs text-navy-500 mt-0.5">JPG, PNG, or WebP (max 3 MB). Displayed on profile & printable result cards.</p>
-              <div className="mt-2.5 flex flex-wrap justify-center sm:justify-start gap-2">
-                <label className="btn-secondary cursor-pointer py-1.5 text-xs">
-                  <Camera className="h-3.5 w-3.5" /> {photoDataUrl ? 'Replace Photo' : 'Upload Photo'}
-                  <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={handlePhotoUpload} />
-                </label>
-                {photoDataUrl && (
-                  <button type="button" onClick={() => setPhotoDataUrl(null)} className="text-xs font-semibold text-red-600 hover:underline px-2">
-                    Remove
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>

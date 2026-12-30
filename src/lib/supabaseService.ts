@@ -460,6 +460,23 @@ export async function loadPortalDatabaseFromSupabase(
         status: r.status,
         photoStoragePath: storagePath,
         photoDataUrl: signedUrl,
+        feePaymentMode:
+          r.fee_payment_mode === 'auto' ? 'auto' : r.auto_deduct_fee ? 'auto' : 'monthly',
+        monthlyFeeAmount:
+          r.monthly_fee_amount !== null && r.monthly_fee_amount !== undefined
+            ? Number(r.monthly_fee_amount)
+            : null,
+        autoStartMonth: r.auto_start_month ?? null,
+        autoDeductDay:
+          r.auto_deduct_day !== null && r.auto_deduct_day !== undefined
+            ? Number(r.auto_deduct_day)
+            : 1,
+        feePendingFromDate: r.fee_pending_from_date ?? null,
+        feePendingTillDate: r.fee_pending_till_date ?? null,
+        legacyArrearsAmount:
+          r.legacy_arrears_amount !== null && r.legacy_arrears_amount !== undefined
+            ? Number(r.legacy_arrears_amount)
+            : 0,
         createdAt: r.created_at,
         updatedAt: r.updated_at,
       };
@@ -560,6 +577,10 @@ export async function loadPortalDatabaseFromSupabase(
     paymentDate: r.payment_date,
     paymentMethod: r.payment_method,
     entryType: r.entry_type,
+    entrySource: (r.entry_source === 'auto_deduct' ? 'auto_deduct' : 'manual') as 'manual' | 'auto_deduct',
+    feeMonth: r.fee_month ?? null,
+    coveredFromDate: r.covered_from_date ?? null,
+    coveredTillDate: r.covered_till_date ?? null,
     correctsPaymentId: r.corrects_payment_id,
     notes: r.notes || undefined,
     createdAt: r.created_at,
@@ -903,9 +924,74 @@ export async function upsertSessionSupabase(
 ): Promise<{ ok: boolean; error?: string }> {
   const client = clientOverride ?? getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const cleanMaktab = (session.maktabId || maktabId || '').trim() || null;
+  if (maktabId !== undefined && (!cleanMaktab || !isValidUuid(cleanMaktab))) {
+    return { ok: false, error: 'A valid Maktab must be selected before saving an academic session.' };
+  }
+
+  // Prefer atomic RPC (migration 016) so changing is_current never hits 23505
+  if (cleanMaktab && isValidUuid(cleanMaktab) && typeof client.rpc === 'function') {
+    const { error: rpcErr } = await client.rpc('save_academic_session', {
+      p_id: session.id,
+      p_maktab_id: cleanMaktab,
+      p_name: session.name.trim(),
+      p_start_date: session.startDate,
+      p_end_date: session.endDate,
+      p_exam_max_marks: session.examMaxMarks,
+      p_attendance_max_marks: session.attendanceMaxMarks,
+      p_passing_percentage: session.passingPercentage,
+      p_default_annual_fee: session.defaultAnnualFee,
+      p_status: session.status,
+      p_is_current: Boolean(session.isCurrent),
+    });
+    if (!rpcErr) return { ok: true };
+    if (
+      rpcErr.code !== '42883' &&
+      rpcErr.code !== 'PGRST202' &&
+      !/save_academic_session/i.test(rpcErr.message)
+    ) {
+      return { ok: false, error: formatPostgresConflictError(rpcErr) };
+    }
+  }
+
+  // Fallback for pre-016 DB or mock client: clear existing active session in this Maktab first
+  const sessTable = client.from('academic_sessions');
+  if (
+    session.isCurrent &&
+    cleanMaktab &&
+    isValidUuid(cleanMaktab) &&
+    typeof sessTable?.update === 'function'
+  ) {
+    type ChainResult = { error?: { message?: string; code?: string } | null };
+    type ClearChain = {
+      eq?: (col: string, val: unknown) => ClearChain & PromiseLike<ChainResult>;
+      neq?: (col: string, val: unknown) => PromiseLike<ChainResult>;
+    };
+    const firstStep = (sessTable.update({ is_current: false }) as unknown as ClearChain).eq?.(
+      'maktab_id',
+      cleanMaktab
+    );
+    if (firstStep && typeof firstStep.eq === 'function') {
+      const secondStep = firstStep.eq('is_current', true);
+      const res =
+        secondStep && typeof secondStep.neq === 'function'
+          ? await secondStep.neq('id', session.id)
+          : await secondStep;
+      if (res?.error) {
+        return {
+          ok: false,
+          error: formatPostgresConflictError({
+            message: res.error.message || 'Could not switch active session.',
+            code: res.error.code,
+          }),
+        };
+      }
+    }
+  }
+
   const payload: Record<string, unknown> = {
     id: session.id,
-    name: session.name,
+    name: session.name.trim(),
     start_date: session.startDate,
     end_date: session.endDate,
     exam_start_date: session.examStartDate ?? null,
@@ -920,15 +1006,80 @@ export async function upsertSessionSupabase(
     is_current: session.isCurrent,
     results_published: session.resultsPublished,
   };
-  if (maktabId !== undefined) {
-    const clean = maktabId?.trim() || null;
-    if (!clean || !isValidUuid(clean)) {
-      return { ok: false, error: 'A valid Maktab must be selected before saving an academic session.' };
-    }
-    payload.maktab_id = clean;
-  }
+  if (cleanMaktab) payload.maktab_id = cleanMaktab;
   const { error } = await client.from('academic_sessions').upsert(payload);
   return error ? { ok: false, error: formatPostgresConflictError(error) } : { ok: true };
+}
+
+export async function setActiveAcademicSessionSupabase(
+  maktabId: string,
+  sessionId: string,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const cleanMaktab = maktabId.trim();
+  if (!isValidUuid(cleanMaktab)) {
+    return { ok: false, error: 'A valid Maktab UUID is required to activate an academic session.' };
+  }
+
+  if (typeof client.rpc === 'function') {
+    const { error: rpcErr } = await client.rpc('set_active_academic_session', {
+      p_maktab_id: cleanMaktab,
+      p_session_id: sessionId,
+    });
+    if (!rpcErr) return { ok: true };
+    if (
+      rpcErr.code !== '42883' &&
+      rpcErr.code !== 'PGRST202' &&
+      !/set_active_academic_session/i.test(rpcErr.message)
+    ) {
+      return { ok: false, error: formatPostgresConflictError(rpcErr) };
+    }
+  }
+
+  const { error: clearErr } = await client
+    .from('academic_sessions')
+    .update({ is_current: false })
+    .eq('maktab_id', cleanMaktab)
+    .eq('is_current', true)
+    .neq('id', sessionId);
+  if (clearErr) return { ok: false, error: formatPostgresConflictError(clearErr) };
+
+  const { error: actErr } = await client
+    .from('academic_sessions')
+    .update({ is_current: true, status: 'active' })
+    .eq('id', sessionId)
+    .eq('maktab_id', cleanMaktab);
+  return actErr ? { ok: false, error: formatPostgresConflictError(actErr) } : { ok: true };
+}
+
+export async function deleteAcademicSessionSupabase(
+  sessionId: string,
+  maktabId: string,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const cleanMaktab = maktabId.trim();
+  if (!isValidUuid(cleanMaktab)) {
+    return { ok: false, error: 'A valid Maktab UUID is required to delete an academic session.' };
+  }
+  const { data, error } = await client
+    .from('academic_sessions')
+    .delete()
+    .eq('id', sessionId)
+    .eq('maktab_id', cleanMaktab)
+    .select('id');
+  if (error) return { ok: false, error: formatPostgresConflictError(error) };
+  if (!data || data.length === 0) {
+    return {
+      ok: false,
+      error:
+        'Academic session could not be deleted (0 rows affected). Delete permission is not enabled in the database yet or session is already removed.',
+    };
+  }
+  return { ok: true };
 }
 
 export async function upsertClassSupabase(
@@ -1034,6 +1185,14 @@ export async function upsertStudentSupabase(
     guardian_address: student.guardianAddress || null,
     notes: student.notes || null,
     status: student.status,
+    fee_payment_mode: student.feePaymentMode ?? 'monthly',
+    auto_deduct_fee: (student.feePaymentMode ?? 'monthly') === 'auto',
+    monthly_fee_amount: student.monthlyFeeAmount ?? null,
+    auto_start_month: student.autoStartMonth ?? null,
+    auto_deduct_day: student.autoDeductDay ?? 1,
+    fee_pending_from_date: student.feePendingFromDate ?? null,
+    fee_pending_till_date: student.feePendingTillDate ?? null,
+    legacy_arrears_amount: student.legacyArrearsAmount ?? 0,
   };
   if (student.suspensionReason !== undefined) {
     payload.suspension_reason = student.suspensionReason || null;
@@ -1046,9 +1205,22 @@ export async function upsertStudentSupabase(
     payload.maktab_id = clean;
   }
   let { error } = await client.from('students').upsert(payload);
-  // Tolerant fallback if migration 011 column suspension_reason is not yet applied
-  if (error && 'suspension_reason' in payload && /suspension_reason/i.test(error.message)) {
+  // Tolerant fallback if migration 006/011 columns are not yet applied in older schemas
+  if (
+    error &&
+    /suspension_reason|fee_payment_mode|auto_deduct_fee|monthly_fee_amount|auto_start_month|fee_pending_|legacy_arrears_amount/i.test(
+      error.message
+    )
+  ) {
     delete payload.suspension_reason;
+    delete payload.fee_payment_mode;
+    delete payload.auto_deduct_fee;
+    delete payload.monthly_fee_amount;
+    delete payload.auto_start_month;
+    delete payload.auto_deduct_day;
+    delete payload.fee_pending_from_date;
+    delete payload.fee_pending_till_date;
+    delete payload.legacy_arrears_amount;
     const retry = await client.from('students').upsert(payload);
     error = retry.error;
   }
@@ -1308,6 +1480,10 @@ export async function insertFeePaymentSupabase(
     payment_date: payment.paymentDate,
     payment_method: payment.paymentMethod,
     entry_type: payment.entryType,
+    entry_source: payment.entrySource ?? 'manual',
+    fee_month: payment.feeMonth ?? null,
+    covered_from_date: payment.coveredFromDate ?? null,
+    covered_till_date: payment.coveredTillDate ?? null,
     corrects_payment_id: payment.correctsPaymentId ?? null,
     notes: payment.notes ?? null,
   };
@@ -1900,6 +2076,130 @@ export async function runIncomingAutoCollectionsSupabase(
   });
   if (error) return { ok: false, error: error.message };
   return { ok: true, result: data as IncomingAutoCollectResponse };
+}
+
+export async function saveStudentFeePlanSupabase(
+  input: {
+    studentId: string;
+    maktabId: string;
+    sessionId: string;
+    isActiveStudent: boolean;
+    feePaymentMode: 'monthly' | 'auto';
+    monthlyFeeAmount: number | null;
+    applicableFeeTotal: number;
+    autoStartMonth?: string | null;
+    autoDeductDay?: number;
+    feePendingFromDate?: string | null;
+    feePendingTillDate?: string | null;
+    legacyArrearsAmount?: number;
+    feeAccountId?: string;
+  },
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; autoResult?: IncomingAutoCollectResponse | null; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+
+  if (typeof client.rpc === 'function') {
+    const { data, error } = await client.rpc('save_student_fee_plan', {
+      p_student_id: input.studentId,
+      p_fee_payment_mode: input.feePaymentMode,
+      p_monthly_fee_amount: input.monthlyFeeAmount,
+      p_auto_start_month: input.feePaymentMode === 'auto' ? (input.autoStartMonth ?? null) : null,
+      p_auto_deduct_day: Math.max(1, Math.min(28, input.autoDeductDay ?? 1)),
+      p_fee_pending_from_date:
+        input.feePaymentMode === 'monthly' ? (input.feePendingFromDate ?? null) : null,
+      p_fee_pending_till_date:
+        input.feePaymentMode === 'monthly' ? (input.feePendingTillDate ?? null) : null,
+      p_legacy_arrears_amount:
+        input.feePaymentMode === 'auto' ? Math.max(0, input.legacyArrearsAmount ?? 0) : 0,
+      p_applicable_fee_total: input.applicableFeeTotal,
+    });
+    if (!error) {
+      const payload = (data ?? {}) as { autoResult?: IncomingAutoCollectResponse | null };
+      return { ok: true, autoResult: payload.autoResult ?? null };
+    }
+    if (error.code !== '42883' && error.code !== 'PGRST202' && !/save_student_fee_plan/i.test(error.message)) {
+      return { ok: false, error: formatPostgresConflictError(error) };
+    }
+  }
+
+  // Fallback for pre-016 DB or mock client: update student + fee_accounts + auto collection RPC
+  const stRes = await updateStudentFeePlanSupabase(input, client);
+  if (!stRes.ok) return { ok: false, error: stRes.error };
+
+  const accRes = await upsertFeeAccountSupabase(
+    {
+      id: input.feeAccountId || crypto.randomUUID(),
+      sessionId: input.sessionId,
+      studentId: input.studentId,
+      totalApplicableFee: input.applicableFeeTotal,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    },
+    client,
+    input.maktabId
+  );
+  if (!accRes.ok) return { ok: false, error: accRes.error };
+
+  let autoResult: IncomingAutoCollectResponse | null = null;
+  if (input.feePaymentMode === 'auto' && input.isActiveStudent) {
+    const autoRes = await runIncomingAutoCollectionsSupabase(input.maktabId, undefined, client);
+    if (!autoRes.ok) return { ok: false, error: autoRes.error };
+    autoResult = autoRes.result ?? null;
+  }
+
+  return { ok: true, autoResult };
+}
+
+export async function fetchMaktabFeeStateSupabase(
+  maktabId?: string | null,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; feeAccounts: FeeAccount[]; feePayments: FeePayment[]; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, feeAccounts: [], feePayments: [], error: 'Supabase is not configured.' };
+  const cleanMaktab = maktabId?.trim() || null;
+
+  const accQ = cleanMaktab && isValidUuid(cleanMaktab)
+    ? client.from('fee_accounts').select('*').eq('maktab_id', cleanMaktab)
+    : client.from('fee_accounts').select('*');
+  const payQ = cleanMaktab && isValidUuid(cleanMaktab)
+    ? client.from('fee_payments').select('*').eq('maktab_id', cleanMaktab).order('created_at', { ascending: false })
+    : client.from('fee_payments').select('*').order('created_at', { ascending: false });
+
+  const [accRes, payRes] = await Promise.all([accQ, payQ]);
+  const err = accRes.error || payRes.error;
+  if (err) return { ok: false, feeAccounts: [], feePayments: [], error: err.message };
+
+  const feeAccounts: FeeAccount[] = (accRes.data ?? []).map((r) => ({
+    id: r.id,
+    sessionId: r.session_id,
+    studentId: r.student_id,
+    totalApplicableFee: Number(r.total_applicable_fee),
+    notes: r.notes || undefined,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  }));
+
+  const feePayments: FeePayment[] = (payRes.data ?? []).map((r) => ({
+    id: r.id,
+    feeAccountId: r.fee_account_id,
+    sessionId: r.session_id,
+    studentId: r.student_id,
+    receiptNumber: r.receipt_number,
+    amount: Number(r.amount),
+    paymentDate: r.payment_date,
+    paymentMethod: r.payment_method,
+    entryType: r.entry_type,
+    entrySource: (r.entry_source === 'auto_deduct' ? 'auto_deduct' : 'manual') as 'manual' | 'auto_deduct',
+    feeMonth: r.fee_month ?? null,
+    coveredFromDate: r.covered_from_date ?? null,
+    coveredTillDate: r.covered_till_date ?? null,
+    correctsPaymentId: r.corrects_payment_id,
+    notes: r.notes || undefined,
+    createdAt: r.created_at,
+  }));
+
+  return { ok: true, feeAccounts, feePayments };
 }
 
 export interface MigrationPreview {

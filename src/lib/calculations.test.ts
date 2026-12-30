@@ -294,6 +294,45 @@ describe('Fee Management Calculations', () => {
     expect(res.outstandingFee).toBe(0);
     expect(res.status).toBe('CLEARED');
   });
+
+  it('syncs updated student monthlyFeeAmount (₹200 -> ₹500) to applicable & outstanding fees immediately', () => {
+    const baseStudent: Student = {
+      ...makeStudent('ikhlas-fee', '1', 'Ikhlas Riyaz'),
+      feePaymentMode: 'monthly',
+      monthlyFeeAmount: 500,
+    };
+    const staleFeeAccount: FeeAccount = {
+      id: 'fa-stale',
+      sessionId: 'sess-1',
+      studentId: 'ikhlas-fee',
+      totalApplicableFee: 200,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const unpaid = calculateFeeSummary(staleFeeAccount, [], [], 200, baseStudent);
+    expect(unpaid.totalApplicableFee).toBe(500);
+    expect(unpaid.outstandingFee).toBe(500);
+    expect(unpaid.status).toBe('DUE');
+
+    const partialPayment: FeePayment = {
+      id: 'fp-200',
+      feeAccountId: 'fa-stale',
+      sessionId: 'sess-1',
+      studentId: 'ikhlas-fee',
+      receiptNumber: 'RCPT-1',
+      amount: 200,
+      paymentDate: '2026-12-01',
+      paymentMethod: 'cash',
+      entryType: 'payment',
+      createdAt: now,
+    };
+    const partial = calculateFeeSummary(staleFeeAccount, [partialPayment], [], 200, baseStudent);
+    expect(partial.totalApplicableFee).toBe(500);
+    expect(partial.totalPaid).toBe(200);
+    expect(partial.outstandingFee).toBe(300);
+    expect(partial.status).toBe('PARTIALLY_PAID');
+  });
 });
 
 describe('Eligibility-Based Automatic Merit Ranking', () => {

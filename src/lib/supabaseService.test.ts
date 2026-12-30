@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   buildLocalToCloudPreview,
   dataUrlToFile,
+  deleteAcademicSessionSupabase,
   deleteClassSupabase,
   fetchServerMeritRankings,
   getStudentPhotoSignedUrl,
@@ -10,6 +11,8 @@ import {
   insertFeePaymentSupabase,
   insertFeeWaiverSupabase,
   revokeFeeWaiverSupabase,
+  saveStudentFeePlanSupabase,
+  setActiveAcademicSessionSupabase,
   uploadStudentPhotoToSupabase,
   upsertAttendanceRecordSupabase,
   upsertStudentMarkSupabase,
@@ -400,5 +403,130 @@ describe('Supabase Write Mutations (Mocked)', () => {
     const fkRes = await deleteClassSupabase('cls-1', fkClient, maktabUuid);
     expect(fkRes.ok).toBe(false);
     expect(fkRes.error).toContain('archive the class');
+  });
+
+  it('persists 006 student fee plan fields and entry_source/fee_month in Supabase writes and fallback save', async () => {
+    const maktabUuid = '550e8400-e29b-41d4-a716-446655440000';
+    const sessionUuid = '660e8400-e29b-41d4-a716-446655440000';
+    const studentUuid = '770e8400-e29b-41d4-a716-446655440000';
+    const upserts: Record<string, Record<string, unknown>> = {};
+    const inserts: Record<string, unknown>[] = [];
+
+    const client = {
+      rpc: vi.fn(async (fn: string) => {
+        if (fn === 'save_student_fee_plan') {
+          return { data: null, error: { code: 'PGRST202', message: 'save_student_fee_plan not found' } };
+        }
+        return {
+          data: { payments_posted: 1, amount_posted: 500, skipped_existing: 0 },
+          error: null,
+        };
+      }),
+      from: vi.fn((table: string) => ({
+        upsert: vi.fn(async (payload: Record<string, unknown>) => {
+          upserts[table] = payload;
+          return { error: null };
+        }),
+        update: vi.fn(() => ({
+          eq: vi.fn(() => ({
+            eq: vi.fn(async () => ({ error: null })),
+          })),
+        })),
+        insert: vi.fn(async (payload: Record<string, unknown>) => {
+          inserts.push(payload);
+          return { error: null };
+        }),
+      })),
+    } as unknown as SupabaseClient;
+
+    const stRes = await upsertStudentSupabase(
+      {
+        id: studentUuid,
+        maktabId: maktabUuid,
+        studentCode: 'ASWJ-2026-0001',
+        rollNumber: '1',
+        fullName: 'Ikhlas Riyaz',
+        fatherName: 'Riyaz Ahmad',
+        classId: 'cls-1',
+        sessionId: sessionUuid,
+        admissionDate: '2026-09-01',
+        quranProgress: 'Nazra',
+        status: 'active',
+        feePaymentMode: 'auto',
+        monthlyFeeAmount: 500,
+        autoStartMonth: '2026-12',
+        autoDeductDay: 5,
+        legacyArrearsAmount: 200,
+        createdAt: '2026-09-01T00:00:00Z',
+        updatedAt: '2026-12-29T00:00:00Z',
+      },
+      client,
+      maktabUuid
+    );
+    expect(stRes.ok).toBe(true);
+    expect(upserts.students).toMatchObject({
+      fee_payment_mode: 'auto',
+      monthly_fee_amount: 500,
+      auto_start_month: '2026-12',
+      auto_deduct_day: 5,
+      legacy_arrears_amount: 200,
+    });
+
+    const payRes = await insertFeePaymentSupabase(
+      {
+        id: 'fp-1',
+        feeAccountId: 'fa-1',
+        sessionId: sessionUuid,
+        studentId: studentUuid,
+        receiptNumber: 'AUTO-202612-ASWJ-2026-0001',
+        amount: 500,
+        paymentDate: '2026-12-05',
+        paymentMethod: 'other',
+        entryType: 'payment',
+        entrySource: 'auto_deduct',
+        feeMonth: '2026-12',
+        coveredFromDate: '2026-12-01',
+        coveredTillDate: '2026-12-31',
+        createdAt: '2026-12-05T00:00:00Z',
+      },
+      client,
+      maktabUuid
+    );
+    expect(payRes.ok).toBe(true);
+    expect(inserts[0]).toMatchObject({
+      entry_source: 'auto_deduct',
+      fee_month: '2026-12',
+      covered_from_date: '2026-12-01',
+      covered_till_date: '2026-12-31',
+    });
+
+    const planRes = await saveStudentFeePlanSupabase(
+      {
+        studentId: studentUuid,
+        maktabId: maktabUuid,
+        sessionId: sessionUuid,
+        isActiveStudent: true,
+        feePaymentMode: 'auto',
+        monthlyFeeAmount: 500,
+        applicableFeeTotal: 500,
+        autoStartMonth: '2026-12',
+        autoDeductDay: 5,
+        legacyArrearsAmount: 200,
+      },
+      client
+    );
+    expect(planRes.ok).toBe(true);
+    expect(upserts.fee_accounts).toMatchObject({
+      session_id: sessionUuid,
+      student_id: studentUuid,
+      total_applicable_fee: 500,
+      maktab_id: maktabUuid,
+    });
+    expect(planRes.autoResult?.payments_posted).toBe(1);
+
+    const actErr = await setActiveAcademicSessionSupabase('invalid-slug', sessionUuid, client);
+    expect(actErr.ok).toBe(false);
+    const delErr = await deleteAcademicSessionSupabase(sessionUuid, 'invalid-slug', client);
+    expect(delErr.ok).toBe(false);
   });
 });

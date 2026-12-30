@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   Building2,
+  Calendar,
   CheckCircle2,
   Clock,
   Edit3,
@@ -493,6 +494,13 @@ export const SuperAdminPage: React.FC = () => {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <Link
+            to="/settings?tab=sessions"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/15 transition whitespace-nowrap"
+          >
+            <Calendar className="h-3.5 w-3.5 text-[#E5C158]" />
+            <span>{t('sessions.manageSessions')}</span>
+          </Link>
           <button
             type="button"
             onClick={openCreateAccount}

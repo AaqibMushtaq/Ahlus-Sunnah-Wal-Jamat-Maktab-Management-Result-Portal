@@ -252,8 +252,8 @@ export const ResultsPage: React.FC = () => {
           )}
         </select>
         <div className="relative">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-navy-400" />
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search student..." className="input pl-10" />
+          <Search className="absolute start-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-navy-400" />
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search student..." className="input ps-10" />
         </div>
         <select value={eligibilityFilter} onChange={(e) => setEligibilityFilter(e.target.value as 'all' | 'eligible' | 'ineligible')} className="input">
           <option value="all">All Students</option>
@@ -281,9 +281,9 @@ export const ResultsPage: React.FC = () => {
             <table className="w-full text-sm">
               <thead className="table-header">
                 <tr>
-                  <th className="px-3 py-3 text-left whitespace-nowrap">Roll</th>
-                  <th className="px-3 py-3 text-left whitespace-nowrap">Student</th>
-                  <th className="px-3 py-3 text-left whitespace-nowrap">Class</th>
+                  <th className="px-3 py-3 text-start whitespace-nowrap">Roll</th>
+                  <th className="px-3 py-3 text-start whitespace-nowrap">Student</th>
+                  <th className="px-3 py-3 text-start whitespace-nowrap">Class</th>
                   <th className="px-3 py-3 text-center whitespace-nowrap">Exam</th>
                   <th className="px-3 py-3 text-center whitespace-nowrap">Attendance</th>
                   <th className="px-3 py-3 text-center whitespace-nowrap">Grand Total</th>
@@ -292,7 +292,7 @@ export const ResultsPage: React.FC = () => {
                   <th className="px-3 py-3 text-center whitespace-nowrap">Fee</th>
                   <th className="px-3 py-3 text-center whitespace-nowrap">Rank</th>
                   <th className="px-3 py-3 text-center whitespace-nowrap">Status</th>
-                  <th className="px-3 py-3 text-right no-print whitespace-nowrap">Actions</th>
+                  <th className="px-3 py-3 text-end no-print whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-cream-200">

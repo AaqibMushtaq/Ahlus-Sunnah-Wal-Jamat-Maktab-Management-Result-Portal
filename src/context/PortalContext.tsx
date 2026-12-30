@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AcademicSession,
   ApplicationSettings,
@@ -39,10 +39,13 @@ import {
   buildTransferClassHistoryEntry,
   canSwitchActiveMaktab,
   getClassDeleteGuard,
+  getSessionDeleteGuard,
   getStudentDeleteGuard,
   inferTransferTypeForTargetClass,
+  resolveEffectiveStudentApplicableFee,
   resolveRestoreRollNumber,
   sortClassesNaturally,
+  validateAcademicSessionInput,
 } from '@/lib/maktabModel';
 import { buildBackupBundle, validateBackupJson } from '@/lib/backup';
 import { computeIncomingAutoCollections, getCurrentKolkataMonthKey } from '@/lib/feeMode';
@@ -123,9 +126,13 @@ interface PortalContextValue {
 
   // Settings & Sessions
   updateSettings: (patch: Partial<ApplicationSettings>) => void;
-  createSession: (input: Omit<AcademicSession, 'id' | 'createdAt' | 'updatedAt'>) => AcademicSession;
-  updateSession: (id: string, patch: Partial<AcademicSession>) => void;
+  createSession: (
+    input: Omit<AcademicSession, 'id' | 'createdAt' | 'updatedAt'>
+  ) => { ok: boolean; session?: AcademicSession; error?: string };
+  updateSession: (id: string, patch: Partial<AcademicSession>) => { ok: boolean; error?: string };
   setCurrentSession: (id: string) => void;
+  toggleArchiveSession: (id: string) => { ok: boolean; error?: string };
+  deleteSession: (id: string) => Promise<{ ok: boolean; error?: string }>;
 
   // Classes
   addClass: (input: { name: string; code: string; description: string; defaultFee: number }) => { ok: boolean; error?: string };
@@ -182,6 +189,18 @@ interface PortalContextValue {
   // Fees
   ensureFeeAccount: (studentId: string, applicableFee?: number) => FeeAccount;
   updateApplicableFee: (studentId: string, totalApplicableFee: number, notes?: string) => { ok: boolean; error?: string };
+  saveStudentFeePlan: (
+    studentId: string,
+    plan: {
+      feePaymentMode: 'monthly' | 'auto';
+      monthlyFeeAmount: number | null;
+      autoStartMonth?: string | null;
+      autoDeductDay?: number;
+      feePendingFromDate?: string | null;
+      feePendingTillDate?: string | null;
+      legacyArrearsAmount?: number;
+    }
+  ) => Promise<{ ok: boolean; error?: string; postedCount?: number; postedAmount?: number }>;
   recordFeePayment: (input: {
     studentId: string;
     amount: number;
@@ -193,7 +212,7 @@ interface PortalContextValue {
   recordPaymentCorrection: (originalPaymentId: string, reason: string) => { ok: boolean; error?: string };
   addFeeWaiver: (input: { studentId: string; amount: number; reason: string; approvedDate: string; notes?: string }) => { ok: boolean; error?: string };
   revokeFeeWaiver: (waiverId: string) => void;
-  syncIncomingAutoCollections: (upToMonth?: string) => { ok: boolean; posted: number; amount: number; skipped: number; error?: string };
+  syncIncomingAutoCollections: (upToMonth?: string) => Promise<{ ok: boolean; posted: number; amount: number; skipped: number; error?: string }>;
 
   // Unified 300-Mark Exam Results & Custom Field Template
   upsertExamResult: (record: SavedExamResultRecord) => void;
@@ -229,6 +248,29 @@ function loadInitialDb(): PortalDatabase {
     // Fallback to clean initial DB
   }
   return createInitialDatabase();
+}
+
+function mergeMaktabFeeStateIntoDb(
+  prev: PortalDatabase,
+  targetMaktabId: string | null,
+  liveAccounts: FeeAccount[],
+  livePayments: FeePayment[]
+): { feeAccounts: FeeAccount[]; feePayments: FeePayment[] } {
+  const maktabStudentIds = new Set(
+    prev.students
+      .filter((s) => !targetMaktabId || !s.maktabId || s.maktabId === targetMaktabId)
+      .map((s) => s.id)
+  );
+  const retainedAccounts = targetMaktabId
+    ? prev.feeAccounts.filter((a) => !maktabStudentIds.has(a.studentId))
+    : [];
+  const retainedPayments = targetMaktabId
+    ? prev.feePayments.filter((p) => !maktabStudentIds.has(p.studentId))
+    : [];
+  return {
+    feeAccounts: [...retainedAccounts, ...liveAccounts],
+    feePayments: [...livePayments, ...retainedPayments],
+  };
 }
 
 function appendAudit(logs: AuditLog[], action: string, entityType: string, entityId?: string | null, details?: Record<string, unknown>): AuditLog[] {
@@ -269,6 +311,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return initial.sessions.find((s) => s.isCurrent)?.id ?? initial.sessions[0]?.id ?? '';
   });
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const autoCatchupRanRef = useRef<Set<string>>(new Set());
   const [rawActiveMaktabId, setActiveMaktabIdState] = useState<string | null>(() => {
     try {
       const saved = sessionStorage.getItem(ACTIVE_MAKTAB_SESSION_KEY) || null;
@@ -451,6 +494,60 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }
         });
       }
+
+      // One-time-per-(Maktab, Asia/Kolkata month) automatic catch-up on load for active Auto-Collect students
+      const currentIstMonth = getCurrentKolkataMonthKey();
+      const autoMaktabIds = Array.from(
+        new Set(
+          res.data.students
+            .filter(
+              (s) =>
+                s.feePaymentMode === 'auto' &&
+                isActiveRosterStudent(s) &&
+                s.status !== 'inactive' &&
+                (!s.autoStartMonth || s.autoStartMonth <= currentIstMonth)
+            )
+            .map((s) => s.maktabId || activeMaktabId)
+            .filter((id): id is string => Boolean(id && isValidUuid(id)))
+        )
+      );
+      const existingAutoKeys = new Set(
+        res.data.feePayments
+          .filter((p) => p.entrySource === 'auto_deduct' && p.feeMonth)
+          .map((p) => `${p.studentId}:${p.feeMonth}`)
+      );
+      for (const mktId of autoMaktabIds) {
+        const needsCatchup = res.data.students.some(
+          (s) =>
+            (s.maktabId || activeMaktabId) === mktId &&
+            s.feePaymentMode === 'auto' &&
+            isActiveRosterStudent(s) &&
+            s.status !== 'inactive' &&
+            (!s.autoStartMonth || s.autoStartMonth <= currentIstMonth) &&
+            !existingAutoKeys.has(`${s.id}:${currentIstMonth}`)
+        );
+        const catchupKey = `${mktId}:${currentIstMonth}`;
+        if (!needsCatchup || autoCatchupRanRef.current.has(catchupKey)) continue;
+        autoCatchupRanRef.current.add(catchupKey);
+
+        liveSync.syncIncomingAutoCollections(mktId, curr || null, currentIstMonth).then((autoSyncRes) => {
+          if (!active || !autoSyncRes.ok || !autoSyncRes.data) return;
+          const { feeAccounts: liveAccs, feePayments: livePays, autoResult } = autoSyncRes.data;
+          if (liveAccs.length > 0 || livePays.length > 0) {
+            setDb((prev) => ({
+              ...prev,
+              ...mergeMaktabFeeStateIntoDb(prev, mktId, liveAccs, livePays),
+            }));
+          }
+          if (autoResult && autoResult.payments_posted > 0) {
+            notify(
+              'success',
+              `Auto-Collect Caught Up (${currentIstMonth})`,
+              `Posted ${autoResult.payments_posted} monthly fee entry(s) totalling ₹${autoResult.amount_posted}.`
+            );
+          }
+        });
+      }
     });
     return () => {
       active = false;
@@ -559,61 +656,125 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const createSession = useCallback(
-    (input: Omit<AcademicSession, 'id' | 'createdAt' | 'updatedAt'>): AcademicSession => {
+    (
+      input: Omit<AcademicSession, 'id' | 'createdAt' | 'updatedAt'>
+    ): { ok: boolean; session?: AcademicSession; error?: string } => {
       const now = new Date().toISOString();
-      const targetMaktabId = activeMaktabId || assignedMaktabId || null;
+      const targetMaktabId = input.maktabId ?? activeMaktabId ?? assignedMaktabId ?? null;
+      if (!isSuperAdmin && assignedMaktabId && targetMaktabId !== assignedMaktabId) {
+        return { ok: false, error: 'You can only create academic sessions for your assigned Maktab.' };
+      }
+
+      const validation = validateAcademicSessionInput({
+        maktabId: targetMaktabId,
+        name: input.name,
+        startDate: input.startDate,
+        endDate: input.endDate,
+        existingSessions: db.sessions,
+        isSupabaseConfigured,
+      });
+      if (!validation.ok) {
+        return { ok: false, error: validation.error };
+      }
+
       const newSession: AcademicSession = {
         ...input,
-        maktabId: input.maktabId ?? targetMaktabId,
+        name: validation.cleanName,
+        maktabId: targetMaktabId,
+        status: input.isCurrent && input.status === 'archived' ? 'active' : input.status,
         id: generateId(),
         createdAt: now,
         updatedAt: now,
       };
       const prevSnapshot = db;
       setDb((prev) => {
-        const sessions = input.isCurrent
+        const sessions = newSession.isCurrent
           ? prev.sessions.map((s) =>
               s.maktabId === targetMaktabId || (!s.maktabId && !isSupabaseConfigured)
                 ? { ...s, isCurrent: false }
                 : s
             )
           : prev.sessions;
-        // Do NOT auto-create 4 default attendance periods — respect explicit user dates/periods only.
         return {
           ...prev,
           sessions: [...sessions, newSession],
-          auditLogs: appendAudit(prev.auditLogs, 'CREATE_SESSION', 'academic_session', newSession.id, { name: newSession.name }),
+          auditLogs: appendAudit(prev.auditLogs, 'CREATE_SESSION', 'academic_session', newSession.id, {
+            name: newSession.name,
+            maktabId: targetMaktabId,
+          }),
         };
       });
-      setActiveSessionId(newSession.id);
-      if (isSupabaseConfigured) {
-        if (!targetMaktabId || !isValidUuid(targetMaktabId)) {
-          notify('error', 'Select a Maktab', 'Please select a specific Maktab before creating a session.');
-        } else {
-          runLiveSync(
-            prevSnapshot,
-            () => liveSync.upsertSession(newSession, 'CREATE_SESSION', undefined, targetMaktabId),
-            'Create session'
-          );
-        }
+      if (!activeMaktabId || activeMaktabId === targetMaktabId) {
+        setActiveSessionId(newSession.id);
+      }
+      if (isSupabaseConfigured && targetMaktabId) {
+        runLiveSync(
+          prevSnapshot,
+          () => liveSync.upsertSession(newSession, 'CREATE_SESSION', undefined, targetMaktabId),
+          'Create session'
+        );
       } else {
         notify('success', 'Academic session created', `${newSession.name} is now available.`);
       }
-      return newSession;
+      return { ok: true, session: newSession };
     },
-    [db, activeMaktabId, assignedMaktabId, notify, runLiveSync]
+    [db, activeMaktabId, assignedMaktabId, isSuperAdmin, notify, runLiveSync]
   );
 
   const updateSession = useCallback(
-    (id: string, patch: Partial<AcademicSession>) => {
+    (id: string, patch: Partial<AcademicSession>): { ok: boolean; error?: string } => {
       const existing = db.sessions.find((s) => s.id === id);
-      if (!existing) return;
-      const targetMaktabId = activeMaktabId || assignedMaktabId || null;
-      const updated: AcademicSession = { ...existing, ...patch, updatedAt: new Date().toISOString() };
+      if (!existing) return { ok: false, error: 'Academic session not found.' };
+
+      const targetMaktabId = patch.maktabId ?? existing.maktabId ?? activeMaktabId ?? assignedMaktabId ?? null;
+      if (!isSuperAdmin && assignedMaktabId && targetMaktabId !== assignedMaktabId) {
+        return { ok: false, error: 'You can only modify sessions inside your assigned Maktab.' };
+      }
+
+      const nextIsCurrent = patch.isCurrent ?? existing.isCurrent;
+      const nextStatus = nextIsCurrent && patch.status === 'archived'
+        ? existing.status
+        : (patch.status ?? existing.status);
+
+      if (patch.status === 'archived' && nextIsCurrent) {
+        return {
+          ok: false,
+          error: 'Active session cannot be archived. Set another session as active first.',
+        };
+      }
+
+      const validation = validateAcademicSessionInput({
+        id,
+        maktabId: targetMaktabId,
+        name: patch.name ?? existing.name,
+        startDate: patch.startDate ?? existing.startDate,
+        endDate: patch.endDate ?? existing.endDate,
+        existingSessions: db.sessions,
+        isSupabaseConfigured,
+      });
+      if (!validation.ok) {
+        return { ok: false, error: validation.error };
+      }
+
+      const updated: AcademicSession = {
+        ...existing,
+        ...patch,
+        name: validation.cleanName,
+        maktabId: targetMaktabId,
+        status: nextStatus,
+        isCurrent: nextIsCurrent,
+        updatedAt: new Date().toISOString(),
+      };
       const prevSnapshot = db;
       setDb((prev) => ({
         ...prev,
-        sessions: prev.sessions.map((s) => (s.id === id ? updated : s)),
+        sessions: prev.sessions.map((s) => {
+          if (s.id === id) return updated;
+          if (updated.isCurrent && (s.maktabId === targetMaktabId || (!s.maktabId && !isSupabaseConfigured))) {
+            return { ...s, isCurrent: false };
+          }
+          return s;
+        }),
         auditLogs: appendAudit(prev.auditLogs, 'UPDATE_SESSION', 'academic_session', id, patch),
       }));
       if (isSupabaseConfigured && targetMaktabId && isValidUuid(targetMaktabId)) {
@@ -623,37 +784,129 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           'Update session'
         );
       } else {
-        notify('success', 'Session updated');
+        notify('success', 'Session updated', updated.name);
       }
+      return { ok: true };
     },
-    [db, activeMaktabId, assignedMaktabId, notify, runLiveSync]
+    [db, activeMaktabId, assignedMaktabId, isSuperAdmin, notify, runLiveSync]
   );
 
   const setCurrentSession = useCallback(
     (id: string) => {
       const target = db.sessions.find((s) => s.id === id);
-      const targetMaktabId = activeMaktabId || assignedMaktabId || null;
+      if (!target) return;
+      const targetMaktabId = target.maktabId ?? activeMaktabId ?? assignedMaktabId ?? null;
+      if (!isSuperAdmin && assignedMaktabId && targetMaktabId !== assignedMaktabId) {
+        notify('error', 'Restricted', 'You can only activate sessions for your assigned Maktab.');
+        return;
+      }
       const prevSnapshot = db;
       setDb((prev) => ({
         ...prev,
-        sessions: prev.sessions.map((s) =>
-          !targetMaktabId || s.maktabId === targetMaktabId || (!s.maktabId && !isSupabaseConfigured)
-            ? { ...s, isCurrent: s.id === id }
-            : s
-        ),
+        sessions: prev.sessions.map((s) => {
+          if (s.id === id) {
+            return {
+              ...s,
+              isCurrent: true,
+              status: s.status === 'archived' ? 'active' : s.status,
+              updatedAt: new Date().toISOString(),
+            };
+          }
+          if (!targetMaktabId || s.maktabId === targetMaktabId || (!s.maktabId && !isSupabaseConfigured)) {
+            return { ...s, isCurrent: false };
+          }
+          return s;
+        }),
+        auditLogs: appendAudit(prev.auditLogs, 'SET_CURRENT_SESSION', 'academic_session', id, {
+          name: target.name,
+          maktabId: targetMaktabId,
+        }),
       }));
-      setActiveSessionId(id);
-      if (isSupabaseConfigured && target && targetMaktabId && isValidUuid(targetMaktabId)) {
+      if (!activeMaktabId || activeMaktabId === targetMaktabId) {
+        setActiveSessionId(id);
+      }
+      if (isSupabaseConfigured && targetMaktabId && isValidUuid(targetMaktabId)) {
         runLiveSync(
           prevSnapshot,
-          () => liveSync.upsertSession({ ...target, isCurrent: true }, 'SET_CURRENT_SESSION', undefined, targetMaktabId),
+          () => liveSync.setActiveSession(id, undefined, targetMaktabId),
           'Switch active session'
         );
       } else {
-        notify('success', 'Active session changed');
+        notify('success', 'Active session changed', target.name);
       }
     },
-    [db, activeMaktabId, assignedMaktabId, notify, runLiveSync]
+    [db, activeMaktabId, assignedMaktabId, isSuperAdmin, notify, runLiveSync]
+  );
+
+  const toggleArchiveSession = useCallback(
+    (id: string): { ok: boolean; error?: string } => {
+      const existing = db.sessions.find((s) => s.id === id);
+      if (!existing) return { ok: false, error: 'Academic session not found.' };
+      if (existing.isCurrent && existing.status !== 'archived') {
+        return {
+          ok: false,
+          error: 'Active session cannot be archived. Set another session as active first.',
+        };
+      }
+      const nextStatus = existing.status === 'archived' ? 'active' : 'archived';
+      return updateSession(id, { status: nextStatus });
+    },
+    [db.sessions, updateSession]
+  );
+
+  const deleteSession = useCallback(
+    async (id: string): Promise<{ ok: boolean; error?: string }> => {
+      const existing = db.sessions.find((s) => s.id === id);
+      if (!existing) return { ok: false, error: 'Academic session not found.' };
+      const targetMaktabId = existing.maktabId ?? activeMaktabId ?? assignedMaktabId ?? null;
+      if (!isSuperAdmin && assignedMaktabId && targetMaktabId !== assignedMaktabId) {
+        return { ok: false, error: 'You can only delete sessions inside your assigned Maktab.' };
+      }
+
+      const guard = getSessionDeleteGuard({
+        session: existing,
+        students: db.students,
+        attendancePeriods: db.attendancePeriods,
+        attendanceRecords: db.attendanceRecords,
+        subjects: db.subjects,
+        examResults: db.examResults ?? [],
+        feePayments: db.feePayments,
+        feeWaivers: db.feeWaivers,
+      });
+      if (!guard.canDelete) {
+        return { ok: false, error: guard.reason || 'Session cannot be deleted.' };
+      }
+
+      if (isSupabaseConfigured) {
+        if (!targetMaktabId || !isValidUuid(targetMaktabId)) {
+          return { ok: false, error: 'A valid Maktab UUID is required before deleting a session.' };
+        }
+        const res = await liveSync.deleteSession(existing, undefined, targetMaktabId);
+        if (!res.ok) {
+          notify('error', 'Delete session failed', res.error || 'Could not delete academic session.');
+          return { ok: false, error: res.error || 'Could not delete academic session.' };
+        }
+      }
+
+      const remainingForMaktab = db.sessions.filter(
+        (s) => s.id !== id && (s.maktabId ?? null) === (targetMaktabId ?? null)
+      );
+      setDb((prev) => ({
+        ...prev,
+        sessions: prev.sessions.filter((s) => s.id !== id),
+        auditLogs: appendAudit(prev.auditLogs, 'DELETE_SESSION', 'academic_session', id, {
+          name: existing.name,
+          maktabId: targetMaktabId,
+        }),
+      }));
+      if (activeSessionId === id) {
+        const nextActive = remainingForMaktab.find((s) => s.isCurrent) ?? remainingForMaktab[0];
+        setActiveSessionId(nextActive?.id ?? '');
+      }
+      notify('success', 'Session deleted', `"${existing.name}" deleted permanently.`);
+      return { ok: true };
+    },
+    [db, activeMaktabId, assignedMaktabId, isSuperAdmin, activeSessionId, notify]
   );
 
   const addClass = useCallback(
@@ -713,14 +966,59 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         };
       }
       const prevSnapshot = db;
-      const updated: MaktabClass = { ...existing, ...patch, updatedAt: new Date().toISOString() };
+      const now = new Date().toISOString();
+      const updated: MaktabClass = { ...existing, ...patch, updatedAt: now };
+
+      // Cascade defaultFee ONLY to students inheriting the class default (no explicit override, no payments/waivers)
+      const syncedAccounts: FeeAccount[] = [];
+      if (patch.defaultFee !== undefined && patch.defaultFee !== existing.defaultFee) {
+        const classStudentsById = new Map(
+          db.students.filter((s) => s.classId === id).map((s) => [s.id, s])
+        );
+        for (const acc of db.feeAccounts) {
+          const st = classStudentsById.get(acc.studentId);
+          if (!st) continue;
+          const hasExplicitOverride = st.monthlyFeeAmount !== null && st.monthlyFeeAmount !== undefined;
+          const hasDateRange = Boolean(
+            st.feePaymentMode !== 'auto' && st.feePendingFromDate && st.feePendingTillDate
+          );
+          if (hasExplicitOverride || hasDateRange) continue;
+          if (Math.abs(acc.totalApplicableFee - existing.defaultFee) > 0.01) continue;
+          const hasPaymentOrWaiver =
+            db.feePayments.some((p) => p.sessionId === acc.sessionId && p.studentId === acc.studentId && p.amount !== 0) ||
+            db.feeWaivers.some((w) => w.sessionId === acc.sessionId && w.studentId === acc.studentId && w.status === 'approved');
+          if (hasPaymentOrWaiver) continue;
+          syncedAccounts.push({ ...acc, totalApplicableFee: patch.defaultFee, updatedAt: now });
+        }
+      }
+      const syncedAccMap = new Map(syncedAccounts.map((a) => [a.id, a]));
+
       setDb((prev) => ({
         ...prev,
         classes: prev.classes.map((c) => (c.id === id ? updated : c)),
-        auditLogs: appendAudit(prev.auditLogs, 'UPDATE_CLASS', 'class', id, patch),
+        feeAccounts:
+          syncedAccMap.size > 0
+            ? prev.feeAccounts.map((a) => syncedAccMap.get(a.id) ?? a)
+            : prev.feeAccounts,
+        auditLogs: appendAudit(prev.auditLogs, 'UPDATE_CLASS', 'class', id, {
+          ...patch,
+          syncedStudentAccounts: syncedAccounts.length,
+        }),
       }));
       if (isSupabaseConfigured) {
-        runLiveSync(prevSnapshot, () => liveSync.upsertClass(updated, 'UPDATE_CLASS', undefined, targetMaktabId), 'Update class');
+        runLiveSync(
+          prevSnapshot,
+          async () => {
+            const clsRes = await liveSync.upsertClass(updated, 'UPDATE_CLASS', undefined, targetMaktabId);
+            if (!clsRes.ok) return clsRes;
+            for (const acc of syncedAccounts) {
+              const accRes = await liveSync.upsertFeeAccount(acc, undefined, targetMaktabId);
+              if (!accRes.ok) return accRes;
+            }
+            return clsRes;
+          },
+          'Update class'
+        );
       } else {
         notify('success', 'Class updated');
       }
@@ -963,6 +1261,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         guardianAddress: input.guardianAddress?.trim(),
         notes: input.notes?.trim(),
         status: 'active',
+        monthlyFeeAmount:
+          input.applicableFee !== undefined && (!cls || input.applicableFee !== cls.defaultFee)
+            ? input.applicableFee
+            : null,
         photoDataUrl: input.photoDataUrl ?? null,
         createdAt: now,
         updatedAt: now,
@@ -1768,37 +2070,354 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!Number.isFinite(totalApplicableFee) || totalApplicableFee < 0) {
         return { ok: false, error: 'Applicable fee cannot be negative.' };
       }
+      const student = db.students.find((s) => s.id === studentId);
+      const sessionId = student?.sessionId ?? currentSession?.id;
+      if (!sessionId) {
+        return { ok: false, error: 'No active academic session found.' };
+      }
+      const targetMaktabId = student?.maktabId ?? activeMaktabId ?? assignedMaktabId ?? null;
+      if (isSupabaseConfigured && (!targetMaktabId || !isValidUuid(targetMaktabId))) {
+        return { ok: false, error: 'A valid Maktab must be selected before updating fees.' };
+      }
+
+      const prevSnapshot = db;
       const now = new Date().toISOString();
+      const existing = db.feeAccounts.find(
+        (f) => f.sessionId === sessionId && f.studentId === studentId
+      );
+      const nextAccount: FeeAccount = existing
+        ? { ...existing, totalApplicableFee, notes: notes ?? existing.notes, updatedAt: now }
+        : {
+            id: generateId(),
+            sessionId,
+            studentId,
+            totalApplicableFee,
+            notes,
+            createdAt: now,
+            updatedAt: now,
+          };
+
+      const hasMultiMonthRange = Boolean(
+        student &&
+          student.feePaymentMode !== 'auto' &&
+          student.feePendingFromDate &&
+          student.feePendingTillDate
+      );
+      const updatedStudent: Student | null =
+        student && !hasMultiMonthRange
+          ? { ...student, monthlyFeeAmount: totalApplicableFee, updatedAt: now }
+          : null;
+
       setDb((prev) => {
-        const existing = prev.feeAccounts.find(
-          (f) => f.sessionId === currentSession.id && f.studentId === studentId
-        );
         const accounts = existing
-          ? prev.feeAccounts.map((f) =>
-              f.id === existing.id ? { ...f, totalApplicableFee, notes: notes ?? f.notes, updatedAt: now } : f
-            )
-          : [
-              ...prev.feeAccounts,
-              {
-                id: generateId(),
-                sessionId: currentSession.id,
-                studentId,
-                totalApplicableFee,
-                notes,
-                createdAt: now,
-                updatedAt: now,
-              },
-            ];
+          ? prev.feeAccounts.map((f) => (f.id === existing.id ? nextAccount : f))
+          : [...prev.feeAccounts, nextAccount];
         return {
           ...prev,
+          students: updatedStudent
+            ? prev.students.map((s) => (s.id === studentId ? updatedStudent : s))
+            : prev.students,
           feeAccounts: accounts,
-          auditLogs: appendAudit(prev.auditLogs, 'UPDATE_APPLICABLE_FEE', 'fee_account', studentId, { totalApplicableFee }),
+          auditLogs: appendAudit(prev.auditLogs, 'UPDATE_APPLICABLE_FEE', 'fee_account', studentId, {
+            totalApplicableFee,
+          }),
         };
       });
-      notify('success', 'Fee account updated', 'Ranking eligibility recalculated automatically.');
+
+      if (isSupabaseConfigured) {
+        runLiveSync(
+          prevSnapshot,
+          async () => {
+            const accRes = await liveSync.upsertFeeAccount(nextAccount, undefined, targetMaktabId);
+            if (!accRes.ok) return accRes;
+            if (updatedStudent) {
+              return liveSync.upsertStudent(
+                updatedStudent,
+                'UPDATE_APPLICABLE_FEE',
+                nextAccount,
+                undefined,
+                targetMaktabId
+              );
+            }
+            return accRes;
+          },
+          'Fee account update'
+        );
+      } else {
+        notify('success', 'Fee account updated', 'Ranking eligibility recalculated automatically.');
+      }
       return { ok: true };
     },
-    [currentSession, notify]
+    [db, currentSession, activeMaktabId, assignedMaktabId, notify, runLiveSync]
+  );
+
+  const saveStudentFeePlan = useCallback(
+    async (
+      studentId: string,
+      plan: {
+        feePaymentMode: 'monthly' | 'auto';
+        monthlyFeeAmount: number | null;
+        autoStartMonth?: string | null;
+        autoDeductDay?: number;
+        feePendingFromDate?: string | null;
+        feePendingTillDate?: string | null;
+        legacyArrearsAmount?: number;
+      }
+    ): Promise<{ ok: boolean; error?: string; postedCount?: number; postedAmount?: number }> => {
+      const student = db.students.find((s) => s.id === studentId);
+      if (!student) return { ok: false, error: 'Student not found.' };
+
+      const targetSessionId = student.sessionId || currentSession?.id;
+      if (!targetSessionId) {
+        return { ok: false, error: 'No active academic session found for this student.' };
+      }
+
+      if (
+        plan.feePaymentMode === 'monthly' &&
+        plan.feePendingFromDate &&
+        plan.feePendingTillDate &&
+        plan.feePendingTillDate < plan.feePendingFromDate
+      ) {
+        return { ok: false, error: 'Pending Till date cannot be earlier than Pending From date.' };
+      }
+
+      if (
+        plan.monthlyFeeAmount !== null &&
+        (!Number.isFinite(plan.monthlyFeeAmount) || plan.monthlyFeeAmount < 0)
+      ) {
+        return { ok: false, error: 'Monthly fee amount cannot be negative.' };
+      }
+
+      if (
+        plan.legacyArrearsAmount !== undefined &&
+        (!Number.isFinite(plan.legacyArrearsAmount) || plan.legacyArrearsAmount < 0)
+      ) {
+        return { ok: false, error: 'Legacy arrears cannot be negative.' };
+      }
+
+      const targetMaktabId = student.maktabId ?? activeMaktabId ?? assignedMaktabId ?? null;
+      if (isSupabaseConfigured && (!targetMaktabId || !isValidUuid(targetMaktabId))) {
+        return { ok: false, error: 'Please select a valid Maktab before saving the fee plan.' };
+      }
+
+      const currentIstMonth = getCurrentKolkataMonthKey();
+      const now = new Date().toISOString();
+      const cls = db.classes.find((c) => c.id === student.classId);
+      const sessionObj = db.sessions.find((s) => s.id === targetSessionId) ?? currentSession;
+      const existingAcc = db.feeAccounts.find(
+        (f) => f.sessionId === targetSessionId && f.studentId === student.id
+      );
+
+      const applicableFeeTotal = resolveEffectiveStudentApplicableFee({
+        feePaymentMode: plan.feePaymentMode,
+        monthlyFeeAmount: plan.monthlyFeeAmount,
+        feePendingFromDate: plan.feePaymentMode === 'monthly' ? (plan.feePendingFromDate ?? null) : null,
+        feePendingTillDate: plan.feePaymentMode === 'monthly' ? (plan.feePendingTillDate ?? null) : null,
+        existingApplicableFee: existingAcc?.totalApplicableFee,
+        classDefaultFee: cls?.defaultFee,
+        sessionDefaultFee: sessionObj?.defaultAnnualFee,
+      });
+
+      const deductDay = Math.max(1, Math.min(28, Number(plan.autoDeductDay ?? 1) || 1));
+      // Preserve non-destructive legacy arrears when switching between modes unless explicitly zeroed inside auto mode
+      const nextArrears =
+        plan.feePaymentMode === 'auto'
+          ? Math.max(0, plan.legacyArrearsAmount ?? student.legacyArrearsAmount ?? 0)
+          : (student.legacyArrearsAmount ?? 0);
+
+      const updatedStudent: Student = {
+        ...student,
+        feePaymentMode: plan.feePaymentMode,
+        monthlyFeeAmount: plan.monthlyFeeAmount,
+        autoStartMonth:
+          plan.feePaymentMode === 'auto' ? (plan.autoStartMonth || currentIstMonth) : null,
+        autoDeductDay: deductDay,
+        feePendingFromDate:
+          plan.feePaymentMode === 'monthly' && plan.feePendingFromDate ? plan.feePendingFromDate : null,
+        feePendingTillDate:
+          plan.feePaymentMode === 'monthly' && plan.feePendingTillDate ? plan.feePendingTillDate : null,
+        legacyArrearsAmount: nextArrears,
+        updatedAt: now,
+      };
+
+      const isEligibleAutoStudent =
+        isActiveRosterStudent(updatedStudent) && updatedStudent.status !== 'inactive';
+
+      if (isSupabaseConfigured) {
+        const syncRes = await liveSync.saveStudentFeePlan({
+          studentId: updatedStudent.id,
+          maktabId: targetMaktabId!,
+          sessionId: targetSessionId,
+          isActiveStudent: isEligibleAutoStudent,
+          feePaymentMode: plan.feePaymentMode,
+          monthlyFeeAmount: plan.monthlyFeeAmount,
+          applicableFeeTotal,
+          autoStartMonth: updatedStudent.autoStartMonth,
+          autoDeductDay: deductDay,
+          feePendingFromDate: updatedStudent.feePendingFromDate,
+          feePendingTillDate: updatedStudent.feePendingTillDate,
+          legacyArrearsAmount: nextArrears,
+          feeAccountId: existingAcc?.id,
+        });
+
+        if (!syncRes.ok) {
+          notify('error', 'Save fee plan failed', syncRes.error || 'Could not save fee plan to Supabase.');
+          return { ok: false, error: syncRes.error || 'Could not save fee plan to Supabase.' };
+        }
+
+        const liveAccounts = syncRes.data?.feeAccounts ?? [];
+        const livePayments = syncRes.data?.feePayments ?? [];
+        const postedCount = syncRes.data?.autoResult?.payments_posted ?? 0;
+        const postedAmount = syncRes.data?.autoResult?.amount_posted ?? 0;
+
+        setDb((prev) => {
+          const merged =
+            liveAccounts.length > 0 || livePayments.length > 0
+              ? mergeMaktabFeeStateIntoDb(prev, targetMaktabId, liveAccounts, livePayments)
+              : {
+                  feeAccounts: existingAcc
+                    ? prev.feeAccounts.map((f) =>
+                        f.id === existingAcc.id
+                          ? { ...f, totalApplicableFee: applicableFeeTotal, updatedAt: now }
+                          : f
+                      )
+                    : [
+                        ...prev.feeAccounts,
+                        {
+                          id: generateId(),
+                          sessionId: targetSessionId,
+                          studentId: updatedStudent.id,
+                          totalApplicableFee: applicableFeeTotal,
+                          createdAt: now,
+                          updatedAt: now,
+                        },
+                      ],
+                  feePayments: prev.feePayments,
+                };
+          return {
+            ...prev,
+            students: prev.students.map((s) => (s.id === updatedStudent.id ? updatedStudent : s)),
+            feeAccounts: merged.feeAccounts,
+            feePayments: merged.feePayments,
+            auditLogs: appendAudit(prev.auditLogs, 'SAVE_STUDENT_FEE_PLAN', 'student', updatedStudent.id, {
+              feePaymentMode: plan.feePaymentMode,
+              monthlyFeeAmount: plan.monthlyFeeAmount,
+              applicableFeeTotal,
+              postedCount,
+            }),
+          };
+        });
+
+        if (plan.feePaymentMode === 'auto' && postedCount > 0) {
+          notify(
+            'success',
+            'Auto-Collect Saved & Posted',
+            `${updatedStudent.fullName} — saved & posted ₹${postedAmount} for ${postedCount} elapsed month(s).`
+          );
+        } else {
+          notify(
+            'success',
+            'Fee Plan Saved',
+            `${updatedStudent.fullName} — applicable fee synced (${applicableFeeTotal}).`
+          );
+        }
+        return { ok: true, postedCount, postedAmount };
+      }
+
+      // Local Demo Mode: persist fee plan + synced feeAccount + instant Auto-Collect month posting
+      const nextAutoPayments: FeePayment[] = [];
+      let accountId = existingAcc?.id ?? generateId();
+
+      if (plan.feePaymentMode === 'auto' && isEligibleAutoStudent) {
+        const existingAutoKeys = new Set(
+          db.feePayments
+            .filter((p) => p.entrySource === 'auto_deduct' && p.feeMonth)
+            .map((p) => `${p.studentId}:${p.feeMonth}`)
+        );
+        const monthlyRate =
+          plan.monthlyFeeAmount ?? existingAcc?.totalApplicableFee ?? cls?.defaultFee ?? sessionObj?.defaultAnnualFee ?? 0;
+        const autoRes = computeIncomingAutoCollections({
+          students: [
+            {
+              id: updatedStudent.id,
+              studentCode: updatedStudent.studentCode,
+              feePaymentMode: 'auto',
+              autoStartMonth: updatedStudent.autoStartMonth || currentIstMonth,
+              autoDeductDay: deductDay,
+              monthlyFeeAmount: monthlyRate,
+              isActive: true,
+            },
+          ],
+          existingAutoKeys,
+          upToMonth: currentIstMonth,
+        });
+
+        if (autoRes.ok && autoRes.paymentsPosted.length > 0) {
+          for (const post of autoRes.paymentsPosted) {
+            const [y, m] = post.feeMonth.split('-').map(Number);
+            const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+            const payDay = Math.min(deductDay, lastDay);
+            nextAutoPayments.push({
+              id: generateId(),
+              feeAccountId: accountId,
+              sessionId: targetSessionId,
+              studentId: updatedStudent.id,
+              receiptNumber: post.receiptNumber,
+              amount: post.amount,
+              paymentDate: `${post.feeMonth}-${String(payDay).padStart(2, '0')}`,
+              paymentMethod: 'other',
+              entryType: 'payment',
+              entrySource: 'auto_deduct',
+              feeMonth: post.feeMonth,
+              coveredFromDate: `${post.feeMonth}-01`,
+              coveredTillDate: `${post.feeMonth}-${String(lastDay).padStart(2, '0')}`,
+              notes: `Standing monthly auto-collection for ${post.feeMonth}`,
+              createdAt: now,
+            });
+          }
+        }
+      }
+
+      const nextAccount: FeeAccount = existingAcc
+        ? { ...existingAcc, totalApplicableFee: applicableFeeTotal, updatedAt: now }
+        : {
+            id: accountId,
+            sessionId: targetSessionId,
+            studentId: updatedStudent.id,
+            totalApplicableFee: applicableFeeTotal,
+            createdAt: now,
+            updatedAt: now,
+          };
+
+      setDb((prev) => ({
+        ...prev,
+        students: prev.students.map((s) => (s.id === updatedStudent.id ? updatedStudent : s)),
+        feeAccounts: existingAcc
+          ? prev.feeAccounts.map((f) => (f.id === existingAcc.id ? nextAccount : f))
+          : [...prev.feeAccounts, nextAccount],
+        feePayments:
+          nextAutoPayments.length > 0 ? [...nextAutoPayments, ...prev.feePayments] : prev.feePayments,
+        auditLogs: appendAudit(prev.auditLogs, 'SAVE_STUDENT_FEE_PLAN', 'student', updatedStudent.id, {
+          feePaymentMode: plan.feePaymentMode,
+          monthlyFeeAmount: plan.monthlyFeeAmount,
+          applicableFeeTotal,
+          postedCount: nextAutoPayments.length,
+        }),
+      }));
+
+      const postedAmount = nextAutoPayments.reduce((s, p) => s + p.amount, 0);
+      if (nextAutoPayments.length > 0) {
+        notify(
+          'success',
+          'Auto-Collect Saved & Posted',
+          `${updatedStudent.fullName} — posted ₹${postedAmount} for ${nextAutoPayments.length} month(s).`
+        );
+      } else {
+        notify('success', 'Fee Plan Saved', `${updatedStudent.fullName} — fee balance synchronized.`);
+      }
+      return { ok: true, postedCount: nextAutoPayments.length, postedAmount };
+    },
+    [db, currentSession, activeMaktabId, assignedMaktabId, notify]
   );
 
   const recordFeePayment = useCallback(
@@ -2024,8 +2643,77 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const syncIncomingAutoCollections = useCallback(
-    (upToMonth?: string) => {
+    async (
+      upToMonth?: string
+    ): Promise<{ ok: boolean; posted: number; amount: number; skipped: number; error?: string }> => {
       const targetMonth = upToMonth?.trim() || getCurrentKolkataMonthKey();
+
+      if (isSupabaseConfigured) {
+        const targetMaktabIds =
+          activeMaktabId && isValidUuid(activeMaktabId)
+            ? [activeMaktabId]
+            : Array.from(
+                new Set(
+                  (db.maktabs ?? [])
+                    .filter((m) => m.status === 'active' && isValidUuid(m.id))
+                    .map((m) => m.id)
+                )
+              );
+
+        if (targetMaktabIds.length === 0) {
+          notify('error', 'Select a Maktab', 'Please select a Maktab before syncing Auto-Collect months.');
+          return { ok: false, posted: 0, amount: 0, skipped: 0, error: 'No active Maktab selected.' };
+        }
+
+        let posted = 0;
+        let amount = 0;
+        let skipped = 0;
+
+        for (const mktId of targetMaktabIds) {
+          const syncRes = await liveSync.syncIncomingAutoCollections(
+            mktId,
+            currentSession?.id ?? null,
+            targetMonth
+          );
+          if (!syncRes.ok) {
+            notify('error', 'Auto-Collect sync failed', syncRes.error || 'Could not sync auto collections.');
+            return {
+              ok: false,
+              posted,
+              amount,
+              skipped,
+              error: syncRes.error || 'Could not sync auto collections.',
+            };
+          }
+          posted += syncRes.data?.autoResult?.payments_posted ?? 0;
+          amount += syncRes.data?.autoResult?.amount_posted ?? 0;
+          skipped += syncRes.data?.autoResult?.skipped_existing ?? 0;
+
+          const liveAccounts = syncRes.data?.feeAccounts ?? [];
+          const livePayments = syncRes.data?.feePayments ?? [];
+          if (liveAccounts.length > 0 || livePayments.length > 0) {
+            setDb((prev) => ({
+              ...prev,
+              ...mergeMaktabFeeStateIntoDb(prev, mktId, liveAccounts, livePayments),
+              auditLogs: appendAudit(
+                prev.auditLogs,
+                'RUN_INCOMING_AUTO_COLLECTIONS',
+                'fee_payments',
+                targetMonth,
+                { maktabId: mktId, posted, amount, skipped }
+              ),
+            }));
+          }
+        }
+
+        notify(
+          posted > 0 ? 'success' : 'info',
+          `Auto-Collect Synced (${targetMonth})`,
+          `${posted} payment(s) posted (₹${amount}), ${skipped} already existed.`
+        );
+        return { ok: true, posted, amount, skipped };
+      }
+
       const existingAutoKeys = new Set(
         db.feePayments
           .filter((p) => p.entrySource === 'auto_deduct' && p.feeMonth)
@@ -2128,7 +2816,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         skipped: res.skippedExisting,
       };
     },
-    [db, currentSession, notify]
+    [db, currentSession, activeMaktabId, notify]
   );
 
   const exportBackupJson = useCallback(() => {
@@ -2396,6 +3084,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       createSession,
       updateSession,
       setCurrentSession,
+      toggleArchiveSession,
+      deleteSession,
       addClass,
       updateClass,
       toggleArchiveClass,
@@ -2420,6 +3110,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       upsertStudentMark,
       ensureFeeAccount,
       updateApplicableFee,
+      saveStudentFeePlan,
       recordFeePayment,
       recordPaymentCorrection,
       addFeeWaiver,
@@ -2456,6 +3147,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       createSession,
       updateSession,
       setCurrentSession,
+      toggleArchiveSession,
+      deleteSession,
       addClass,
       updateClass,
       toggleArchiveClass,
@@ -2480,6 +3173,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       upsertStudentMark,
       ensureFeeAccount,
       updateApplicableFee,
+      saveStudentFeePlan,
       recordFeePayment,
       recordPaymentCorrection,
       addFeeWaiver,

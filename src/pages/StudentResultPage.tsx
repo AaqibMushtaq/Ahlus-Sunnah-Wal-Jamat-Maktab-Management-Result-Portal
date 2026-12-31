@@ -282,16 +282,16 @@ export const StudentResultPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-4 max-w-[210mm] mx-auto bg-[#FAF8F3] print:bg-white print:max-w-none print:space-y-0 overflow-x-hidden">
-      {/* Web Action Bar (Hidden in Print) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 no-print">
+    <div className="flex flex-col gap-2 lg:gap-2.5 lg:h-[calc(100vh-var(--topbar-h,6.5rem))] lg:overflow-hidden max-w-[210mm] mx-auto w-full bg-[#FAF8F3] print:h-auto print:overflow-visible print:bg-white print:max-w-none print:gap-0 overflow-x-hidden">
+      {/* Slim Web Action Bar (Hidden in Print) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 shrink-0 no-print">
         <Link
           to={
             fromHistory
               ? `/students/${student.id}?tab=history`
               : `/results?classId=${targetClassId || student.classId}`
           }
-          className="btn-secondary px-3 py-1.5 text-xs"
+          className="btn-secondary px-2.5 py-1 text-xs"
         >
           <ArrowLeft className={cn('h-3.5 w-3.5', isRtl && 'rotate-180')} /> {t('common.back')}
         </Link>
@@ -300,20 +300,23 @@ export const StudentResultPage: React.FC = () => {
             type="button"
             disabled={isDownloadingPdf}
             onClick={() => void handleDownloadPdf()}
-            className="btn-gold px-3 py-1.5 text-xs disabled:opacity-70"
+            className="btn-gold px-3 py-1 text-xs disabled:opacity-70"
           >
             <Download className="h-3.5 w-3.5" />{' '}
             {isDownloadingPdf ? t('common.downloadingPdf') : t('common.downloadPdf')}
           </button>
-          <button type="button" onClick={() => window.print()} className="btn-primary px-3 py-1.5 text-xs">
+          <button type="button" onClick={() => window.print()} className="btn-primary px-3 py-1 text-xs">
             <Printer className="h-3.5 w-3.5" /> {t('common.print')}
           </button>
         </div>
       </div>
 
-      {/* Multi-Exam Switcher (Hidden in Print) */}
-      {studentExams.length > 1 && (
-        <div className="card p-2.5 flex flex-wrap items-center gap-2 no-print">
+      {/* Fallback Exam Switcher — only rendered when examId is not already selected in URL */}
+      {!requestedExamId && studentExams.length > 1 && (
+        <div
+          data-testid="exam-basis-switcher"
+          className="card p-2 flex flex-wrap items-center gap-1.5 shrink-0 no-print"
+        >
           <span className="text-xs font-bold uppercase text-navy-500 me-1">{t('exam.basis')}:</span>
           {studentExams.map((ex) => {
             const active =
@@ -325,7 +328,7 @@ export const StudentResultPage: React.FC = () => {
                 type="button"
                 onClick={() => setSearchParams({ examId: ex.id })}
                 className={cn(
-                  'rounded-xl px-3 py-1.5 text-xs font-bold transition border',
+                  'rounded-lg px-2.5 py-1 text-xs font-bold transition border',
                   active
                     ? 'bg-[#0F1E36] text-[#C59B27] border-[#0F1E36]'
                     : 'bg-white text-navy-700 border-cream-300 hover:bg-cream-50'
@@ -339,94 +342,102 @@ export const StudentResultPage: React.FC = () => {
         </div>
       )}
 
-      {/* Printable A4 Official Result Card (210mm x 297mm proportions across screen, print, and PDF) */}
+      {/* Single-Screen Desktop (100vh) + Identical A4 Portrait Sheet (Print & PDF) */}
       <article
         ref={cardRef}
         id="official-result-card-a4"
         data-testid="a4-result-card"
-        className="result-card-a4 mx-auto w-full max-w-[210mm] sm:min-h-[297mm] print:w-[210mm] print:min-h-[297mm] print:max-w-none flex flex-col rounded-2xl overflow-hidden border border-[#0F1E36]/15 bg-white shadow-card print:rounded-none print:border-0 print:shadow-none"
+        className="result-card-a4 mx-auto w-full max-w-[210mm] lg:flex-1 lg:min-h-0 print:flex-none print:w-[210mm] print:min-h-[297mm] print:max-w-none flex flex-col justify-between rounded-2xl overflow-hidden border border-[#0F1E36]/15 bg-white shadow-card print:rounded-none print:border-0 print:shadow-none"
       >
         {/* 1. Clean Navy Masthead (Zero Pills, Zero Date Chips, Subtle Geometric Lattice) */}
         <header
-          className="relative bg-[#0F1E36] text-white px-5 sm:px-8 py-4 sm:py-5 print:py-3.5 border-b-[3px] border-[#C59B27] text-center overflow-hidden"
+          className="relative shrink-0 bg-[#0F1E36] text-white px-5 sm:px-7 py-2.5 sm:py-3 print:py-4 border-b-[3px] border-[#C59B27] text-center overflow-hidden"
           style={{
             backgroundImage:
               'radial-gradient(circle at 20% 25%, rgba(197, 155, 39, 0.08) 0%, transparent 45%), repeating-linear-gradient(45deg, rgba(197, 155, 39, 0.035) 0px, rgba(197, 155, 39, 0.035) 1px, transparent 1px, transparent 18px), repeating-linear-gradient(-45deg, rgba(197, 155, 39, 0.035) 0px, rgba(197, 155, 39, 0.035) 1px, transparent 1px, transparent 18px)',
           }}
         >
           <div className="relative z-10 flex flex-col items-center">
-            <div className="mb-1.5 inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#C59B27]/50 bg-[#C59B27]/10 text-[#C59B27]">
-              <BookOpen className="h-4 w-4" aria-hidden="true" />
+            <div className="mb-1 inline-flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center rounded-full border border-[#C59B27]/50 bg-[#C59B27]/10 text-[#C59B27]">
+              <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
             </div>
-            <p className="text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.22em] text-[#C59B27]">
+            <p className="text-[9.5px] sm:text-[10.5px] font-bold uppercase tracking-[0.22em] text-[#C59B27]">
               {t('app.umbrella')}
             </p>
-            <h1 className="mt-0.5 text-lg sm:text-2xl print:text-xl font-extrabold tracking-tight text-white">
+            <h1 className="mt-0.5 text-base sm:text-xl print:text-2xl font-extrabold tracking-tight text-white">
               {maktabTitle}
             </h1>
-            <p className="mt-0.5 text-[11px] sm:text-xs font-bold uppercase tracking-[0.16em] text-cream-200/90">
+            <p className="text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.16em] text-cream-200/90">
               {t('result.officialCardTitle')}
             </p>
-            <p className="mt-1 text-xs text-cream-200/85">
+            <p className="mt-0.5 text-[11px] text-cream-200/85">
               {t('app.session')}: <strong className="text-white ltr-num">{session.name}</strong>
             </p>
           </div>
         </header>
 
-        <div className="flex-1 flex flex-col justify-between p-4 sm:p-7 print:p-6 gap-4 print:gap-3.5">
-          <div className="space-y-4 print:space-y-3">
-          {/* 2. Student Details Grid (No Student ID, No Avatar, Plain Roll No., Exam Type & Exam Date) */}
+        <div className="flex-1 min-h-0 flex flex-col justify-between p-3 sm:p-4 lg:p-3.5 xl:p-4 print:p-6 gap-2 xl:gap-3 print:gap-3.5">
+          <div className="space-y-2 xl:space-y-2.5 print:space-y-3">
+          {/* 2. Student Details Grid (No Student ID, No Avatar, Single-Line Fields) */}
           <section
             aria-label="Student Details"
             className="rounded-xl border border-cream-300/90 border-s-4 border-s-[#C59B27] bg-[#FAF8F3] divide-y divide-cream-200/90 text-start"
           >
             {/* Row 1: Student Name | Father's Name */}
             <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 a4-grid-2 divide-y sm:divide-y-0 sm:divide-x sm:rtl:divide-x-reverse print:divide-y-0 print:divide-x divide-cream-200/90">
-              <div className="px-3.5 py-2.5">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-navy-400 block">
+              <div className="px-3 py-1.5 print:py-2.5">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-navy-400 block">
                   {t('result.studentName')}
                 </span>
-                <span className="text-sm sm:text-base font-extrabold text-[#0F1E36]">
+                <span className="text-sm sm:text-[15px] font-extrabold text-[#0F1E36] block truncate" title={student.fullName}>
                   {student.fullName}
                 </span>
               </div>
-              <div className="px-3.5 py-2.5">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-navy-400 block">
+              <div className="px-3 py-1.5 print:py-2.5">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-navy-400 block">
                   {t('result.fatherName')}
                 </span>
-                <span className="text-sm font-bold text-navy-800">{student.fatherName}</span>
+                <span className="text-xs sm:text-sm font-bold text-navy-800 block truncate" title={student.fatherName}>
+                  {student.fatherName}
+                </span>
               </div>
             </div>
 
-            {/* Row 2: Class | Roll No. | Exam Type | Highlighted Exam Date */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 print:grid-cols-4 a4-grid-4 divide-y sm:divide-y-0 sm:divide-x sm:rtl:divide-x-reverse print:divide-y-0 print:divide-x divide-cream-200/90">
-              <div className="px-3.5 py-2.5">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-navy-400 block">
+            {/* Row 2: Class (single-line) | Roll No. | Exam Type | Highlighted Exam Date */}
+            <div className="grid grid-cols-2 sm:grid-cols-[1.55fr_0.6fr_1.15fr_0.95fr] print:grid-cols-[1.55fr_0.6fr_1.15fr_0.95fr] a4-grid-row2 divide-y sm:divide-y-0 sm:divide-x sm:rtl:divide-x-reverse print:divide-y-0 print:divide-x divide-cream-200/90">
+              <div className="px-3 py-1.5 print:py-2.5 min-w-0">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-navy-400 block">
                   {t('dir.colClass')}
                 </span>
-                <span className="text-xs sm:text-sm font-bold text-[#0F1E36]">{result.className}</span>
+                <span
+                  data-testid="card-class-value"
+                  className="text-xs sm:text-[13px] font-bold text-[#0F1E36] whitespace-nowrap block truncate"
+                  title={result.className}
+                >
+                  {result.className}
+                </span>
               </div>
-              <div className="px-3.5 py-2.5">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-navy-400 block">
+              <div className="px-3 py-1.5 print:py-2.5">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-navy-400 block">
                   {t('result.rollNo')}
                 </span>
-                <span className="text-xs sm:text-sm font-extrabold text-[#0F1E36] tabular-nums ltr-num">
+                <span className="text-xs sm:text-sm font-extrabold text-[#0F1E36] tabular-nums ltr-num whitespace-nowrap">
                   {plainRollNo}
                 </span>
               </div>
-              <div className="px-3.5 py-2.5">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-navy-400 block">
+              <div className="px-3 py-1.5 print:py-2.5">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-navy-400 block">
                   {t('exam.type')}
                 </span>
-                <span className="inline-flex items-center rounded-md bg-white border border-cream-300 px-2 py-0.5 text-[11px] sm:text-xs font-extrabold text-[#0F1E36]">
+                <span className="inline-flex items-center rounded-md bg-white border border-cream-300 px-1.5 py-0.5 text-[11px] font-extrabold text-[#0F1E36] whitespace-nowrap">
                   {cardTypeLabel}
                 </span>
               </div>
-              <div className="px-3.5 py-2.5 bg-gold-50/90">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-gold-800 block">
+              <div className="px-3 py-1.5 print:py-2.5 bg-gold-50/90">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-gold-800 block">
                   {t('exam.date')}
                 </span>
-                <span className="text-xs sm:text-sm font-extrabold text-[#0F1E36] tabular-nums ltr-num">
+                <span className="text-xs sm:text-[13px] font-extrabold text-[#0F1E36] tabular-nums ltr-num whitespace-nowrap">
                   {savedExam?.examDate ? formatDate(savedExam.examDate) : '—'}
                 </span>
               </div>
@@ -436,8 +447,8 @@ export const StudentResultPage: React.FC = () => {
             {(quranStudiedText || deeniyaatSyllabusText) && (
               <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 a4-grid-2 divide-y sm:divide-y-0 sm:divide-x sm:rtl:divide-x-reverse print:divide-y-0 print:divide-x divide-cream-200/90">
                 {quranStudiedText && (
-                  <div className={cn('px-3.5 py-2', !deeniyaatSyllabusText && 'sm:col-span-2')}>
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-navy-400 block">
+                  <div className={cn('px-3 py-1.5', !deeniyaatSyllabusText && 'sm:col-span-2')}>
+                    <span className="text-[9.5px] font-bold uppercase tracking-wider text-navy-400 block">
                       {t('result.quranMemorised')}
                     </span>
                     <span dir="auto" className="text-xs font-semibold text-navy-800">
@@ -446,8 +457,8 @@ export const StudentResultPage: React.FC = () => {
                   </div>
                 )}
                 {deeniyaatSyllabusText && (
-                  <div className={cn('px-3.5 py-2', !quranStudiedText && 'sm:col-span-2')}>
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-navy-400 block">
+                  <div className={cn('px-3 py-1.5', !quranStudiedText && 'sm:col-span-2')}>
+                    <span className="text-[9.5px] font-bold uppercase tracking-wider text-navy-400 block">
                       {t('exam.deeniyaatSyllabus')}
                     </span>
                     <span dir="auto" className="text-xs font-semibold text-navy-800">
@@ -461,27 +472,27 @@ export const StudentResultPage: React.FC = () => {
 
           {/* Draft / Pending / Ineligibility Alert Banner (when applicable) */}
           {!result.isRankingEligible && result.ineligibilityReason && (
-            <div className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-rose-900">
+            <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-rose-900">
               <AlertCircle
                 className={cn(
-                  'h-4 w-4 shrink-0 mt-0.5',
+                  'h-4 w-4 shrink-0',
                   isDraftOrPending ? 'text-rose-500' : 'text-rose-600'
                 )}
               />
-              <div className="text-xs">
-                <p className="font-bold">{result.ineligibilityReason}</p>
-                <p className="text-[11px] text-rose-700">{t('result.rankWithheldNote')}</p>
+              <div className="text-[11px] leading-snug">
+                <span className="font-bold">{result.ineligibilityReason}</span>{' '}
+                <span className="text-rose-700">{t('result.rankWithheldNote')}</span>
               </div>
             </div>
           )}
 
           {/* 3. Academic Performance Table (No Progress Bars, Grouped Highlights) */}
           <section aria-label="Academic Performance">
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-xl border border-b-0 border-cream-300 bg-[#FAF8F3] px-3.5 py-2">
-              <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#0F1E36]">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-xl border border-b-0 border-cream-300 bg-[#FAF8F3] px-3 py-1.5">
+              <h2 className="text-[11px] font-extrabold uppercase tracking-wider text-[#0F1E36]">
                 {t('result.academicPerformance')}
               </h2>
-              <span className="rounded-md border border-[#C59B27]/40 bg-white px-2.5 py-0.5 text-[11px] font-extrabold text-[#0F1E36] tabular-nums ltr-num">
+              <span className="rounded-md border border-[#C59B27]/40 bg-white px-2 py-0.5 text-[10.5px] font-extrabold text-[#0F1E36] tabular-nums ltr-num">
                 {t('result.maxMarks')}: {formatCompactMark(result.grandMaxMarks)}
               </span>
             </div>
@@ -674,24 +685,24 @@ export const StudentResultPage: React.FC = () => {
 
             {/* Desktop & Print Editorial 6-Column Table */}
             <div className="hidden sm:block print:block a4-desktop-table overflow-x-auto rounded-b-xl border border-cream-300 bg-white">
-              <table className="w-full text-xs sm:text-sm print:text-xs border-collapse">
-                <thead className="bg-[#0F1E36] text-cream-100 text-[11px] uppercase tracking-wider">
+              <table className="w-full text-xs print:text-xs border-collapse">
+                <thead className="bg-[#0F1E36] text-cream-100 text-[10.5px] uppercase tracking-wider">
                   <tr>
-                    <th className="px-3.5 py-2.5 text-start font-bold">{t('result.colSubject')}</th>
-                    <th className="px-3 py-2.5 text-center font-bold">{t('result.colObtained')}</th>
-                    <th className="px-3 py-2.5 text-center font-bold">{t('result.colOutOf')}</th>
-                    <th className="px-3 py-2.5 text-center font-bold">{t('result.colPct')}</th>
-                    <th className="px-3 py-2.5 text-center font-bold">{t('result.colStatus')}</th>
-                    <th className="px-3.5 py-2.5 text-start font-bold">{t('result.colRemarks')}</th>
+                    <th className="px-3 py-1.5 print:py-2.5 text-start font-bold">{t('result.colSubject')}</th>
+                    <th className="px-2.5 py-1.5 print:py-2.5 text-center font-bold">{t('result.colObtained')}</th>
+                    <th className="px-2.5 py-1.5 print:py-2.5 text-center font-bold">{t('result.colOutOf')}</th>
+                    <th className="px-2.5 py-1.5 print:py-2.5 text-center font-bold">{t('result.colPct')}</th>
+                    <th className="px-2.5 py-1.5 print:py-2.5 text-center font-bold">{t('result.colStatus')}</th>
+                    <th className="px-3 py-1.5 print:py-2.5 text-start font-bold">{t('result.colRemarks')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-cream-200">
                   {quranRows.length > 0 && (
                     <>
                       <tr className="bg-amber-50/75 border-s-4 border-s-[#C59B27]">
-                        <td colSpan={6} className="px-3.5 py-1.5">
+                        <td colSpan={6} className="px-3 py-1 print:py-1.5">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#0F1E36]">
+                            <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#0F1E36]">
                               {tTerm(displayTpl.firstAssessmentLabel)}
                             </span>
                             <span className="rounded-md border border-gold-300 bg-white px-2 py-0.5 text-[10px] font-bold text-[#0F1E36] tabular-nums ltr-num">
@@ -714,24 +725,24 @@ export const StudentResultPage: React.FC = () => {
                             : '—';
                         return (
                           <tr key={sub.subjectId}>
-                            <td className="px-3.5 py-2 font-semibold text-[#0F1E36]">
+                            <td className="px-3 py-1 xl:py-1.5 print:py-2 font-semibold text-[#0F1E36]">
                               {tTerm(sub.subjectName)}
                             </td>
-                            <td className="px-3 py-2 text-center font-bold text-[#0F1E36] tabular-nums ltr-num">
+                            <td className="px-2.5 py-1 xl:py-1.5 print:py-2 text-center font-bold text-[#0F1E36] tabular-nums ltr-num">
                               {sub.isAbsent
                                 ? 'AB'
                                 : sub.obtainedMarks !== null
                                   ? formatCompactMark(sub.obtainedMarks)
                                   : '—'}
                             </td>
-                            <td className="px-3 py-2 text-center font-semibold text-navy-600 tabular-nums ltr-num">
+                            <td className="px-2.5 py-1 xl:py-1.5 print:py-2 text-center font-semibold text-navy-600 tabular-nums ltr-num">
                               {formatCompactMark(sub.maxMarks)}
                             </td>
-                            <td className="px-3 py-2 text-center font-semibold text-navy-700 tabular-nums ltr-num">
+                            <td className="px-2.5 py-1 xl:py-1.5 print:py-2 text-center font-semibold text-navy-700 tabular-nums ltr-num">
                               {rowPct}
                             </td>
-                            <td className="px-3 py-2 text-center">{renderStatusPill(badge)}</td>
-                            <td dir="auto" className="px-3.5 py-2 text-xs text-navy-600">
+                            <td className="px-2.5 py-1 xl:py-1.5 print:py-2 text-center">{renderStatusPill(badge)}</td>
+                            <td dir="auto" className="px-3 py-1 xl:py-1.5 print:py-2 text-[11px] text-navy-600">
                               {sub.remarks || '—'}
                             </td>
                           </tr>
@@ -739,22 +750,22 @@ export const StudentResultPage: React.FC = () => {
                       })}
                       {hasMultipleQuranRows && (
                         <tr className="bg-[#E6F6EC] text-[#15803D] font-bold">
-                          <td className="px-3.5 py-2 text-[#0F1E36] font-extrabold">
+                          <td className="px-3 py-1 xl:py-1.5 print:py-2 text-[#0F1E36] font-extrabold">
                             {tTerm(displayTpl.firstAssessmentTotalLabel)}
                           </td>
-                          <td className="px-3 py-2 text-center font-extrabold text-[#0F1E36] tabular-nums ltr-num">
+                          <td className="px-2.5 py-1 xl:py-1.5 print:py-2 text-center font-extrabold text-[#0F1E36] tabular-nums ltr-num">
                             {formatCompactMark(quranSubtotalObtained)}
                           </td>
-                          <td className="px-3 py-2 text-center font-bold text-[#0F1E36] tabular-nums ltr-num">
+                          <td className="px-2.5 py-1 xl:py-1.5 print:py-2 text-center font-bold text-[#0F1E36] tabular-nums ltr-num">
                             {formatCompactMark(quranSubtotalMax)}
                           </td>
-                          <td className="px-3 py-2 text-center font-bold text-[#0F1E36] tabular-nums ltr-num">
+                          <td className="px-2.5 py-1 xl:py-1.5 print:py-2 text-center font-bold text-[#0F1E36] tabular-nums ltr-num">
                             {quranSubtotalMax > 0
                               ? `${formatNumber((quranSubtotalObtained / quranSubtotalMax) * 100)}%`
                               : '—'}
                           </td>
-                          <td className="px-3 py-2 text-center">{renderStatusPill(quranSubtotalBadge)}</td>
-                          <td dir="auto" className="px-3.5 py-2 text-xs text-[#15803D] font-medium">
+                          <td className="px-2.5 py-1 xl:py-1.5 print:py-2 text-center">{renderStatusPill(quranSubtotalBadge)}</td>
+                          <td dir="auto" className="px-3 py-1 xl:py-1.5 print:py-2 text-[11px] text-[#15803D] font-medium">
                             {quranSubtotalRemark || '—'}
                           </td>
                         </tr>
@@ -765,9 +776,9 @@ export const StudentResultPage: React.FC = () => {
                   {deeniyaatRows.length > 0 && (
                     <>
                       <tr className="bg-amber-50/75 border-s-4 border-s-[#C59B27]">
-                        <td colSpan={6} className="px-3.5 py-1.5">
+                        <td colSpan={6} className="px-3 py-1 print:py-1.5">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#0F1E36]">
+                            <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#0F1E36]">
                               {tTerm(displayTpl.secondAssessmentLabel)}
                             </span>
                             <span className="rounded-md border border-gold-300 bg-white px-2 py-0.5 text-[10px] font-bold text-[#0F1E36] tabular-nums ltr-num">
@@ -789,24 +800,24 @@ export const StudentResultPage: React.FC = () => {
                             : '—';
                         return (
                           <tr key={sub.subjectId} className="bg-[#E6F6EC] text-[#15803D] font-bold">
-                            <td className="px-3.5 py-2 font-extrabold text-[#0F1E36]">
+                            <td className="px-3 py-1 xl:py-1.5 print:py-2 font-extrabold text-[#0F1E36]">
                               {tTerm(sub.subjectName)}
                             </td>
-                            <td className="px-3 py-2 text-center font-extrabold text-[#0F1E36] tabular-nums ltr-num">
+                            <td className="px-2.5 py-1 xl:py-1.5 print:py-2 text-center font-extrabold text-[#0F1E36] tabular-nums ltr-num">
                               {sub.isAbsent
                                 ? 'AB'
                                 : sub.obtainedMarks !== null
                                   ? formatCompactMark(sub.obtainedMarks)
                                   : '—'}
                             </td>
-                            <td className="px-3 py-2 text-center font-bold text-[#0F1E36] tabular-nums ltr-num">
+                            <td className="px-2.5 py-1 xl:py-1.5 print:py-2 text-center font-bold text-[#0F1E36] tabular-nums ltr-num">
                               {formatCompactMark(sub.maxMarks)}
                             </td>
-                            <td className="px-3 py-2 text-center font-bold text-[#0F1E36] tabular-nums ltr-num">
+                            <td className="px-2.5 py-1 xl:py-1.5 print:py-2 text-center font-bold text-[#0F1E36] tabular-nums ltr-num">
                               {rowPct}
                             </td>
-                            <td className="px-3 py-2 text-center">{renderStatusPill(badge)}</td>
-                            <td dir="auto" className="px-3.5 py-2 text-xs text-[#15803D] font-medium">
+                            <td className="px-2.5 py-1 xl:py-1.5 print:py-2 text-center">{renderStatusPill(badge)}</td>
+                            <td dir="auto" className="px-3 py-1 xl:py-1.5 print:py-2 text-[11px] text-[#15803D] font-medium">
                               {sub.remarks || '—'}
                             </td>
                           </tr>
@@ -828,20 +839,20 @@ export const StudentResultPage: React.FC = () => {
                         : '—';
                     return (
                       <tr key={sub.subjectId}>
-                        <td className="px-3.5 py-2 font-semibold text-[#0F1E36]">
+                        <td className="px-3 py-1 xl:py-1.5 print:py-2 font-semibold text-[#0F1E36]">
                           {tTerm(sub.subjectName)}
                         </td>
-                        <td className="px-3 py-2 text-center font-bold text-[#0F1E36] tabular-nums ltr-num">
+                        <td className="px-2.5 py-1 xl:py-1.5 print:py-2 text-center font-bold text-[#0F1E36] tabular-nums ltr-num">
                           {sub.obtainedMarks !== null ? formatCompactMark(sub.obtainedMarks) : '—'}
                         </td>
-                        <td className="px-3 py-2 text-center font-semibold text-navy-600 tabular-nums ltr-num">
+                        <td className="px-2.5 py-1 xl:py-1.5 print:py-2 text-center font-semibold text-navy-600 tabular-nums ltr-num">
                           {formatCompactMark(sub.maxMarks)}
                         </td>
-                        <td className="px-3 py-2 text-center font-semibold text-navy-700 tabular-nums ltr-num">
+                        <td className="px-2.5 py-1 xl:py-1.5 print:py-2 text-center font-semibold text-navy-700 tabular-nums ltr-num">
                           {rowPct}
                         </td>
-                        <td className="px-3 py-2 text-center">{renderStatusPill(badge)}</td>
-                        <td dir="auto" className="px-3.5 py-2 text-xs text-navy-600">
+                        <td className="px-2.5 py-1 xl:py-1.5 print:py-2 text-center">{renderStatusPill(badge)}</td>
+                        <td dir="auto" className="px-3 py-1 xl:py-1.5 print:py-2 text-[11px] text-navy-600">
                           {sub.remarks || '—'}
                         </td>
                       </tr>
@@ -850,9 +861,9 @@ export const StudentResultPage: React.FC = () => {
 
                   {/* Attendance Row (Slate Blue with Inline Summary) */}
                   <tr className="bg-[#EEF4FA] text-[#334155]">
-                    <td className="px-3.5 py-2">
+                    <td className="px-3 py-1.5 print:py-2">
                       <div className="font-bold text-[#0F1E36]">{tTerm(displayTpl.attendanceLabel)}</div>
-                      <div className="text-[11px] font-semibold tabular-nums ltr-num mt-0.5">
+                      <div className="text-[10.5px] font-semibold tabular-nums ltr-num">
                         <span>{t('result.totalDaysLabel')}: {formatCompactMark(result.attendance.totalWorkingDays)}</span>
                         {' · '}
                         <span className="text-[#15803D] font-bold">{t('result.presentLabel')}: {formatCompactMark(result.attendance.totalPresentDays)}</span>
@@ -860,37 +871,37 @@ export const StudentResultPage: React.FC = () => {
                         <span className="text-red-600 font-bold">{t('result.absentLabel')}: {formatCompactMark(result.attendance.totalAbsentDays)}</span>
                       </div>
                     </td>
-                    <td className="px-3 py-2 text-center font-bold text-[#0F1E36] tabular-nums ltr-num">
+                    <td className="px-2.5 py-1.5 print:py-2 text-center font-bold text-[#0F1E36] tabular-nums ltr-num">
                       {formatNumber(result.attendance.attendanceMarks)}
                     </td>
-                    <td className="px-3 py-2 text-center font-semibold text-[#334155] tabular-nums ltr-num">
+                    <td className="px-2.5 py-1.5 print:py-2 text-center font-semibold text-[#334155] tabular-nums ltr-num">
                       {formatCompactMark(result.attendance.attendanceMaxMarks)}
                     </td>
-                    <td className="px-3 py-2 text-center font-semibold text-[#334155] tabular-nums ltr-num">
+                    <td className="px-2.5 py-1.5 print:py-2 text-center font-semibold text-[#334155] tabular-nums ltr-num">
                       {formatNumber(result.attendance.attendancePercentage)}%
                     </td>
-                    <td className="px-3 py-2 text-center">{renderStatusPill(attendanceBadge)}</td>
-                    <td dir="auto" className="px-3.5 py-2 text-xs text-[#334155]">
+                    <td className="px-2.5 py-1.5 print:py-2 text-center">{renderStatusPill(attendanceBadge)}</td>
+                    <td dir="auto" className="px-3 py-1.5 print:py-2 text-[11px] text-[#334155]">
                       {attendanceRemark || '—'}
                     </td>
                   </tr>
 
                   {/* Deep Navy Grand Total Row */}
                   <tr className="bg-[#0F1E36] text-white font-extrabold">
-                    <td className="px-3.5 py-2.5">{t('exam.grandTotal')}</td>
-                    <td className="px-3 py-2.5 text-center text-[#C59B27] tabular-nums ltr-num">
+                    <td className="px-3 py-1.5 xl:py-2 print:py-2.5">{t('exam.grandTotal')}</td>
+                    <td className="px-2.5 py-1.5 xl:py-2 print:py-2.5 text-center text-[#C59B27] tabular-nums ltr-num">
                       {formatNumber(result.grandTotal)}
                     </td>
-                    <td className="px-3 py-2.5 text-center text-cream-100 tabular-nums ltr-num">
+                    <td className="px-2.5 py-1.5 xl:py-2 print:py-2.5 text-center text-cream-100 tabular-nums ltr-num">
                       {formatCompactMark(result.grandMaxMarks)}
                     </td>
-                    <td className="px-3 py-2.5 text-center text-[#C59B27] tabular-nums ltr-num">
+                    <td className="px-2.5 py-1.5 xl:py-2 print:py-2.5 text-center text-[#C59B27] tabular-nums ltr-num">
                       {formatNumber(result.percentage)}%
                     </td>
-                    <td className="px-3 py-2.5 text-center">
+                    <td className="px-2.5 py-1.5 xl:py-2 print:py-2.5 text-center">
                       {renderStatusPill(grandTotalBadge, result.grade)}
                     </td>
-                    <td dir="auto" className="px-3.5 py-2.5 text-xs font-medium text-cream-200/90">
+                    <td dir="auto" className="px-3 py-1.5 xl:py-2 print:py-2.5 text-[11px] font-medium text-cream-200/90">
                       {overallRemark || result.gradeRemarks || '—'}
                     </td>
                   </tr>
@@ -902,14 +913,14 @@ export const StudentResultPage: React.FC = () => {
           {/* 4. Two Outcome Cards Only (Result & Official Rank — NO Fee Status, NO Duplicate Totals) */}
           <section
             aria-label="Result Outcome"
-            className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 a4-grid-2 gap-3"
+            className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 a4-grid-2 gap-2.5"
           >
-            <div className="rounded-xl border border-cream-300 bg-[#FAF8F3] px-4 py-3 flex items-center justify-between gap-3">
+            <div className="rounded-xl border border-cream-300 bg-[#FAF8F3] px-3.5 py-2 print:py-3 flex items-center justify-between gap-3">
               <div>
-                <p className="text-[10px] font-extrabold uppercase tracking-wider text-navy-500">
+                <p className="text-[9.5px] font-extrabold uppercase tracking-wider text-navy-500">
                   {t('result.result')}
                 </p>
-                <div className="mt-1 flex items-center gap-2">
+                <div className="mt-0.5 flex items-center gap-2">
                   {savedExam?.examStatus === 'draft' ? (
                     <Badge variant="gold">{t('exam.draft')}</Badge>
                   ) : savedExam?.examStatus === 'pending' ? (
@@ -923,21 +934,21 @@ export const StudentResultPage: React.FC = () => {
                   )}
                 </div>
               </div>
-              <div className="flex h-9 w-9 items-center justify-center rounded-full bg-white border border-cream-300 text-[#15803D]">
+              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-white border border-cream-300 text-[#15803D]">
                 {result.isPass ? (
-                  <CheckCircle2 className="h-5 w-5" />
+                  <CheckCircle2 className="h-4 w-4" />
                 ) : (
-                  <Clock className="h-5 w-5 text-amber-600" />
+                  <Clock className="h-4 w-4 text-amber-600" />
                 )}
               </div>
             </div>
 
-            <div className="rounded-xl border border-[#C59B27]/50 bg-gold-50/70 px-4 py-3 flex items-center justify-between gap-3">
+            <div className="rounded-xl border border-[#C59B27]/50 bg-gold-50/70 px-3.5 py-2 print:py-3 flex items-center justify-between gap-3">
               <div>
-                <p className="text-[10px] font-extrabold uppercase tracking-wider text-gold-800">
+                <p className="text-[9.5px] font-extrabold uppercase tracking-wider text-gold-800">
                   {t('result.officialRank')}
                 </p>
-                <p className="mt-1 text-base sm:text-lg font-extrabold text-[#0F1E36] tabular-nums ltr-num">
+                <p className="mt-0.5 text-sm sm:text-base font-extrabold text-[#0F1E36] tabular-nums ltr-num">
                   {result.isRankingEligible ? (
                     ordinalSuffix(result.officialRank)
                   ) : (
@@ -945,32 +956,32 @@ export const StudentResultPage: React.FC = () => {
                   )}
                 </p>
               </div>
-              <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#0F1E36] text-[#C59B27]">
-                <Award className="h-5 w-5" />
+              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#0F1E36] text-[#C59B27]">
+                <Award className="h-4 w-4" />
               </div>
             </div>
           </section>
           </div>
 
           {/* 5. Four Signatures & Marks/Grade Scale Footer */}
-          <section aria-label="Official Verification and Signatures" className="mt-auto pt-3 space-y-3">
-            <div className="flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-navy-500">
+          <section aria-label="Official Verification and Signatures" className="mt-auto pt-1 print:pt-3 space-y-1.5 xl:space-y-2 print:space-y-3 shrink-0">
+            <div className="flex items-center gap-1.5 text-[9.5px] font-extrabold uppercase tracking-wider text-navy-500">
               <ShieldCheck className="h-3.5 w-3.5 text-[#C59B27]" />
               <span>{t('result.signaturesTitle')}</span>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 print:grid-cols-4 a4-grid-4 gap-4 sm:gap-5 pt-7 print:pt-6 text-center text-[11px] font-bold text-navy-700">
-              <div className="border-t border-navy-400 pt-1.5">{t('result.sigTeacher1')}</div>
-              <div className="border-t border-navy-400 pt-1.5">{t('result.sigTeacher2')}</div>
-              <div className="border-t border-navy-400 pt-1.5">{t('result.sigController')}</div>
-              <div className="border-t border-navy-400 pt-1.5">{t('result.sigHead')}</div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 print:grid-cols-4 a4-grid-4 gap-3 sm:gap-4 pt-4 xl:pt-5 print:pt-7 text-center text-[10.5px] font-bold text-navy-700">
+              <div className="border-t border-navy-400 pt-1">{t('result.sigTeacher1')}</div>
+              <div className="border-t border-navy-400 pt-1">{t('result.sigTeacher2')}</div>
+              <div className="border-t border-navy-400 pt-1">{t('result.sigController')}</div>
+              <div className="border-t border-navy-400 pt-1">{t('result.sigHead')}</div>
             </div>
 
-            <footer className="border-t border-cream-200 pt-3 space-y-2">
-              <div className="rounded-xl border border-cream-300 bg-[#FAF8F3] px-4 py-2.5 text-center space-y-1.5">
-                <p className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#0F1E36]">
+            <footer className="border-t border-cream-200 pt-2 space-y-1">
+              <div className="rounded-lg border border-cream-300 bg-[#FAF8F3] px-3 py-1.5 print:py-2.5 text-center space-y-1">
+                <p className="text-[9.5px] font-extrabold uppercase tracking-[0.16em] text-[#0F1E36]">
                   {t('result.marksGradeScale')}
                 </p>
-                <div className="flex flex-wrap items-center justify-center gap-1.5 text-[10px] text-navy-700">
+                <div className="flex flex-wrap items-center justify-center gap-1 text-[9.5px] text-navy-700">
                   {gradeScaleList.map((g, idx) => {
                     const label =
                       g.minPercentage > 0
@@ -979,7 +990,7 @@ export const StudentResultPage: React.FC = () => {
                     return (
                       <span
                         key={g.grade}
-                        className="rounded-md border border-cream-300 bg-white px-2 py-0.5 font-bold text-[#0F1E36] ltr-num"
+                        className="rounded border border-cream-300 bg-white px-1.5 py-0.5 font-bold text-[#0F1E36] ltr-num"
                       >
                         {label}
                       </span>
@@ -987,7 +998,7 @@ export const StudentResultPage: React.FC = () => {
                   })}
                 </div>
               </div>
-              <p className="text-center text-[10px] font-bold tracking-wide text-navy-500">
+              <p className="text-center text-[9.5px] font-bold tracking-wide text-navy-500">
                 {t('result.officialRecordFooter')}
               </p>
             </footer>

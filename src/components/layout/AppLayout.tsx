@@ -257,7 +257,12 @@ export const AppLayout: React.FC = () => {
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-x-hidden print:h-auto print:overflow-visible">
+      <div
+        className={cn(
+          'flex-1 flex flex-col min-w-0 min-h-0 overflow-x-hidden print:h-auto print:overflow-visible',
+          isSuperAdmin && activeMaktab ? '[--topbar-h:8.5rem]' : '[--topbar-h:6.5rem]'
+        )}
+      >
         {/* Slim 56px Top Header */}
         <header className="sticky top-0 z-30 h-14 shrink-0 flex items-center justify-between gap-2 sm:gap-3 border-b border-navy-800 bg-[#0F1E36] text-white sm:border-slate-200/80 sm:bg-white sm:text-[#0F1E36] px-3 sm:px-5 no-print">
           {/* Left: Menu trigger + clean Context Breadcrumb Pill */}

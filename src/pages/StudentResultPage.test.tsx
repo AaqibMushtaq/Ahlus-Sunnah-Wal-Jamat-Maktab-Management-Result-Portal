@@ -236,19 +236,47 @@ describe('Redesigned A4 Official Academic Result Card', () => {
       footerHtml.indexOf('Ihya-ul-Makatib Khrew · Official Academic Record')
     );
 
-    // Explicit A4 portrait proportions & zero action buttons inside captured <article>
+    // Explicit single-screen 100vh desktop wrapper + A4 portrait print/PDF target & zero action buttons inside <article>
+    expect(html).toContain('lg:h-[calc(100vh-var(--topbar-h,6.5rem))]');
+    expect(html).toContain('lg:overflow-hidden');
+
     const articleMatch = html.match(/<article[^>]*id="official-result-card-a4"[\s\S]*?<\/article>/i);
     expect(articleMatch).toBeTruthy();
     const articleHtml = articleMatch![0];
     expect(articleHtml).toContain('data-testid="a4-result-card"');
     expect(articleHtml).toContain('max-w-[210mm]');
-    expect(articleHtml).toContain('sm:min-h-[297mm]');
+    expect(articleHtml).toContain('lg:flex-1');
     expect(articleHtml).toContain('print:w-[210mm]');
     expect(articleHtml).toContain('print:min-h-[297mm]');
     expect(articleHtml).toContain('a4-desktop-table');
     expect(articleHtml).toContain('a4-mobile-only');
     expect(articleHtml).not.toContain('no-print');
     expect(articleHtml).not.toContain('Download PDF');
+
+    // Single-line CLASS cell (`whitespace-nowrap` inside weighted Row 2 grid)
+    expect(detailsHtml).toContain('data-testid="card-class-value"');
+    expect(detailsHtml).toContain('whitespace-nowrap');
+    expect(detailsHtml).toContain('a4-grid-row2');
+  });
+
+  it('hides redundant Exam Basis switcher when examId is already present in URL and shows fallback only without examId', () => {
+    setupCardFixture({ examType: 'annual' });
+    const baseExam = stateHolder.db.examResults![0];
+    stateHolder.db.examResults = [
+      baseExam,
+      {
+        ...baseExam,
+        id: 'er-card-2',
+        examType: 'monthly',
+        examDate: '2026-11-30',
+      },
+    ];
+
+    const withExamIdHtml = renderCard('/results/st-card-1?examId=er-card-1');
+    expect(withExamIdHtml).not.toContain('data-testid="exam-basis-switcher"');
+
+    const withoutExamIdHtml = renderCard('/results/st-card-1');
+    expect(withoutExamIdHtml).toContain('data-testid="exam-basis-switcher"');
   });
 
   it('switches card label cleanly between Semester Marks Card and Monthly Marks Card and shows Quran Studied only when non-empty', () => {

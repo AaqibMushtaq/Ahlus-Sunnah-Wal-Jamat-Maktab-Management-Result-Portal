@@ -707,24 +707,27 @@ export function buildResultsTableLayout(
   template: SavedExamFieldTemplate
 ): ResultsTableLayoutPlan {
   const showClassColumn = !selectedClassId || selectedClassId === 'all';
-  const student = showClassColumn ? 13.5 : 17.5;
+  const student = showClassColumn ? 13.2 : 17.0;
   const classCol = showClassColumn ? 8.0 : 0;
-  const attendance = 6.5;
-  const grandTotal = 7.5;
-  const percentage = 4.8;
-  const grade = 4.4;
-  const fee = 6.0;
-  const rank = 5.0;
-  const status = 6.0;
-  const actions = 7.8;
+  const attendance = 6.2;
+  const grandTotal = 6.6;
+  const percentage = 4.5;
+  const grade = 4.2;
+  const fee = 5.5;
+  const rank = 4.7;
+  const status = 5.5;
+  const actions = 8.4;
 
   const fixedSum =
     student + classCol + attendance + grandTotal + percentage + grade + fee + rank + status + actions;
   const examBudgetPct = Math.max(20, Number((100 - fixedSum).toFixed(4)));
 
   const qWeights = template.quranFields.map((f) => (f.label.trim().length > 10 ? 1.25 : 1.0));
-  const subWeight = 1.4;
-  const dWeights = template.deeniyaatFields.map((f) => (f.label.trim().length > 10 ? 1.25 : 1.2));
+  const subWeight = 1.48;
+  // Give single-column Second Assessment extra width so "SECOND ASSESSMENT" never breaks mid-word
+  const dWeights = template.deeniyaatFields.map((f) =>
+    template.deeniyaatFields.length === 1 ? 1.78 : f.label.trim().length > 10 ? 1.25 : 1.15
+  );
   const totalWeight =
     qWeights.reduce((acc, w) => acc + w, 0) + subWeight + dWeights.reduce((acc, w) => acc + w, 0) || 1;
 

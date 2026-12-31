@@ -157,35 +157,35 @@ export const ResultsPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 no-print">
-        <div>
-          <h2 className="text-2xl font-extrabold text-navy-900">Class-wise Results</h2>
-          <p className="text-sm text-navy-500">
-            Academic marks are preserved for every student. Official rank is assigned strictly to fee-cleared eligible students.
+    <div className="space-y-4">
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 no-print">
+        <div className="min-w-0">
+          <h2 className="text-xl sm:text-2xl font-extrabold text-navy-900">Class-wise Results</h2>
+          <p className="text-xs sm:text-sm text-navy-500">
+            Academic marks are preserved for every student. Official rank applies strictly to fee-cleared eligible students.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap lg:flex-nowrap items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() => setBatchMarksOpen(true)}
-            className="btn-gold"
+            className="btn-gold px-3 py-1.5 text-xs whitespace-nowrap"
           >
-            <Plus className="h-4 w-4" /> Add Exam Marks for All Students
+            <Plus className="h-3.5 w-3.5" /> Add Exam Marks for All Students
           </button>
           <button
             type="button"
             onClick={() => setFieldsModalOpen(true)}
-            className="btn-secondary"
+            className="btn-secondary px-2.5 py-1.5 text-xs whitespace-nowrap"
           >
-            <Settings2 className="h-4 w-4 text-gold-700" /> {t('template.customizeButton')} ({formatCompactMark(overallMaxTotal)})
+            <Settings2 className="h-3.5 w-3.5 text-gold-700" /> {t('template.customizeCompact')} ({formatCompactMark(overallMaxTotal)})
           </button>
           <button
             onClick={handleExportCsv}
             disabled={filteredResults.length === 0}
-            className="btn-secondary"
+            className="btn-secondary px-2.5 py-1.5 text-xs whitespace-nowrap"
           >
-            <FileSpreadsheet className="h-4 w-4" /> Export CSV
+            <FileSpreadsheet className="h-3.5 w-3.5" /> Export CSV
           </button>
           <button
             onClick={() =>
@@ -199,12 +199,12 @@ export const ResultsPage: React.FC = () => {
               )
             }
             disabled={filteredResults.length === 0}
-            className="btn-secondary"
+            className="btn-secondary px-2.5 py-1.5 text-xs whitespace-nowrap"
           >
-            <Download className="h-4 w-4" /> PDF
+            <Download className="h-3.5 w-3.5" /> PDF
           </button>
-          <button onClick={() => window.print()} className="btn-primary">
-            <Printer className="h-4 w-4" /> Print
+          <button onClick={() => window.print()} className="btn-primary px-2.5 py-1.5 text-xs whitespace-nowrap">
+            <Printer className="h-3.5 w-3.5" /> Print
           </button>
         </div>
       </div>
@@ -294,11 +294,11 @@ export const ResultsPage: React.FC = () => {
                 <col style={{ width: `${tableLayout.colWidthsPct.status}%` }} />
                 <col style={{ width: `${tableLayout.colWidthsPct.actions}%` }} />
               </colgroup>
-              <thead className="bg-[#0F1E36] text-cream-100 text-[10px] xl:text-[11px] uppercase tracking-wide">
+              <thead className="bg-[#0F1E36] text-cream-100 text-[9.5px] xl:text-[10.5px] uppercase tracking-normal">
                 <tr>
                   <th
                     rowSpan={2}
-                    className="px-1.5 sm:px-2 py-2 text-start border-e border-navy-700/80 whitespace-normal break-words leading-tight"
+                    className="px-1.5 sm:px-2 py-2 text-start border-e border-navy-700/80 whitespace-normal break-normal hyphens-none leading-tight"
                   >
                     {t('dir.colStudent')}
                   </th>
@@ -306,26 +306,29 @@ export const ResultsPage: React.FC = () => {
                     <th
                       rowSpan={2}
                       data-testid="results-class-col"
-                      className="px-1.5 sm:px-2 py-2 text-start border-e border-navy-700/80 whitespace-normal break-words leading-tight"
+                      className="px-1.5 sm:px-2 py-2 text-start border-e border-navy-700/80 whitespace-normal break-normal hyphens-none leading-tight"
                     >
                       {t('dir.colClass')}
                     </th>
                   )}
                   <th
                     colSpan={activeTemplate.quranFields.length + 1}
-                    className="px-1.5 sm:px-2 py-1.5 text-center border-b border-e border-navy-700/80 text-[#E5C158] font-extrabold whitespace-normal break-words leading-tight"
+                    className="px-1.5 py-1.5 text-center border-b border-e border-navy-700/80 text-[#E5C158] font-extrabold whitespace-normal break-normal hyphens-none leading-tight"
                   >
                     {tTerm(activeTemplate.firstAssessmentLabel)} ({formatCompactMark(quranMaxTotal)} Marks)
                   </th>
                   <th
                     colSpan={activeTemplate.deeniyaatFields.length}
-                    className="px-1.5 sm:px-2 py-1.5 text-center border-b border-e border-navy-700/80 text-[#E5C158] font-extrabold whitespace-normal break-words leading-tight"
+                    className="px-1 py-1.5 text-center border-b border-e border-navy-700/80 text-[#E5C158] font-extrabold whitespace-normal break-normal hyphens-none leading-tight"
                   >
-                    {tTerm(activeTemplate.secondAssessmentLabel)} ({formatCompactMark(deeniyaatMaxTotal)} Marks)
+                    <div>{tTerm(activeTemplate.secondAssessmentLabel)}</div>
+                    <div className="text-[9px] font-bold text-[#E5C158]/90 ltr-num">
+                      ({formatCompactMark(deeniyaatMaxTotal)} Marks)
+                    </div>
                   </th>
                   <th
                     rowSpan={2}
-                    className="px-1 sm:px-1.5 py-2 text-center border-e border-navy-700/80 normal-case tracking-normal font-bold leading-tight whitespace-normal break-words"
+                    className="px-1 py-2 text-center border-e border-navy-700/80 normal-case tracking-normal font-bold leading-tight whitespace-normal break-normal hyphens-none"
                   >
                     <div>{tTerm(activeTemplate.attendanceLabel)}</div>
                     <div className="text-[10px] font-normal text-cream-200/80 ltr-num">
@@ -334,7 +337,7 @@ export const ResultsPage: React.FC = () => {
                   </th>
                   <th
                     rowSpan={2}
-                    className="px-1 sm:px-1.5 py-2 text-center border-e border-navy-700/80 normal-case tracking-normal font-bold leading-tight whitespace-normal break-words"
+                    className="px-1 py-2 text-center border-e border-navy-700/80 normal-case tracking-normal font-bold leading-tight whitespace-normal break-normal hyphens-none"
                   >
                     <div>{t('exam.grandTotal')}</div>
                     <div className="text-[10px] font-normal text-[#E5C158] ltr-num">
@@ -360,14 +363,14 @@ export const ResultsPage: React.FC = () => {
                     rowSpan={2}
                     className="px-1.5 sm:px-2 py-2 text-end no-print normal-case tracking-normal font-bold whitespace-nowrap"
                   >
-                    {t('result.colCard')}
+                    {t('result.colActions')}
                   </th>
                 </tr>
-                <tr className="bg-navy-800/95 text-[10px] xl:text-[11px] font-bold normal-case tracking-normal text-cream-100">
+                <tr className="bg-navy-800/95 text-[10px] xl:text-[10.5px] font-bold normal-case tracking-normal text-cream-100">
                   {activeTemplate.quranFields.map((f) => (
                     <th
                       key={f.id}
-                      className="px-1 sm:px-1.5 py-1.5 text-center border-e border-navy-700/60 whitespace-normal break-words leading-tight"
+                      className="px-1 py-1.5 text-center border-e border-navy-700/60 whitespace-normal break-normal hyphens-none leading-tight"
                     >
                       <div>{tTerm(f.label)}</div>
                       <div className="text-[10px] text-cream-300 font-normal ltr-num">
@@ -375,14 +378,14 @@ export const ResultsPage: React.FC = () => {
                       </div>
                     </th>
                   ))}
-                  <th className="px-1 sm:px-1.5 py-1.5 text-center border-e border-navy-700/80 bg-emerald-950/50 text-emerald-200 font-extrabold whitespace-normal break-words leading-tight">
+                  <th className="px-1 py-1.5 text-center border-e border-navy-700/80 bg-emerald-950/50 text-emerald-200 font-extrabold whitespace-normal break-normal hyphens-none leading-tight">
                     <div>{tTerm(activeTemplate.firstAssessmentTotalLabel)}</div>
                     <div className="text-[10px] font-normal ltr-num">/{formatCompactMark(quranMaxTotal)}</div>
                   </th>
                   {activeTemplate.deeniyaatFields.map((f) => (
                     <th
                       key={f.id}
-                      className="px-1 sm:px-1.5 py-1.5 text-center border-e border-navy-700/80 whitespace-normal break-words leading-tight"
+                      className="px-1 py-1.5 text-center border-e border-navy-700/80 whitespace-normal break-normal hyphens-none leading-tight"
                     >
                       <div>{tTerm(f.label)}</div>
                       <div className="text-[10px] text-cream-300 font-normal ltr-num">
@@ -517,47 +520,48 @@ export const ResultsPage: React.FC = () => {
                         <Badge variant="red" className="px-1.5 py-0.5 text-[10px] leading-tight">Fail</Badge>
                       )}
                     </td>
-                    <td className="px-1.5 sm:px-2 py-2 text-end no-print">
-                      <div className="flex flex-col items-end gap-1">
+                    <td className="px-1.5 py-2 text-end no-print">
+                      <div className="inline-flex items-center justify-end gap-1 whitespace-nowrap">
                         <Link
                           to={r.savedExam ? `/results/${r.student.id}?examId=${encodeURIComponent(r.savedExam.id)}` : `/results/${r.student.id}`}
-                          className="inline-flex items-center gap-0.5 rounded-md bg-[#0F1E36] px-1.5 py-0.5 text-[10px] font-bold text-[#E5C158] hover:bg-navy-800 whitespace-nowrap transition"
+                          className="inline-flex items-center gap-0.5 rounded bg-[#0F1E36] px-1.5 py-0.5 text-[10px] font-bold text-[#E5C158] hover:bg-navy-800 transition"
                           title="Open Official Result Card"
                         >
-                          Card <span aria-hidden="true">{isRtl ? '←' : '→'}</span>
+                          {t('result.colCard')} <span aria-hidden="true">{isRtl ? '←' : '→'}</span>
                         </Link>
-                        <div className="flex flex-wrap items-center justify-end gap-1">
-                          {r.savedExam && r.savedExam.examStatus !== 'published' && (
-                            <button
-                              type="button"
-                              onClick={() => publishExamResult(r.savedExam!.id)}
-                              className="rounded bg-emerald-600 px-1.5 py-0.5 text-[9.5px] font-bold text-white hover:bg-emerald-700 whitespace-nowrap"
-                            >
-                              Publish
-                            </button>
-                          )}
-                          <Link
-                            to={`/students/${r.student.id}`}
-                            className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-700 hover:underline whitespace-nowrap"
-                            title="Add / Edit 300-Mark Exam"
+                        {r.savedExam && r.savedExam.examStatus !== 'published' && (
+                          <button
+                            type="button"
+                            onClick={() => publishExamResult(r.savedExam!.id)}
+                            className="rounded bg-emerald-600 px-1 py-0.5 text-[9.5px] font-bold text-white hover:bg-emerald-700"
+                            title="Publish exam result"
                           >
-                            <Edit3 className="h-3 w-3" /> Marks
-                          </Link>
-                          {r.savedExam && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (confirm(`Delete saved exam result for ${r.student.fullName}?`)) {
-                                  deleteExamResult(r.savedExam!.id);
-                                }
-                              }}
-                              className="p-0.5 text-navy-400 hover:text-red-600 inline-flex align-middle"
-                              title="Delete exam result"
-                            >
-                              <Trash2 className="h-3 w-3" />
-                            </button>
-                          )}
-                        </div>
+                            Pub
+                          </button>
+                        )}
+                        <Link
+                          to={`/students/${r.student.id}`}
+                          className="p-1 text-emerald-700 hover:bg-emerald-50 rounded transition"
+                          title="Add / Edit 300-Mark Exam"
+                          aria-label={`Edit marks for ${r.student.fullName}`}
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                        </Link>
+                        {r.savedExam && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (confirm(`Delete saved exam result for ${r.student.fullName}?`)) {
+                                deleteExamResult(r.savedExam!.id);
+                              }
+                            }}
+                            className="p-1 text-navy-400 hover:text-red-600 rounded transition"
+                            title="Delete exam result"
+                            aria-label={`Delete exam result for ${r.student.fullName}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

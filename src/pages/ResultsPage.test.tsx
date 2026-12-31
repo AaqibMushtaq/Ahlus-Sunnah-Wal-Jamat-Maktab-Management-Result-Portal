@@ -308,7 +308,16 @@ describe('ResultsPage Grouped Headers & Shared ExamFieldTemplateModal UI', () =>
     expect(singleHtml).toContain('Deeniyat');
     expect(singleHtml).toContain('Grand Total');
     expect(singleHtml).toContain('Rank');
+    expect(singleHtml).toContain('Actions');
     expect(singleHtml).toContain('Card');
+    expect(singleHtml).toContain('Customize Fields');
+
+    // Guard against mid-word splitting inside <thead> (never break-words)
+    const theadMatch = singleHtml.match(/<thead[\s\S]*?<\/thead>/i);
+    expect(theadMatch).toBeTruthy();
+    expect(theadMatch![0]).toContain('break-normal');
+    expect(theadMatch![0]).toContain('hyphens-none');
+    expect(theadMatch![0]).not.toContain('break-words');
 
     // Column width plan verification across default and custom templates
     const defaultTpl = resolveEffectiveExamTemplate(undefined);
@@ -337,6 +346,7 @@ describe('ResultsPage Grouped Headers & Shared ExamFieldTemplateModal UI', () =>
     expect(singlePlan.showClassColumn).toBe(false);
     expect(allPlan.useDesktopFixedFit).toBe(true);
     expect(singlePlan.useDesktopFixedFit).toBe(true);
+    expect(allPlan.colWidthsPct.deeniyaatFields[0]).toBeGreaterThanOrEqual(8.5);
     expect(sumCols(allPlan)).toBeCloseTo(100, 1);
     expect(sumCols(singlePlan)).toBeCloseTo(100, 1);
 
@@ -388,6 +398,7 @@ describe('ResultsPage Grouped Headers & Shared ExamFieldTemplateModal UI', () =>
       );
 
       expect(html).toContain('مقام');
+      expect(html).toContain('اقدامات');
       expect(html).toContain('کارڈ');
       expect(html).toContain('←');
     } finally {

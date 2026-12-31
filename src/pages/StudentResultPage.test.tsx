@@ -233,10 +233,12 @@ describe('Redesigned A4 Official Academic Result Card', () => {
     expect(outcomeHtml).toContain('border-[#15803D]/40 bg-[#E6F6EC] text-[#15803D]');
     expect(outcomeHtml).toContain('Passed');
     expect(outcomeHtml).toContain('data-testid="outcome-tile-rank"');
+    expect(outcomeHtml).toContain('data-testid="rank-medal-badge"');
     expect(outcomeHtml).toContain('bg-[#FAF8F3]');
     expect(outcomeHtml).toContain('Official Rank');
     expect(outcomeHtml).toContain('border-2 border-[#C59B27]');
     expect(outcomeHtml).toContain('>1st<');
+    expect(html).toContain('100 Marks');
     expect(html).not.toContain('Fee Status');
     expect(html).not.toContain('Official Class Merit List');
 

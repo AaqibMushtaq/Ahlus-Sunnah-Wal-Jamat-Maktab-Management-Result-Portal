@@ -311,7 +311,7 @@ export const StudentResultPage: React.FC = () => {
       'a4-pill inline-flex items-center justify-center py-1 px-2.5 leading-[1.35] box-border';
     if (badge.statusKey === 'grade') {
       return (
-        <Badge variant="gold" className={cn(pillClasses, 'ltr-num')}>
+        <Badge variant="gold" className={cn(pillClasses, 'ltr-num bg-[#C59B27] text-[#0F1E36] border-[#C59B27] font-extrabold')}>
           {t('result.grade')} {gradeValue}
         </Badge>
       );
@@ -438,11 +438,17 @@ export const StudentResultPage: React.FC = () => {
         ref={cardRef}
         id="official-result-card-a4"
         data-testid="a4-result-card"
-        className="result-card-a4 mx-auto w-full lg:w-[794px] lg:min-w-[794px] max-w-[820px] shrink-0 print:w-full print:max-w-none print:min-w-0 rounded-2xl border border-[#0F1E36]/15 bg-white shadow-card print:rounded-xl print:border print:border-[#0F1E36]/20 print:shadow-none"
+        className="result-card-a4 relative mx-auto w-full lg:w-[794px] lg:min-w-[794px] max-w-[820px] shrink-0 print:w-full print:max-w-none print:min-w-0 rounded-2xl border-2 border-[#C59B27]/55 bg-white shadow-card print:rounded-xl print:border print:border-[#C59B27]/60 print:shadow-none"
       >
+        {/* Subtle Gold Corner Flourishes (Pointer-free Decorative Frame) */}
+        <span aria-hidden="true" className="pointer-events-none absolute top-2 start-2 z-20 h-3.5 w-3.5 border-t-2 border-s-2 border-[#C59B27]/75 rounded-tl-[2px]" />
+        <span aria-hidden="true" className="pointer-events-none absolute top-2 end-2 z-20 h-3.5 w-3.5 border-t-2 border-e-2 border-[#C59B27]/75 rounded-tr-[2px]" />
+        <span aria-hidden="true" className="pointer-events-none absolute bottom-2 start-2 z-20 h-3.5 w-3.5 border-b-2 border-s-2 border-[#C59B27]/75 rounded-bl-[2px]" />
+        <span aria-hidden="true" className="pointer-events-none absolute bottom-2 end-2 z-20 h-3.5 w-3.5 border-b-2 border-e-2 border-[#C59B27]/75 rounded-br-[2px]" />
+
         {/* 1. Clean Navy Masthead (Zero Pills, Zero Date Chips, Subtle Geometric Lattice, NO overflow-hidden text clipping) */}
         <header
-          className="relative rounded-t-[15px] bg-[#0F1E36] text-white px-5 sm:px-7 py-3 sm:py-3.5 border-b-[3px] border-[#C59B27] text-center"
+          className="relative rounded-t-[14px] bg-[#0F1E36] text-white px-5 sm:px-7 py-3 sm:py-3.5 border-b-[3px] border-[#C59B27] text-center"
           style={{
             backgroundImage:
               'radial-gradient(circle at 20% 25%, rgba(197, 155, 39, 0.08) 0%, transparent 45%), repeating-linear-gradient(45deg, rgba(197, 155, 39, 0.035) 0px, rgba(197, 155, 39, 0.035) 1px, transparent 1px, transparent 18px), repeating-linear-gradient(-45deg, rgba(197, 155, 39, 0.035) 0px, rgba(197, 155, 39, 0.035) 1px, transparent 1px, transparent 18px)',
@@ -458,6 +464,11 @@ export const StudentResultPage: React.FC = () => {
             <h1 className="mt-0.5 text-lg sm:text-xl font-extrabold tracking-tight text-white leading-normal">
               {maktabTitle}
             </h1>
+            <div className="my-1 flex items-center justify-center gap-2 w-40 opacity-85" aria-hidden="true">
+              <span className="h-px flex-1 bg-gradient-to-r from-transparent to-[#C59B27]" />
+              <span className="h-1.5 w-1.5 rotate-45 bg-[#C59B27]" />
+              <span className="h-px flex-1 bg-gradient-to-l from-transparent to-[#C59B27]" />
+            </div>
             <p className="text-[10.5px] sm:text-xs font-bold uppercase tracking-[0.16em] text-cream-200/90 leading-normal">
               {t('result.officialCardTitle')}
             </p>
@@ -526,8 +537,8 @@ export const StudentResultPage: React.FC = () => {
                   {cardTypeLabel}
                 </span>
               </div>
-              <div className="a4-cell min-w-0 box-border px-3.5 py-2.5 leading-[1.35] bg-gold-50/90">
-                <span className="text-[9.5px] font-bold uppercase tracking-wider text-gold-800 block leading-[1.35] mb-0.5">
+              <div className="a4-cell min-w-0 box-border px-3.5 py-2.5 leading-[1.35]">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-navy-400 block leading-[1.35] mb-0.5">
                   {t('exam.date')}
                 </span>
                 <span
@@ -585,14 +596,17 @@ export const StudentResultPage: React.FC = () => {
 
           {/* 3. Academic Performance Table (No Progress Bars, Grouped Highlights) */}
           <section aria-label="Academic Performance">
-            <div className="a4-header-bar flex items-center justify-between gap-2 w-full box-border rounded-t-xl border border-b-0 border-cream-300 bg-[#FAF8F3] px-3.5 py-2">
-              <h2 className="text-[11px] font-extrabold uppercase tracking-wider text-[#0F1E36] leading-[1.35]">
-                {t('result.academicPerformance')}
-              </h2>
+            <div className="a4-header-bar flex items-center justify-between gap-2 w-full box-border mb-2 px-0.5">
+              <div className="inline-flex items-center gap-2">
+                <span className="h-4 w-1 rounded-full bg-[#C59B27] shrink-0" aria-hidden="true" />
+                <h2 className="text-[11px] font-extrabold uppercase tracking-wider text-[#0F1E36] leading-[1.35]">
+                  {t('result.academicPerformance')}
+                </h2>
+              </div>
               <span
                 dir="ltr"
                 data-a4-num="true"
-                className="a4-pill inline-flex items-center justify-center shrink-0 rounded-md border border-[#C59B27]/40 bg-white px-2.5 py-1 text-[10.5px] font-extrabold text-[#0F1E36] leading-[1.2] tracking-normal tabular-nums ltr-num box-border whitespace-nowrap"
+                className="a4-pill inline-flex items-center justify-center shrink-0 rounded-md border border-[#C59B27]/45 bg-[#FAF8F3] px-2.5 py-1 text-[10.5px] font-extrabold text-[#0F1E36] leading-[1.2] tracking-normal tabular-nums ltr-num box-border whitespace-nowrap"
               >
                 {t('result.maxMarks')}: {formatCompactMark(result.grandMaxMarks)}
               </span>
@@ -601,7 +615,7 @@ export const StudentResultPage: React.FC = () => {
             {/* Mobile Stacked View (< sm) */}
             <div
               data-pdf-exclude="true"
-              className="sm:hidden print:hidden a4-mobile-only rounded-b-xl border border-cream-300 bg-white divide-y divide-cream-200 overflow-hidden"
+              className="sm:hidden print:hidden a4-mobile-only rounded-xl border border-cream-300 bg-white divide-y divide-cream-200 overflow-hidden"
             >
               {quranRows.length > 0 && (
                 <>
@@ -738,7 +752,13 @@ export const StudentResultPage: React.FC = () => {
                 );
               })}
 
-              {/* Attendance Row (Mobile) */}
+              {/* Attendance Section Band + Row (Mobile) */}
+              <div className="flex items-center justify-between bg-amber-50/80 border-s-4 border-s-[#C59B27] px-3 py-1.5 text-[11px] font-extrabold uppercase text-[#0F1E36]">
+                <span>{tTerm(displayTpl.attendanceLabel)}</span>
+                <span className="rounded bg-white px-2 py-0.5 text-[10px] border border-gold-300 ltr-num">
+                  {formatCompactMark(result.attendance.attendanceMaxMarks)} Marks
+                </span>
+              </div>
               <div className="p-3 bg-[#EEF4FA] text-[#334155] flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-xs font-bold text-[#0F1E36]">{tTerm(displayTpl.attendanceLabel)}</p>
@@ -785,7 +805,7 @@ export const StudentResultPage: React.FC = () => {
             </div>
 
             {/* Desktop & Print Editorial 6-Column Table */}
-            <div className="hidden sm:block print:block a4-desktop-table overflow-x-auto lg:overflow-visible rounded-b-xl border border-cream-300 bg-white box-border">
+            <div className="hidden sm:block print:block a4-desktop-table overflow-x-auto lg:overflow-visible rounded-xl border border-cream-300 bg-white box-border">
               <table
                 data-testid="a4-marks-table"
                 className="table-fixed w-full min-w-[640px] lg:min-w-0 text-xs print:text-xs border-collapse tabular-nums box-border"
@@ -1051,7 +1071,26 @@ export const StudentResultPage: React.FC = () => {
                     );
                   })}
 
-                  {/* Attendance Row (Slate Blue with Inline Summary) */}
+                  {/* Attendance Section Header Band + Row (Slate Blue with Inline Summary) */}
+                  <tr className="bg-amber-50/75">
+                    <td
+                      colSpan={6}
+                      className="box-border px-3 py-1.5 align-middle [box-shadow:inset_4px_0_0_#C59B27] rtl:[box-shadow:inset_-4px_0_0_#C59B27]"
+                    >
+                      <div className="a4-header-bar flex items-center justify-between gap-2 w-full box-border">
+                        <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#0F1E36] leading-[1.35]">
+                          {tTerm(displayTpl.attendanceLabel)}
+                        </span>
+                        <span
+                          dir="ltr"
+                          data-a4-num="true"
+                          className="a4-pill inline-flex items-center justify-center shrink-0 rounded-md border border-gold-300 bg-white px-2.5 py-0.5 text-[10px] font-bold text-[#0F1E36] leading-[1.2] tracking-normal tabular-nums ltr-num box-border whitespace-nowrap"
+                        >
+                          {formatCompactMark(result.attendance.attendanceMaxMarks)} Marks
+                        </span>
+                      </div>
+                    </td>
+                  </tr>
                   <tr className="bg-[#EEF4FA] text-[#334155]">
                     <td className="px-3 py-2 align-middle leading-[1.35] box-border">
                       <div className="font-bold text-[#0F1E36]">{tTerm(displayTpl.attendanceLabel)}</div>
@@ -1142,42 +1181,42 @@ export const StudentResultPage: React.FC = () => {
               }}
             >
               <div className="min-w-0">
-                <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#0F1E36] leading-[1.35] mb-1">
+                <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#0F1E36] leading-[1.35]">
                   {t('result.result')}
                 </p>
-                <div className="flex items-center gap-2">
-                  {savedExam?.examStatus === 'draft' ? (
-                    <Badge variant="gold" className="a4-pill py-1 px-2.5 font-bold leading-[1.2] inline-flex items-center justify-center box-border">{t('exam.draft')}</Badge>
-                  ) : savedExam?.examStatus === 'pending' ? (
-                    <Badge variant="amber" className="a4-pill py-1 px-2.5 font-bold leading-[1.2] inline-flex items-center justify-center box-border">{t('exam.pending')}</Badge>
-                  ) : !result.isComplete ? (
-                    <Badge variant="amber" className="a4-pill py-1 px-2.5 font-bold leading-[1.2] inline-flex items-center justify-center box-border">Incomplete</Badge>
-                  ) : result.isPass ? (
-                    <Badge
-                      variant="green"
-                      className="a4-pill py-1 px-3 font-extrabold leading-[1.2] inline-flex items-center justify-center box-border border border-[#15803D]/40 bg-[#E6F6EC] text-[#15803D]"
-                    >
-                      {t('result.passed')}
-                    </Badge>
-                  ) : (
-                    <Badge variant="red" className="a4-pill py-1 px-2.5 font-bold leading-[1.2] inline-flex items-center justify-center box-border">{t('result.failed')}</Badge>
-                  )}
-                </div>
               </div>
-              <div className="shrink-0 w-9 text-end">
-                <div className="a4-outcome-icon inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#E6F6EC] border border-[#15803D]/35 text-[#15803D]">
-                  {result.isPass ? (
-                    <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                  ) : (
-                    <Clock className="h-4 w-4 text-amber-600" aria-hidden="true" />
-                  )}
-                </div>
+              <div className="shrink-0 text-end">
+                {savedExam?.examStatus === 'draft' ? (
+                  <Badge variant="gold" className="a4-pill py-1 px-3 font-bold leading-[1.2] inline-flex items-center justify-center box-border">
+                    {t('exam.draft')}
+                  </Badge>
+                ) : savedExam?.examStatus === 'pending' ? (
+                  <Badge variant="amber" className="a4-pill py-1 px-3 font-bold leading-[1.2] inline-flex items-center justify-center box-border">
+                    {t('exam.pending')}
+                  </Badge>
+                ) : !result.isComplete ? (
+                  <Badge variant="amber" className="a4-pill py-1 px-3 font-bold leading-[1.2] inline-flex items-center justify-center box-border">
+                    Incomplete
+                  </Badge>
+                ) : result.isPass ? (
+                  <Badge
+                    variant="green"
+                    className="a4-pill py-1 px-3 font-extrabold leading-[1.2] inline-flex items-center justify-center gap-1.5 box-border border border-[#15803D]/40 bg-[#E6F6EC] text-[#15803D]"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 inline-block align-middle" aria-hidden="true" />
+                    <span className="ml-0.5">{t('result.passed')}</span>
+                  </Badge>
+                ) : (
+                  <Badge variant="red" className="a4-pill py-1 px-3 font-bold leading-[1.2] inline-flex items-center justify-center box-border">
+                    {t('result.failed')}
+                  </Badge>
+                )}
               </div>
             </div>
 
             <div
               data-testid="outcome-tile-rank"
-              className="a4-outcome-card min-w-0 rounded-xl border border-[#C59B27]/50 bg-[#FAF8F3] ps-4 pe-3.5 py-2.5 flex items-center justify-between gap-3 box-border leading-[1.35] shadow-sm"
+              className="a4-outcome-card min-w-0 rounded-xl border border-[#C59B27]/50 bg-[#FAF8F3] ps-4 pe-3.5 py-2 flex items-center justify-between gap-3 box-border leading-[1.35] shadow-sm"
               style={{
                 backgroundImage: 'linear-gradient(180deg, #C59B27 0%, #C59B27 100%)',
                 backgroundSize: '4px 100%',
@@ -1186,28 +1225,30 @@ export const StudentResultPage: React.FC = () => {
               }}
             >
               <div className="min-w-0">
-                <p className="text-[10px] font-extrabold uppercase tracking-wider text-gold-800 leading-[1.35] mb-1">
+                <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#0F1E36] leading-[1.35]">
                   {t('result.officialRank')}
                 </p>
+              </div>
+              <div className="shrink-0 text-end">
                 {result.isRankingEligible ? (
-                  <span
-                    dir="ltr"
-                    data-a4-num="true"
-                    className="a4-pill inline-flex items-center justify-center gap-1.5 rounded-full border-2 border-[#C59B27] bg-white px-3 py-0.5 text-sm font-extrabold text-[#0F1E36] shadow-sm leading-[1.2] tracking-normal tabular-nums ltr-num box-border"
-                  >
-                    <Award className="h-3.5 w-3.5 text-[#C59B27] shrink-0" aria-hidden="true" />
-                    <span className="ml-0.5">{ordinalSuffix(result.officialRank)}</span>
-                  </span>
+                  <div className="inline-block text-center leading-none shrink-0" data-testid="rank-medal-badge">
+                    <span
+                      dir="ltr"
+                      data-a4-num="true"
+                      className="inline-block h-9 w-9 rounded-full border-2 border-[#C59B27] bg-gradient-to-b from-[#FFFDF5] to-[#F7E5AC] text-center leading-[32px] text-xs font-extrabold text-[#0F1E36] shadow-sm tabular-nums ltr-num box-border"
+                    >
+                      {ordinalSuffix(result.officialRank)}
+                    </span>
+                    <svg viewBox="0 0 24 10" className="block mx-auto -mt-1 h-2.5 w-6" aria-hidden="true">
+                      <polygon points="4,0 10,0 8,10 5,7 2,10" fill="#C59B27" />
+                      <polygon points="14,0 20,0 22,10 19,7 16,10" fill="#B5891D" />
+                    </svg>
+                  </div>
                 ) : (
-                  <Badge variant="red" className="a4-pill py-1 px-2.5 font-bold leading-[1.2] inline-flex items-center justify-center box-border">
+                  <Badge variant="red" className="a4-pill py-1 px-3 font-bold leading-[1.2] inline-flex items-center justify-center box-border">
                     {t('result.withheld')}
                   </Badge>
                 )}
-              </div>
-              <div className="shrink-0 w-9 text-end">
-                <div className="a4-outcome-icon inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#0F1E36] border-2 border-[#C59B27] text-[#C59B27] shadow-sm">
-                  <Award className="h-4 w-4" aria-hidden="true" />
-                </div>
               </div>
             </div>
           </section>

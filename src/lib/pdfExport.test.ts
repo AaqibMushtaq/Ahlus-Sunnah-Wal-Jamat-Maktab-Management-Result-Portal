@@ -286,7 +286,11 @@ describe('A4 Result Card PDF export', () => {
     expect(appendedStyles[0].textContent).toBe(PDF_NORMALIZE_CSS);
     expect(PDF_NORMALIZE_CSS).toContain('.pdf-capture-a4 .a4-pill');
     expect(PDF_NORMALIZE_CSS).toContain('display: inline-block !important');
-    expect(PDF_NORMALIZE_CSS).toContain('line-height: 1.35 !important');
+    expect(PDF_NORMALIZE_CSS).toContain('line-height: 1.2 !important');
+    expect(PDF_NORMALIZE_CSS).toContain('padding: 3px 10px !important');
+    expect(PDF_NORMALIZE_CSS).toContain('table-layout: fixed !important');
+    expect(PDF_NORMALIZE_CSS).toContain('vertical-align: middle !important');
+    expect(PDF_NORMALIZE_CSS).toContain('letter-spacing: normal !important');
 
     expect(jsPdfCtorSpy).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -358,6 +362,83 @@ describe('A4 Result Card PDF export', () => {
     expect(verticalColChild.classList.contains('mt-auto')).toBe(false);
     expect(horizontalBarChild.classList.contains('justify-between')).toBe(true);
     expect(clonedRoot.classList.contains('pdf-capture-a4')).toBe(true);
+  });
+
+  it('mounts cloned card inside an isolated 794px offscreen host on body and enforces normal letter-spacing on numeric cells', () => {
+    const makeClassList = (initial: string[] = []) => {
+      const set = new Set(initial);
+      return {
+        add: (c: string) => set.add(c),
+        remove: (c: string) => set.delete(c),
+        contains: (c: string) => set.has(c),
+      };
+    };
+
+    const siblingShell = { style: {} as Record<string, string> };
+    const offscreenHostChildren: unknown[] = [];
+    const createdNodes: Array<{
+      tag: string;
+      attrs: Record<string, string>;
+      style: Record<string, string>;
+      textContent: string | null;
+      setAttribute: (k: string, v: string) => void;
+      appendChild: (c: unknown) => void;
+    }> = [];
+
+    const mockNumericCell = {
+      classList: makeClassList(),
+      dataset: { a4Num: 'true' },
+      style: {} as Record<string, string>,
+      getAttribute: (k: string) => (k === 'dir' ? 'ltr' : null),
+    };
+
+    const clonedCard = {
+      parentElement: null,
+      classList: makeClassList(['overflow-hidden']),
+      style: { transform: 'scale(0.7)' } as Record<string, string>,
+      querySelectorAll: () => [mockNumericCell],
+    };
+
+    const bodyChildren: unknown[] = [siblingShell];
+    const bodyObj = {
+      children: bodyChildren,
+      style: {} as Record<string, string>,
+      appendChild: (n: unknown) => bodyChildren.push(n),
+    };
+
+    const mockDoc = {
+      documentElement: { getAttribute: (k: string) => (k === 'dir' ? 'rtl' : null) },
+      head: { appendChild: () => {} },
+      body: bodyObj,
+      createElement: (tag: string) => {
+        const el = {
+          tag,
+          attrs: {} as Record<string, string>,
+          style: {} as Record<string, string>,
+          textContent: '' as string | null,
+          setAttribute: (k: string, v: string) => {
+            el.attrs[k] = v;
+          },
+          appendChild: (c: unknown) => {
+            offscreenHostChildren.push(c);
+          },
+        };
+        createdNodes.push(el);
+        return el;
+      },
+    };
+
+    normalizeClonedA4Document(mockDoc as unknown as Document, clonedCard as unknown as HTMLElement);
+
+    const host = createdNodes.find((n) => n.attrs['data-a4-offscreen-host'] === 'true');
+    expect(host).toBeDefined();
+    expect(host!.style.width).toBe(`${A4_WIDTH_PX}px`);
+    expect(host!.style.overflow).toBe('visible');
+    expect(host!.style.transform).toBe('none');
+    expect(host!.attrs.dir).toBe('rtl');
+    expect(siblingShell.style.display).toBe('none');
+    expect(offscreenHostChildren).toContain(clonedCard);
+    expect(mockNumericCell.style.letterSpacing).toBe('normal');
   });
 
   it('falls back cleanly to vector PDF generation when no DOM element is present', async () => {

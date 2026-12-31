@@ -257,19 +257,27 @@ describe('Redesigned A4 Official Academic Result Card', () => {
     expect(articleHtml).toContain('a4-desktop-table');
     expect(articleHtml).toContain('a4-mobile-only');
     expect(articleHtml).toContain('a4-pill');
+    expect(articleHtml).toContain('a4-header-bar');
+    expect(articleHtml).toContain('a4-outcome-card');
+    expect(articleHtml).toContain('data-testid="a4-marks-table"');
+    expect(articleHtml).toContain('table-fixed w-full text-xs print:text-xs border-collapse tabular-nums box-border');
+    expect(articleHtml).toContain('<colgroup><col style="width:32%"/><col style="width:11%"/><col style="width:10%"/><col style="width:11%"/><col style="width:14%"/><col style="width:22%"/></colgroup>');
     expect(articleHtml).toContain('flex items-center justify-between gap-2');
     expect(articleHtml).not.toContain('flex-wrap items-center justify-between');
     expect(articleHtml).not.toContain('<tr class="bg-amber-50/75 border-s-4');
     expect(articleHtml).not.toContain('no-print');
     expect(articleHtml).not.toContain('Download PDF');
 
-    // Student Details must NEVER clip descenders with overflow-hidden or truncate, and keeps single-line CLASS + 1.35 line-height
+    // Student Details must NEVER clip descenders with overflow-hidden or truncate, and keeps single-line CLASS + min-w-0 + 1.35 line-height
     expect(detailsHtml).toContain('data-testid="card-class-value"');
     expect(detailsHtml).toContain('a4-cell');
     expect(detailsHtml).toContain('a4-pill');
+    expect(detailsHtml).toContain('min-w-0');
     expect(detailsHtml).toContain('box-border');
     expect(detailsHtml).toContain('whitespace-nowrap');
     expect(detailsHtml).toContain('leading-[1.35]');
+    expect(detailsHtml).toContain('dir="ltr"');
+    expect(detailsHtml).toContain('data-a4-num="true"');
     expect(detailsHtml).toContain('break-normal');
     expect(detailsHtml).toContain('hyphens-none');
     expect(detailsHtml).toContain('a4-grid-row2');
@@ -334,6 +342,8 @@ describe('Redesigned A4 Official Academic Result Card', () => {
       expect(html).toContain('ناظم امتحانات');
       expect(html).toContain('مہتمم مکتب');
       expect(html).toContain('نمبرات و درجہ بندی کا پیمانہ');
+      // Numeric/percentage cells keep explicit dir="ltr" isolation even in Urdu RTL mode
+      expect(html).toContain('<td dir="ltr" data-a4-num="true"');
     } finally {
       Object.defineProperty(globalThis, 'window', {
         configurable: true,

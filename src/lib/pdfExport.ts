@@ -86,9 +86,8 @@ export const PDF_NORMALIZE_CSS = `
 .pdf-capture-a4 .a4-pill {
   display: inline-block !important;
   vertical-align: middle !important;
-  line-height: 1.35 !important;
-  padding-top: 4px !important;
-  padding-bottom: 4px !important;
+  line-height: 1.2 !important;
+  padding: 3px 10px !important;
   text-align: center !important;
   box-sizing: border-box !important;
 }
@@ -99,11 +98,44 @@ export const PDF_NORMALIZE_CSS = `
   overflow-wrap: normal !important;
   hyphens: none !important;
 }
+.pdf-capture-a4 [data-a4-num="true"],
+.pdf-capture-a4 td[dir="ltr"],
+.pdf-capture-a4 .ltr-num {
+  letter-spacing: normal !important;
+  font-variant-numeric: tabular-nums !important;
+  direction: ltr !important;
+}
+.pdf-capture-a4 .a4-header-bar,
+.pdf-capture-a4 .a4-outcome-card {
+  display: table !important;
+  width: 100% !important;
+  table-layout: fixed !important;
+}
+.pdf-capture-a4 .a4-header-bar > :first-child,
+.pdf-capture-a4 .a4-outcome-card > :first-child {
+  display: table-cell !important;
+  vertical-align: middle !important;
+  text-align: start !important;
+}
+.pdf-capture-a4 .a4-header-bar > :last-child,
+.pdf-capture-a4 .a4-outcome-card > :last-child {
+  display: table-cell !important;
+  vertical-align: middle !important;
+  text-align: end !important;
+  white-space: nowrap !important;
+}
+.pdf-capture-a4 table {
+  table-layout: fixed !important;
+  width: 100% !important;
+  border-collapse: collapse !important;
+  font-variant-numeric: tabular-nums !important;
+}
 .pdf-capture-a4 table td,
 .pdf-capture-a4 table th {
   box-sizing: border-box !important;
   line-height: 1.35 !important;
   vertical-align: middle !important;
+  padding: 8px 10px !important;
 }
 .pdf-capture-a4 svg {
   display: inline-block !important;
@@ -123,42 +155,83 @@ const STRIP_LAYOUT_CLASSES = [
 ];
 
 /**
- * Normalizes a cloned DOM tree for pixel-accurate html2canvas capture: strips transforms,
- * viewport locks, overflow clips, and stretch helpers; injects crisp pill/box-sizing rules.
+ * Normalizes a cloned DOM tree inside an isolated 794px offscreen A4 container for
+ * pixel-accurate html2canvas capture: strips transforms, viewport locks, overflow clips,
+ * and stretch helpers; enforces table-fixed geometry, tabular numerals, and pill CSS.
  */
 export function normalizeClonedA4Document(clonedDoc: Document | null | undefined, clonedEl: HTMLElement): void {
-  // 1. Walk ancestors up to <body> and remove viewport locks / transforms / overflow clipping
-  let ancestor = clonedEl.parentElement;
-  while (ancestor) {
-    STRIP_LAYOUT_CLASSES.forEach((cls) => ancestor?.classList?.remove(cls));
-    if (ancestor.style) {
-      ancestor.style.transform = 'none';
-      ancestor.style.height = 'auto';
-      ancestor.style.minHeight = '0';
-      ancestor.style.maxHeight = 'none';
-      ancestor.style.overflow = 'visible';
-      ancestor.style.margin = '0';
+  // 1. Mount clonedEl inside a pristine 794px offscreen container on clonedDoc.body so sidebar/viewport layout never leaks
+  if (
+    clonedDoc &&
+    typeof clonedDoc.createElement === 'function' &&
+    clonedDoc.body &&
+    typeof clonedDoc.body.appendChild === 'function'
+  ) {
+    const offscreenHost = clonedDoc.createElement('div');
+    offscreenHost.setAttribute('data-a4-offscreen-host', 'true');
+    if (offscreenHost.style) {
+      offscreenHost.style.position = 'relative';
+      offscreenHost.style.width = `${A4_WIDTH_PX}px`;
+      offscreenHost.style.maxWidth = `${A4_WIDTH_PX}px`;
+      offscreenHost.style.margin = '0';
+      offscreenHost.style.padding = '0';
+      offscreenHost.style.backgroundColor = '#FFFFFF';
+      offscreenHost.style.transform = 'none';
+      offscreenHost.style.overflow = 'visible';
+      const docDir = clonedDoc.documentElement?.getAttribute?.('dir');
+      if (docDir) offscreenHost.setAttribute('dir', docDir);
     }
-    ancestor = ancestor.parentElement;
-  }
 
-  clonedDoc
-    ?.querySelectorAll?.('[data-a4-transform-layer], [data-a4-scale-wrapper]')
-    ?.forEach((wrapper) => {
-      STRIP_LAYOUT_CLASSES.forEach((cls) => wrapper.classList?.remove(cls));
+    // Hide sibling app shell elements inside cloned body before appending clean A4 host
+    Array.from(clonedDoc.body.children || []).forEach((sibling) => {
       if (
-        (typeof HTMLElement !== 'undefined' && wrapper instanceof HTMLElement) ||
-        (wrapper && typeof wrapper === 'object' && 'style' in wrapper)
+        (typeof HTMLElement !== 'undefined' && sibling instanceof HTMLElement) ||
+        (sibling && typeof sibling === 'object' && 'style' in sibling)
       ) {
-        const el = wrapper as HTMLElement;
-        el.style.transform = 'none';
-        el.style.width = `${A4_WIDTH_PX}px`;
-        el.style.maxWidth = `${A4_WIDTH_PX}px`;
-        el.style.height = 'auto';
-        el.style.minHeight = '0';
-        el.style.overflow = 'visible';
+        (sibling as HTMLElement).style.display = 'none';
       }
     });
+
+    offscreenHost.appendChild(clonedEl);
+    clonedDoc.body.style.margin = '0';
+    clonedDoc.body.style.padding = '0';
+    clonedDoc.body.style.backgroundColor = '#FFFFFF';
+    clonedDoc.body.style.overflow = 'visible';
+    clonedDoc.body.appendChild(offscreenHost);
+  } else {
+    // Fallback walk for mocked/lightweight test DOM objects without full body
+    let ancestor = clonedEl.parentElement;
+    while (ancestor) {
+      STRIP_LAYOUT_CLASSES.forEach((cls) => ancestor?.classList?.remove(cls));
+      if (ancestor.style) {
+        ancestor.style.transform = 'none';
+        ancestor.style.height = 'auto';
+        ancestor.style.minHeight = '0';
+        ancestor.style.maxHeight = 'none';
+        ancestor.style.overflow = 'visible';
+        ancestor.style.margin = '0';
+      }
+      ancestor = ancestor.parentElement;
+    }
+
+    clonedDoc
+      ?.querySelectorAll?.('[data-a4-transform-layer], [data-a4-scale-wrapper]')
+      ?.forEach((wrapper) => {
+        STRIP_LAYOUT_CLASSES.forEach((cls) => wrapper.classList?.remove(cls));
+        if (
+          (typeof HTMLElement !== 'undefined' && wrapper instanceof HTMLElement) ||
+          (wrapper && typeof wrapper === 'object' && 'style' in wrapper)
+        ) {
+          const el = wrapper as HTMLElement;
+          el.style.transform = 'none';
+          el.style.width = `${A4_WIDTH_PX}px`;
+          el.style.maxWidth = `${A4_WIDTH_PX}px`;
+          el.style.height = 'auto';
+          el.style.minHeight = '0';
+          el.style.overflow = 'visible';
+        }
+      });
+  }
 
   // 2. Normalize the A4 card root and descendants
   STRIP_LAYOUT_CLASSES.forEach((cls) => clonedEl.classList?.remove(cls));
@@ -193,6 +266,9 @@ export function normalizeClonedA4Document(clonedDoc: Document | null | undefined
     ) {
       const htmlNode = node as HTMLElement;
       htmlNode.style.boxSizing = 'border-box';
+      if (htmlNode.dataset?.a4Num === 'true' || htmlNode.getAttribute?.('dir') === 'ltr') {
+        htmlNode.style.letterSpacing = 'normal';
+      }
     }
   });
 

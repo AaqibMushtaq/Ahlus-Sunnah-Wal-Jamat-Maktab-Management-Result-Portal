@@ -59,6 +59,7 @@ export const DashboardPage: React.FC = () => {
 
   const metrics = useMemo(() => {
     const totalStudents = allResults.length;
+    const activeStudentIds = new Set(allResults.map((r) => r.student.id));
     const totalAttendancePct =
       totalStudents > 0
         ? allResults.reduce((s, r) => s + r.attendance.attendancePercentage, 0) / totalStudents
@@ -71,6 +72,15 @@ export const DashboardPage: React.FC = () => {
     const totalCollected = allResults.reduce((s, r) => s + r.fee.totalPaid, 0);
     const totalWaived = allResults.reduce((s, r) => s + r.fee.totalWaived, 0);
     const totalOutstanding = allResults.reduce((s, r) => s + r.fee.outstandingFee, 0);
+    const sessionPayments = db.feePayments.filter(
+      (p) => p.sessionId === currentSession?.id && activeStudentIds.has(p.studentId)
+    );
+    const manualCollected = sessionPayments
+      .filter((p) => p.entrySource !== 'auto_deduct')
+      .reduce((s, p) => s + p.amount, 0);
+    const autoCollected = sessionPayments
+      .filter((p) => p.entrySource === 'auto_deduct')
+      .reduce((s, p) => s + p.amount, 0);
     const feeClearedStudents = allResults.filter(
       (r) => r.fee.status === 'CLEARED' || r.fee.status === 'WAIVED'
     ).length;
@@ -87,13 +97,15 @@ export const DashboardPage: React.FC = () => {
       totalExamPct,
       totalFees,
       totalCollected,
+      manualCollected,
+      autoCollected,
       totalWaived,
       totalOutstanding,
       feeClearedStudents,
       studentsWithDues,
       highestEligible,
     };
-  }, [allResults]);
+  }, [allResults, db.feePayments, currentSession?.id]);
 
   const classPerformanceData = useMemo(
     () =>
@@ -236,7 +248,7 @@ export const DashboardPage: React.FC = () => {
         <StatCard
           label="Total Fees Collected"
           value={formatCurrency(metrics.totalCollected)}
-          subtitle={metrics.totalWaived > 0 ? `+ ${formatCurrency(metrics.totalWaived)} waived` : 'Payments recorded'}
+          subtitle={`Manual ${formatCurrency(metrics.manualCollected)} • Auto ${formatCurrency(metrics.autoCollected)}${metrics.totalWaived > 0 ? ` • Waived ${formatCurrency(metrics.totalWaived)}` : ''}`}
           icon={CheckCircle2}
           accent="green"
         />

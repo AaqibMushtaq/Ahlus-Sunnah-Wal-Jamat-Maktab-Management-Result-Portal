@@ -32,6 +32,14 @@ export function formatNumber(value: number, decimals = 2): string {
   return safe.toFixed(decimals);
 }
 
+/**
+ * Formats integer or decimal marks without trailing `.00` noise (e.g. `100` -> `"100"`, `25.5` -> `"25.5"`).
+ */
+export function formatCompactMark(value: number): string {
+  const safe = Number.isFinite(value) ? Math.round((value + Number.EPSILON) * 100) / 100 : 0;
+  return String(safe);
+}
+
 export function formatDate(dateStr?: string | null): string {
   if (!dateStr) return '—';
   const d = new Date(dateStr);

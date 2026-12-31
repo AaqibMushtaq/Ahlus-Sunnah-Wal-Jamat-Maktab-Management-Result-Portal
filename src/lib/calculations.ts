@@ -382,17 +382,36 @@ export function calculateFeeSummary(
     if (months > 0) {
       totalApplicableFee = round2(months * monthlyRate);
     }
+  } else if (
+    student?.monthlyFeeAmount !== null &&
+    student?.monthlyFeeAmount !== undefined &&
+    Number.isFinite(student.monthlyFeeAmount) &&
+    student.monthlyFeeAmount >= 0
+  ) {
+    // Explicit saved monthly fee on student takes precedence over stale enrollment default
+    totalApplicableFee = round2(student.monthlyFeeAmount);
   }
 
   const accountPayments = feeAccount
-    ? payments.filter((p) => p.feeAccountId === feeAccount.id)
+    ? payments.filter(
+        (p) =>
+          p.feeAccountId === feeAccount.id ||
+          (p.studentId === feeAccount.studentId && p.sessionId === feeAccount.sessionId)
+      )
     : student
-      ? payments.filter((p) => p.studentId === student.id)
+      ? payments.filter((p) => p.studentId === student.id && p.sessionId === student.sessionId)
       : [];
   const accountWaivers = feeAccount
-    ? waivers.filter((w) => w.feeAccountId === feeAccount.id && w.status === 'approved')
+    ? waivers.filter(
+        (w) =>
+          w.status === 'approved' &&
+          (w.feeAccountId === feeAccount.id ||
+            (w.studentId === feeAccount.studentId && w.sessionId === feeAccount.sessionId))
+      )
     : student
-      ? waivers.filter((w) => w.studentId === student.id && w.status === 'approved')
+      ? waivers.filter(
+          (w) => w.studentId === student.id && w.sessionId === student.sessionId && w.status === 'approved'
+        )
       : [];
 
   const totalPaid = round2(accountPayments.reduce((sum, p) => sum + p.amount, 0));

@@ -201,8 +201,8 @@ export const AppLayout: React.FC = () => {
                   onClick={() => setSidebarOpen(false)}
                   className="flex items-center justify-between rounded-xl border border-navy-600 bg-navy-800 px-3 py-1.5 text-xs font-bold text-[#C59B27]"
                 >
-                  <span>{t('app.noSession')}</span>
-                  <span>+ {t('app.createSession')}</span>
+                  <span>{t('app.noActiveSession')}</span>
+                  <span>+ {t('sessions.manageSessions')}</span>
                 </Link>
               ) : (
                 <select
@@ -257,7 +257,12 @@ export const AppLayout: React.FC = () => {
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-x-hidden print:h-auto print:overflow-visible">
+      <div
+        className={cn(
+          'flex-1 flex flex-col min-w-0 min-h-0 overflow-x-hidden print:h-auto print:overflow-visible',
+          isSuperAdmin && activeMaktab ? '[--topbar-h:8.5rem]' : '[--topbar-h:6.5rem]'
+        )}
+      >
         {/* Slim 56px Top Header */}
         <header className="sticky top-0 z-30 h-14 shrink-0 flex items-center justify-between gap-2 sm:gap-3 border-b border-navy-800 bg-[#0F1E36] text-white sm:border-slate-200/80 sm:bg-white sm:text-[#0F1E36] px-3 sm:px-5 no-print">
           {/* Left: Menu trigger + clean Context Breadcrumb Pill */}
@@ -347,12 +352,12 @@ export const AppLayout: React.FC = () => {
               scopedSessions.length === 0 ? (
                 <div className="hidden sm:flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs shrink-0">
                   <CalendarDays className="h-3.5 w-3.5 text-amber-600 shrink-0" />
-                  <span className="font-bold text-amber-900 whitespace-nowrap">{t('app.noSession')}</span>
+                  <span className="font-bold text-amber-900 whitespace-nowrap">{t('app.noActiveSession')}</span>
                   <Link
                     to="/settings?tab=sessions"
                     className="inline-flex items-center gap-0.5 rounded-md bg-amber-600 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-amber-700"
                   >
-                    <Plus className="h-2.5 w-2.5" /> {t('app.createSession')}
+                    <Plus className="h-2.5 w-2.5" /> {t('sessions.manageSessions')}
                   </Link>
                 </div>
               ) : (
@@ -361,7 +366,7 @@ export const AppLayout: React.FC = () => {
                   <select
                     value={activeSessionId || currentSession?.id || ''}
                     onChange={(e) => setActiveSessionId(e.target.value)}
-                    className="bg-transparent text-xs font-bold text-[#0F1E36] focus:outline-none cursor-pointer max-w-[200px] ltr-num"
+                    className="bg-transparent text-xs font-bold text-[#0F1E36] focus:outline-none cursor-pointer max-w-[180px] ltr-num"
                     aria-label="Select Academic Session"
                   >
                     {scopedSessions.map((s) => {
@@ -373,6 +378,13 @@ export const AppLayout: React.FC = () => {
                       );
                     })}
                   </select>
+                  <Link
+                    to="/settings?tab=sessions"
+                    className="inline-flex items-center gap-0.5 rounded-md border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] font-bold text-[#0F1E36] hover:border-[#C59B27] hover:bg-gold-50 whitespace-nowrap"
+                    title={t('sessions.manageSessions')}
+                  >
+                    + {t('sessions.manageSessions')}
+                  </Link>
                 </div>
               )
             )}

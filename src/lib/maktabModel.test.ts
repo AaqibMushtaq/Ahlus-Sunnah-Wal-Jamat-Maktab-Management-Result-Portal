@@ -3,27 +3,46 @@ import {
   DEFAULT_DEENIYAAT_FIELDS,
   DEFAULT_QURAN_FIELDS,
   applySavedExamResultsToClassResults,
+  buildDynamicResultsTableExport,
   calculateCombinedExamTotals,
   calculateDynamicExamTotals,
   calculateMonthlyFinanceSummary,
   calculateMultiMonthAttendance,
   calculateStandardizedTotals,
   countSundaysInMonth,
+  createDefaultExamFieldTemplate,
+  formatExamBasisLabel,
+  formatExamCardTitle,
+  formatExamShortLabel,
+  formatRollNoPlain,
   getClassDeleteGuard,
   getDaysInMonth,
   getNextMonthKey,
+  getSessionDeleteImpact,
+  getSessionDisplayLabel,
+  getStudentDeleteGuard,
   isClassArchived,
+  isStudentWithoutSession,
+  matchLegacyBucketKind,
+  moveExamField,
+  normalizeExamBasis,
   rankStandardizedExamResults,
+  resolveAddStudentInitialClass,
+  resolveDisplayExamTemplate,
+  resolveEffectiveExamTemplate,
+  resolveNextActiveSessionAfterDelete,
   resolveStudentExamRow,
   simulateMonthlyAutoDeduct,
   sortClassesNaturally,
+  suggestNextFreeRollForClass,
+  validateEnrollClassSelection,
   validateExamFieldTemplate,
   validateStandardizedMarks,
   type MaktabExpense,
   type StandardizedExamResult,
 } from './maktabModel';
 import { buildBackupBundle, validateBackupJson } from './backup';
-import type { ComputedStudentResult, SavedExamResultRecord } from '@/types/database';
+import type { ComputedStudentResult, SavedExamResultRecord, Student } from '@/types/database';
 import { createInitialDatabase } from './seedData';
 
 describe('Standardized 300-Mark Maktab Model (005)', () => {
@@ -179,42 +198,266 @@ describe('Multi-Month Attendance Calculator Incl. Sundays (007)', () => {
   });
 });
 
-describe('Customizable Exam Fields Engine (008)', () => {
-  it('defaults Quran fields to Adayegi(30) + Rawanee(25) + Makharij(25) + Lehja(20) = 100', () => {
-    const check = validateExamFieldTemplate(DEFAULT_QURAN_FIELDS, DEFAULT_DEENIYAAT_FIELDS, 100);
+describe('Customizable Exam Fields Engine (008 & Default Assessment Structure)', () => {
+  it('defaults First Assessment to Adayigi(50) + Rawani(30) + Tajweed & Qawaid(20) = 100 and Second Assessment to Deeniyat(100)', () => {
+    const def = createDefaultExamFieldTemplate();
+    expect(def.firstAssessmentLabel).toBe('First Assessment');
+    expect(def.firstAssessmentTotalLabel).toBe('First Assessment Total');
+    expect(def.secondAssessmentLabel).toBe('Second Assessment');
+    expect(def.attendanceLabel).toBe('Attendance');
+    expect(def.attendanceMaxMarks).toBe(100);
+    expect(DEFAULT_QURAN_FIELDS.map((f) => [f.label, f.maxMarks])).toEqual([
+      ['Adayigi', 50],
+      ['Rawani', 30],
+      ['Tajweed & Qawaid', 20],
+    ]);
+    expect(DEFAULT_DEENIYAAT_FIELDS.map((f) => [f.label, f.maxMarks])).toEqual([
+      ['Deeniyat', 100],
+    ]);
+    const check = validateExamFieldTemplate(DEFAULT_QURAN_FIELDS, DEFAULT_DEENIYAAT_FIELDS, 100, {
+      firstAssessmentLabel: def.firstAssessmentLabel,
+      firstAssessmentTotalLabel: def.firstAssessmentTotalLabel,
+      secondAssessmentLabel: def.secondAssessmentLabel,
+      attendanceLabel: def.attendanceLabel,
+    });
     expect(check.ok).toBe(true);
     expect(DEFAULT_QURAN_FIELDS.reduce((s, f) => s + f.maxMarks, 0)).toBe(100);
   });
 
-  it('computes dynamic totals for custom out-of marks and flags out-of-range scores', () => {
+  it('computes dynamic totals with decimal max marks, renamed group headers, extra fields in both groups, and field reordering', () => {
+    const reorderedQuran = moveExamField(
+      [
+        ...DEFAULT_QURAN_FIELDS,
+        { id: 'qf-hifz', key: 'hifz', group: 'quran', label: 'Hifz Bonus', maxMarks: 12.5, order: 3 },
+      ],
+      3,
+      'up'
+    );
+    expect(reorderedQuran[2].label).toBe('Hifz Bonus');
+    expect(reorderedQuran[3].label).toBe('Tajweed & Qawaid');
+
     const customTotals = calculateDynamicExamTotals({
-      quranFields: DEFAULT_QURAN_FIELDS,
-      deeniyaatFields: [{ id: 'd1', key: 'fiqh', group: 'deeniyaat', label: 'Fiqh', maxMarks: 50, order: 1 }],
-      attendanceMaxMarks: 100,
+      quranFields: reorderedQuran,
+      deeniyaatFields: [
+        { id: 'df-deeniyaat', key: 'deeniyat', group: 'deeniyaat', label: 'Deeniyat', maxMarks: 80, order: 0 },
+        { id: 'df-fiqh', key: 'fiqh', group: 'deeniyaat', label: 'Fiqh Practical', maxMarks: 27.5, order: 1 },
+      ],
+      attendanceMaxMarks: 50,
       scoresByFieldId: {
-        'qf-adayegi': 25,
-        'qf-rawanee': 20,
-        'qf-makharij': 22,
+        'qf-adayegi': 45,
+        'qf-rawanee': 28,
+        'qf-hifz': 11.5,
         'qf-lehja': 18,
-        d1: 45,
+        'df-deeniyaat': 74,
+        'df-fiqh': 25.5,
       },
-      attendanceObtained: 70,
+      attendanceObtained: 44,
     });
     expect(customTotals.errors).toHaveLength(0);
-    expect(customTotals.quranObtained).toBe(85);
-    expect(customTotals.deeniyaatObtained).toBe(45);
-    expect(customTotals.grandObtained).toBe(200);
-    expect(customTotals.grandMax).toBe(250);
-    expect(customTotals.percentage).toBe(80);
+    expect(customTotals.quranObtained).toBe(102.5);
+    expect(customTotals.quranMax).toBe(112.5);
+    expect(customTotals.deeniyaatObtained).toBe(99.5);
+    expect(customTotals.deeniyaatMax).toBe(107.5);
+    expect(customTotals.grandObtained).toBe(246);
+    expect(customTotals.grandMax).toBe(270);
+    expect(customTotals.percentage).toBe(91.11);
 
     const invalid = calculateDynamicExamTotals({
       quranFields: DEFAULT_QURAN_FIELDS,
       deeniyaatFields: DEFAULT_DEENIYAAT_FIELDS,
       attendanceMaxMarks: 100,
-      scoresByFieldId: { 'qf-adayegi': 35 }, // max 30!
+      scoresByFieldId: { 'qf-adayegi': 55 }, // max 50!
       attendanceObtained: 80,
     });
-    expect(invalid.errors.some((e) => e.includes('Adayegi'))).toBe(true);
+    expect(invalid.errors.some((e) => e.includes('Adayigi'))).toBe(true);
+
+    // Validation blocks empty groups, empty headers, <= 0 marks, and duplicate labels
+    expect(
+      validateExamFieldTemplate([], DEFAULT_DEENIYAAT_FIELDS, 100, {
+        firstAssessmentLabel: 'Oral Check',
+        firstAssessmentTotalLabel: 'Oral Total',
+        secondAssessmentLabel: 'Written',
+        attendanceLabel: 'Attendance',
+      }).errors[0]
+    ).toContain('Oral Check must have at least one field');
+    expect(
+      validateExamFieldTemplate(DEFAULT_QURAN_FIELDS, [], 100, {
+        firstAssessmentLabel: 'Oral Check',
+        firstAssessmentTotalLabel: 'Oral Total',
+        secondAssessmentLabel: 'Written Test',
+        attendanceLabel: 'Attendance',
+      }).errors[0]
+    ).toContain('Written Test must have at least one field');
+    expect(
+      validateExamFieldTemplate(DEFAULT_QURAN_FIELDS, DEFAULT_DEENIYAAT_FIELDS, 100, {
+        firstAssessmentLabel: '   ',
+        firstAssessmentTotalLabel: 'Total',
+        secondAssessmentLabel: 'Written',
+        attendanceLabel: 'Att',
+      }).ok
+    ).toBe(false);
+  });
+
+  it('preserves historical 4-field (Adayegi 30, Rawanee 25, Makharij 25, Lehja 20) snapshots and exports dynamic CSV headers', () => {
+    const db = createInitialDatabase();
+    const session = db.sessions[0];
+    const student: Student = {
+      id: 'st-hist-snap',
+      maktabId: 'mkt-1',
+      studentCode: 'ASWJ-2026-0099',
+      rollNumber: '9',
+      fullName: 'Historian Student',
+      fatherName: 'Father Name',
+      classId: db.classes[0].id,
+      sessionId: session.id,
+      admissionDate: '2026-09-01',
+      quranProgress: '',
+      status: 'active',
+      createdAt: '',
+      updatedAt: '',
+    };
+    const historicalSnapshot = {
+      quranFields: [
+        { id: 'qf-adayegi', key: 'adayegi', group: 'quran' as const, label: 'Adayegi', maxMarks: 30, order: 1 },
+        { id: 'qf-rawanee', key: 'rawanee', group: 'quran' as const, label: 'Rawanee', maxMarks: 25, order: 2 },
+        { id: 'qf-makharij', key: 'makharij', group: 'quran' as const, label: 'Makharij', maxMarks: 25, order: 3 },
+        { id: 'qf-lehja', key: 'lehja', group: 'quran' as const, label: 'Lehja', maxMarks: 20, order: 4 },
+      ],
+      deeniyaatFields: [
+        { id: 'df-deeniyaat', key: 'deeniyaat', group: 'deeniyaat' as const, label: 'Deeniyaat', maxMarks: 100, order: 1 },
+      ],
+      attendanceLabel: 'Attendance',
+      attendanceMaxMarks: 100,
+      updatedAt: '2026-11-01T00:00:00Z',
+    };
+    const savedOldExam = {
+      id: 'er-hist-1',
+      sessionId: session.id,
+      classId: db.classes[0].id,
+      studentId: student.id,
+      examType: 'monthly' as const,
+      examDate: '2026-11-15',
+      examStatus: 'published' as const,
+      quranAdayegi: 28,
+      quranRawanee: 22,
+      quranLehja: 18,
+      quranObtained: 91,
+      quranMax: 100,
+      deeniyaatObtained: 88,
+      deeniyaatMax: 100,
+      attendanceObtained: 90,
+      attendanceMax: 100,
+      grandObtained: 269,
+      grandMax: 300,
+      percentage: 89.67,
+      customScoresByFieldId: {
+        'qf-adayegi': 28,
+        'qf-rawanee': 22,
+        'qf-makharij': 23,
+        'qf-lehja': 18,
+        'df-deeniyaat': 88,
+      },
+      fieldSchemaSnapshot: historicalSnapshot,
+      updatedAt: '2026-11-15T00:00:00Z',
+    };
+
+    const disp = resolveDisplayExamTemplate(savedOldExam, createDefaultExamFieldTemplate());
+    expect(disp.firstAssessmentLabel).toBe('Quran & Qaida');
+    expect(disp.firstAssessmentTotalLabel).toBe('Quran & Qaida Subtotal');
+    expect(disp.quranFields.map((f) => [f.label, f.maxMarks])).toEqual([
+      ['Adayegi', 30],
+      ['Rawanee', 25],
+      ['Makharij', 25],
+      ['Lehja', 20],
+    ]);
+
+    const [hydratedResult] = applySavedExamResultsToClassResults({
+      baseResults: [
+        {
+          student,
+          className: db.classes[0].name,
+          attendance: {
+            totalWorkingDays: 30,
+            totalPresentDays: 27,
+            totalAbsentDays: 3,
+            attendancePercentage: 90,
+            attendanceMarks: 90,
+            attendanceMaxMarks: 100,
+            enteredPeriodsCount: 1,
+            totalPeriodsCount: 1,
+            hasMissingEntries: false,
+            breakdown: [],
+          },
+          exam: {
+            examObtained: 0,
+            examMaxMarks: 200,
+            configuredExamMaxMarks: 200,
+            examPercentage: 0,
+            hasMaxMarksMismatch: false,
+            enteredSubjectsCount: 0,
+            totalSubjectsCount: 0,
+            hasMissingMarks: true,
+            breakdown: [],
+          },
+          fee: {
+            totalApplicableFee: 0,
+            totalPaid: 0,
+            totalWaived: 0,
+            outstandingFee: 0,
+            status: 'CLEARED',
+            paymentCount: 0,
+          },
+          grandTotal: 90,
+          grandMaxMarks: 300,
+          percentage: 30,
+          grade: 'F',
+          gradeRemarks: '',
+          isComplete: false,
+          isPass: false,
+          isRankingEligible: false,
+          ineligibilityReason: null,
+          officialRank: null,
+        },
+      ],
+      examResults: [savedOldExam],
+      session,
+      settings: db.settings,
+    });
+
+    expect(hydratedResult.exam.breakdown.map((b) => [b.subjectName, b.obtainedMarks, b.maxMarks])).toEqual([
+      ['Adayegi', 28, 30],
+      ['Rawanee', 22, 25],
+      ['Makharij', 23, 25],
+      ['Lehja', 18, 20],
+      ['Deeniyaat', 88, 100],
+    ]);
+
+    // Dynamic CSV export uses active customized template labels & extra columns cleanly
+    const customTpl = resolveEffectiveExamTemplate({
+      firstAssessmentLabel: 'Oral Check',
+      firstAssessmentTotalLabel: 'Oral Subtotal',
+      secondAssessmentLabel: 'Written Exam',
+      quranFields: DEFAULT_QURAN_FIELDS,
+      deeniyaatFields: [
+        { id: 'df-deeniyaat', key: 'deeniyat', group: 'deeniyaat', label: 'Deeniyat', maxMarks: 70, order: 0 },
+        { id: 'df-aqeedah', key: 'aqeedah', group: 'deeniyaat', label: 'Aqeedah', maxMarks: 30, order: 1 },
+      ],
+      attendanceLabel: 'Hazri',
+      attendanceMaxMarks: 100,
+      updatedAt: '2026-12-30T00:00:00Z',
+    });
+    const csv = buildDynamicResultsTableExport([hydratedResult], customTpl);
+    expect(csv.headers).toContain('Oral Check — Adayigi (/50)');
+    expect(csv.headers).toContain('Oral Check — Tajweed & Qawaid (/20)');
+    expect(csv.headers).toContain('Oral Subtotal (/100)');
+    expect(csv.headers).toContain('Written Exam — Deeniyat (/70)');
+    expect(csv.headers).toContain('Written Exam — Aqeedah (/30)');
+    expect(csv.headers).toContain('Hazri (/100)');
+
+    // Legacy bucket mapper handles both old and new field naming
+    expect(matchLegacyBucketKind(DEFAULT_QURAN_FIELDS[0])).toBe('adayegi');
+    expect(matchLegacyBucketKind(DEFAULT_QURAN_FIELDS[1])).toBe('rawanee');
+    expect(matchLegacyBucketKind(DEFAULT_QURAN_FIELDS[2])).toBe('lehja');
   });
 });
 
@@ -497,5 +740,297 @@ describe('Natural Class Sorting & Archived Status Helpers', () => {
     const loadedClasses = rehydrated.bundle!.data.classes;
     expect(loadedClasses.some((c) => c.id === db.classes[2].id)).toBe(false);
     expect(loadedClasses.filter((c) => !isClassArchived(c)).some((c) => c.id === clsId)).toBe(false);
+  });
+});
+
+describe('Easy Session Deletion, Detach ("No Session") & Active Fallback (017)', () => {
+  it('computes full delete impact (active, archived, exams, payments, waivers) scoped to the same Maktab', () => {
+    const db = createInitialDatabase();
+    const s1 = {
+      ...db.sessions[0],
+      id: 'sess-lone-1',
+      maktabId: 'm1',
+      name: '2026-2027 Term 1',
+      startDate: '2026-04-01',
+      endDate: '2027-03-31',
+      isCurrent: true,
+      status: 'active' as const,
+    };
+    const s2 = {
+      ...s1,
+      id: 'sess-lone-2',
+      name: '2027-2028 Term 1',
+      startDate: '2027-04-01',
+      endDate: '2028-03-31',
+      isCurrent: false,
+      status: 'upcoming' as const,
+    };
+    const sArchived = {
+      ...s1,
+      id: 'sess-lone-arch',
+      name: '2025 Archived',
+      startDate: '2025-04-01',
+      isCurrent: false,
+      status: 'archived' as const,
+    };
+    const sOtherMaktab = {
+      ...s1,
+      id: 'sess-bilal-1',
+      maktabId: 'm2',
+      name: 'Bilal Session',
+      isCurrent: true,
+    };
+    const makeStu = (id: string, status: 'active' | 'archived'): Student => ({
+      id,
+      maktabId: 'm1',
+      studentCode: `CODE-${id}`,
+      rollNumber: id === 'st-1' ? '1' : '2',
+      fullName: id,
+      fatherName: 'Father',
+      classId: db.classes[0].id,
+      sessionId: 'sess-lone-1',
+      admissionDate: '2026-09-01',
+      quranProgress: '',
+      status,
+      archived: status === 'archived',
+      createdAt: '',
+      updatedAt: '',
+    });
+    const stActive = makeStu('st-1', 'active');
+    const stArch = makeStu('st-2', 'archived');
+
+    const impact = getSessionDeleteImpact({
+      session: s1,
+      sessions: [s1, s2, sArchived, sOtherMaktab],
+      students: [stActive, stArch],
+      attendancePeriods: [{ sessionId: 'sess-lone-1' }],
+      attendanceRecords: [],
+      subjects: [],
+      examResults: [{ id: 'er-1', studentId: 'st-1', classId: db.classes[0].id, sessionId: 'sess-lone-1', examType: 'monthly', examDate: '2026-12-20', examStatus: 'draft', quranAdayegi: 40, quranRawanee: 20, quranLehja: 15, quranObtained: 75, quranMax: 100, deeniyaatObtained: 80, deeniyaatMax: 100, attendanceObtained: 85, attendanceMax: 100, grandObtained: 240, grandMax: 300, percentage: 80, quranSyllabusCovered: '', deeniyaatSyllabusCovered: '', updatedAt: '' }],
+      feePayments: [{ id: 'fp-1', feeAccountId: 'fa-1', sessionId: 'sess-lone-1', studentId: 'st-1', receiptNumber: 'R1', amount: 200, paymentDate: '2026-12-01', paymentMethod: 'cash', entryType: 'payment', createdAt: '' }],
+      feeWaivers: [],
+    });
+
+    expect(impact.activeStudentCount).toBe(1);
+    expect(impact.archivedStudentCount).toBe(1);
+    expect(impact.totalStudentCount).toBe(2);
+    expect(impact.examResultCount).toBe(1);
+    expect(impact.paymentCount).toBe(1);
+    expect(impact.periodCount).toBe(1);
+    expect(impact.replacementSessions.map((s) => s.id)).toEqual(['sess-lone-2']);
+    expect(impact.nextFallbackActiveSession?.id).toBe('sess-lone-2');
+
+    // Detached student has isStudentWithoutSession=true and clean label
+    const detached = { ...stActive, sessionId: null };
+    expect(isStudentWithoutSession(detached, [s2])).toBe(true);
+    expect(isStudentWithoutSession(stActive, [s2])).toBe(true);
+    expect(isStudentWithoutSession({ ...stActive, sessionId: 'sess-lone-2' }, [s2])).toBe(false);
+    expect(getSessionDisplayLabel(null, [s2])).toBe('No Session');
+    expect(getSessionDisplayLabel('missing-id', [s2], 'کوئی سیشن نہیں')).toBe('کوئی سیشن نہیں');
+    expect(getSessionDisplayLabel('sess-lone-2', [s2])).toBe('2027-2028 Term 1');
+  });
+
+  it('promotes same-Maktab fallback session when deleting active, or settles to null (No Active Session) when 0 remain', () => {
+    const db = createInitialDatabase();
+    const base = db.sessions[0];
+    const activeLone = { ...base, id: 'lone-a', maktabId: 'm1', startDate: '2026-04-01', isCurrent: true, status: 'active' as const };
+    const fallbackOld = { ...base, id: 'lone-b', maktabId: 'm1', startDate: '2025-04-01', isCurrent: false, status: 'upcoming' as const };
+    const fallbackNew = { ...base, id: 'lone-c', maktabId: 'm1', startDate: '2027-04-01', isCurrent: false, status: 'upcoming' as const };
+    const otherMaktab = { ...base, id: 'bilal-a', maktabId: 'm2', startDate: '2028-04-01', isCurrent: true, status: 'active' as const };
+
+    // Preferred target session wins
+    expect(
+      resolveNextActiveSessionAfterDelete({
+        deletedSession: activeLone,
+        sessions: [activeLone, fallbackOld, fallbackNew, otherMaktab],
+        preferredTargetSessionId: 'lone-b',
+      })?.id
+    ).toBe('lone-b');
+
+    // Otherwise newest non-archived in same Maktab wins
+    expect(
+      resolveNextActiveSessionAfterDelete({
+        deletedSession: activeLone,
+        sessions: [activeLone, fallbackOld, fallbackNew, otherMaktab],
+      })?.id
+    ).toBe('lone-c');
+
+    // Zero remaining sessions in m1 returns null (never leaks m2's session!)
+    expect(
+      resolveNextActiveSessionAfterDelete({
+        deletedSession: activeLone,
+        sessions: [activeLone, otherMaktab],
+      })
+    ).toBeNull();
+  });
+});
+
+describe('Add Student Class Selection Fidelity & Guardrails', () => {
+  it('never silently defaults to classes[0] (1st & 2nd class), preserves selected 3rd class UUID, computes next free roll, and rejects invalid classId', () => {
+    const firstClass = {
+      id: 'cls-1st-2nd-uuid',
+      maktabId: 'mkt-1',
+      name: '1st and 2nd class-Deeniyat 1st and 2nd',
+      code: 'CLS-1',
+      description: '',
+      defaultFee: 200,
+      displayOrder: 1,
+      isArchived: false,
+      createdAt: '',
+      updatedAt: '',
+    };
+    const thirdClass = {
+      ...firstClass,
+      id: 'cls-3rd-uuid',
+      name: '3rd class-Deeniyaat 3rd',
+      code: 'CLS-3',
+      defaultFee: 250,
+      displayOrder: 2,
+    };
+    const archivedClass = {
+      ...firstClass,
+      id: 'cls-arch-uuid',
+      name: 'Archived Class',
+      code: 'CLS-9',
+      isArchived: true,
+    };
+    const otherMaktabClass = {
+      ...thirdClass,
+      id: 'cls-other-mkt-uuid',
+      maktabId: 'mkt-2',
+    };
+
+    const sorted = sortClassesNaturally([thirdClass, firstClass]);
+    expect(sorted[0].id).toBe(firstClass.id);
+    expect(sorted[1].id).toBe(thirdClass.id);
+
+    // 1. When classFilter is 'all', initial selection is '' (never silently classes[0])
+    expect(resolveAddStudentInitialClass({ classFilter: 'all', scopedClasses: sorted })).toBe('');
+    // When filtered to 3rd class UUID, preserves exact 3rd class UUID
+    expect(resolveAddStudentInitialClass({ classFilter: thirdClass.id, scopedClasses: sorted })).toBe(
+      thirdClass.id
+    );
+
+    // 2. Suggests next free active roll #2 in 3rd class (ignores archived roll #2!)
+    const activeRoll1InThird: Student = {
+      id: 'stu-3-1',
+      maktabId: 'mkt-1',
+      studentCode: 'ASWJ-1',
+      rollNumber: '1',
+      fullName: 'Existing 3rd Class Student',
+      fatherName: 'Father',
+      classId: thirdClass.id,
+      sessionId: 'sess-1',
+      admissionDate: '2026-09-01',
+      quranProgress: '',
+      status: 'active',
+      createdAt: '',
+      updatedAt: '',
+    };
+    const archivedRoll2InThird: Student = {
+      ...activeRoll1InThird,
+      id: 'stu-3-arch',
+      studentCode: 'ASWJ-2',
+      rollNumber: '2',
+      status: 'archived',
+      archived: true,
+    };
+    expect(
+      suggestNextFreeRollForClass({
+        classId: thirdClass.id,
+        sessionId: 'sess-1',
+        maktabId: 'mkt-1',
+        students: [activeRoll1InThird, archivedRoll2InThird],
+      })
+    ).toBe('2');
+
+    // 3. Validate chosen class UUID strictly — blocks '', archived, unknown, non-UUID, and cross-Maktab
+    const validThird = validateEnrollClassSelection({
+      classId: thirdClass.id,
+      targetMaktabId: 'mkt-1',
+      classes: [firstClass, thirdClass, archivedClass, otherMaktabClass],
+    });
+    expect(validThird.ok).toBe(true);
+    if (validThird.ok) expect(validThird.targetClass.id).toBe(thirdClass.id);
+
+    expect(
+      validateEnrollClassSelection({
+        classId: '',
+        targetMaktabId: 'mkt-1',
+        classes: sorted,
+      }).ok
+    ).toBe(false);
+    expect(
+      validateEnrollClassSelection({
+        classId: archivedClass.id,
+        targetMaktabId: 'mkt-1',
+        classes: [firstClass, thirdClass, archivedClass],
+      }).ok
+    ).toBe(false);
+    expect(
+      validateEnrollClassSelection({
+        classId: otherMaktabClass.id,
+        targetMaktabId: 'mkt-1',
+        classes: [firstClass, thirdClass, otherMaktabClass],
+      }).ok
+    ).toBe(false);
+
+    // 4. getStudentDeleteGuard also counts feeWaivers cleanly
+    const waiverGuard = getStudentDeleteGuard({
+      studentId: 'stu-w',
+      feePayments: [],
+      feeWaivers: [{ studentId: 'stu-w' }],
+      examResults: [],
+      studentMarks: [],
+      attendanceRecords: [],
+    });
+    expect(waiverGuard.canHardDelete).toBe(false);
+    expect(waiverGuard.feeWaiverCount).toBe(1);
+  });
+
+  it('standardizes canonical exam basis aliases (monthly / semester / annual) and plain Roll No formatting', () => {
+    expect(normalizeExamBasis('monthly')).toBe('monthly');
+    expect(normalizeExamBasis('semester')).toBe('six_month');
+    expect(normalizeExamBasis('six_month')).toBe('six_month');
+    expect(normalizeExamBasis('Half-Yearly')).toBe('six_month');
+    expect(normalizeExamBasis('annual')).toBe('yearly');
+    expect(normalizeExamBasis('yearly')).toBe('yearly');
+
+    expect(formatExamCardTitle('monthly')).toBe('Monthly Marks Card');
+    expect(formatExamCardTitle('semester')).toBe('Semester Marks Card');
+    expect(formatExamCardTitle('six_month')).toBe('Semester Marks Card');
+    expect(formatExamCardTitle('annual')).toBe('Annual Marks Card');
+    expect(formatExamCardTitle('yearly')).toBe('Annual Marks Card');
+
+    expect(formatExamBasisLabel('six_month')).toBe('Semester / Six-Month Exam');
+    expect(formatExamBasisLabel('yearly')).toBe('Annual / Yearly Exam');
+    expect(formatExamShortLabel('six_month')).toBe('Semester');
+    expect(formatExamShortLabel('yearly')).toBe('Annual');
+
+    // Legacy '1st Assess. Total' label normalizes cleanly to 'First Assessment Total' without altering custom names
+    expect(
+      resolveEffectiveExamTemplate({
+        firstAssessmentTotalLabel: '1st Assess. Total',
+        quranFields: DEFAULT_QURAN_FIELDS,
+        deeniyaatFields: DEFAULT_DEENIYAAT_FIELDS,
+        attendanceLabel: 'Attendance',
+        attendanceMaxMarks: 100,
+        updatedAt: '2026-12-30T00:00:00Z',
+      }).firstAssessmentTotalLabel
+    ).toBe('First Assessment Total');
+    expect(
+      resolveEffectiveExamTemplate({
+        firstAssessmentTotalLabel: 'Custom Subtotal',
+        quranFields: DEFAULT_QURAN_FIELDS,
+        deeniyaatFields: DEFAULT_DEENIYAAT_FIELDS,
+        attendanceLabel: 'Attendance',
+        attendanceMaxMarks: 100,
+        updatedAt: '2026-12-30T00:00:00Z',
+      }).firstAssessmentTotalLabel
+    ).toBe('Custom Subtotal');
+
+    expect(formatRollNoPlain('#1')).toBe('1');
+    expect(formatRollNoPlain('  # 12 ')).toBe('12');
+    expect(formatRollNoPlain('')).toBe('—');
   });
 });

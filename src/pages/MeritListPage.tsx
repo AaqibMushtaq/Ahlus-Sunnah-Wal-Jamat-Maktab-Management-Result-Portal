@@ -195,9 +195,9 @@ export const MeritListPage: React.FC = () => {
                   <th className="px-4 py-3 text-center">Grand Total</th>
                   <th className="px-4 py-3 text-center">%</th>
                   <th className="px-4 py-3 text-center">Fee Status</th>
-                  <th className="px-4 py-3 text-right">Dues</th>
+                  <th className="px-4 py-3 text-end">Dues</th>
                   <th className="px-4 py-3">Reason</th>
-                  <th className="px-4 py-3 text-right no-print">Action</th>
+                  <th className="px-4 py-3 text-end no-print">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-cream-200">
@@ -208,9 +208,9 @@ export const MeritListPage: React.FC = () => {
                     <td className="px-4 py-3 text-center font-bold">{formatNumber(r.grandTotal)} / {r.grandMaxMarks}</td>
                     <td className="px-4 py-3 text-center">{formatNumber(r.percentage)}%</td>
                     <td className="px-4 py-3 text-center"><FeeStatusBadge status={r.fee.status} /></td>
-                    <td className="px-4 py-3 text-right font-bold text-red-600">{formatCurrency(r.fee.outstandingFee)}</td>
+                    <td className="px-4 py-3 text-end font-bold text-red-600">{formatCurrency(r.fee.outstandingFee)}</td>
                     <td className="px-4 py-3 text-xs text-red-700">{r.ineligibilityReason}</td>
-                    <td className="px-4 py-3 text-right no-print">
+                    <td className="px-4 py-3 text-end no-print">
                       {r.fee.outstandingFee > 0 ? (
                         <Link to={`/fees?studentId=${r.student.id}`} className="text-xs font-bold text-emerald-700 hover:underline">
                           Clear Fee →

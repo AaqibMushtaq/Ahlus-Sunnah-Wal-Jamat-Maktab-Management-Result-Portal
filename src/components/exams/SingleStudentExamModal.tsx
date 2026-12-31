@@ -3,12 +3,18 @@ import { Award, CheckCircle2, Clock } from 'lucide-react';
 import { useLanguage } from '@/context/LanguageContext';
 import { Modal } from '@/components/ui/Modal';
 import { Badge } from '@/components/ui/Badge';
+import { splitQuranMarksIntoBuckets } from '@/lib/examEntry';
 import {
-  buildSavedExamResultFromQuickEntry,
-  computeQuickExamTotals,
-} from '@/lib/examEntry';
-import { formatExamBasisLabel, type ExamType } from '@/lib/maktabModel';
-import { formatNumber } from '@/lib/utils';
+  calculateDynamicExamTotals,
+  formatExamBasisLabel,
+  formatExamCardTitle,
+  matchLegacyBucketKind,
+  normalizeExamBasis,
+  resolveEffectiveExamTemplate,
+  type CanonicalDbExamType,
+  type ExamType,
+} from '@/lib/maktabModel';
+import { formatCompactMark, formatNumber, generateId } from '@/lib/utils';
 import type {
   SavedExamFieldTemplate,
   SavedExamResultRecord,
@@ -37,76 +43,179 @@ export const SingleStudentExamModal: React.FC<SingleStudentExamModalProps> = ({
   onSave,
 }) => {
   const { t, tTerm } = useLanguage();
-  const [examType, setExamType] = useState<ExamType>(initialExamType);
-  const [quranInput, setQuranInput] = useState('');
-  const [deeniyaatInput, setDeeniyaatInput] = useState('');
+  const [examType, setExamType] = useState<CanonicalDbExamType>(() => normalizeExamBasis(initialExamType));
+  const [scoresByFieldId, setScoresByFieldId] = useState<Record<string, string>>({});
   const [attendanceInput, setAttendanceInput] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
 
   const existingForSlot = useMemo(
-    () => studentExams.find((ex) => ex.examType === examType),
+    () => studentExams.find((ex) => normalizeExamBasis(ex.examType) === normalizeExamBasis(examType)),
     [studentExams, examType]
+  );
+
+  const activeTemplate = useMemo(
+    () =>
+      resolveEffectiveExamTemplate(
+        existingForSlot?.fieldSchemaSnapshot ?? template
+      ),
+    [existingForSlot?.fieldSchemaSnapshot, template]
   );
 
   useEffect(() => {
     if (!open) return;
-    setExamType(initialExamType);
+    setExamType(normalizeExamBasis(initialExamType));
   }, [open, initialExamType]);
 
   useEffect(() => {
     if (!open) return;
-    const match = studentExams.find((ex) => ex.examType === examType);
+    const match = studentExams.find((ex) => normalizeExamBasis(ex.examType) === normalizeExamBasis(examType));
+    const tpl = resolveEffectiveExamTemplate(match?.fieldSchemaSnapshot ?? template);
     if (match) {
-      setQuranInput(String(match.quranObtained));
-      setDeeniyaatInput(String(match.deeniyaatObtained));
+      const nextScores: Record<string, string> = {};
+      if (match.customScoresByFieldId && Object.keys(match.customScoresByFieldId).length > 0) {
+        for (const f of [...tpl.quranFields, ...tpl.deeniyaatFields]) {
+          const val = match.customScoresByFieldId[f.id];
+          if (val !== undefined && val !== null) nextScores[f.id] = String(val);
+        }
+      } else {
+        for (const f of tpl.quranFields) {
+          const kind = matchLegacyBucketKind(f);
+          if (kind === 'adayegi') nextScores[f.id] = String(Math.min(f.maxMarks, match.quranAdayegi ?? 0));
+          else if (kind === 'rawanee') nextScores[f.id] = String(Math.min(f.maxMarks, match.quranRawanee ?? 0));
+          else if (kind === 'lehja') nextScores[f.id] = String(Math.min(f.maxMarks, match.quranLehja ?? 0));
+        }
+        const firstDeen = tpl.deeniyaatFields[0];
+        if (firstDeen) {
+          nextScores[firstDeen.id] = String(Math.min(firstDeen.maxMarks, match.deeniyaatObtained ?? 0));
+        }
+      }
+      setScoresByFieldId(nextScores);
       setAttendanceInput(String(match.attendanceObtained));
     } else {
-      setQuranInput('');
-      setDeeniyaatInput('');
+      setScoresByFieldId({});
       setAttendanceInput('');
     }
     setErrors([]);
-  }, [open, examType, studentExams]);
+  }, [open, examType, studentExams, template]);
+
+  const numericScores = useMemo(() => {
+    const out: Record<string, number> = {};
+    for (const f of [...activeTemplate.quranFields, ...activeTemplate.deeniyaatFields]) {
+      const raw = scoresByFieldId[f.id] ?? '';
+      out[f.id] = raw.trim() === '' ? 0 : Number(raw);
+    }
+    return out;
+  }, [activeTemplate, scoresByFieldId]);
 
   const liveComputation = useMemo(
     () =>
-      computeQuickExamTotals({
-        quran: quranInput === '' ? 0 : quranInput,
-        deeniyaat: deeniyaatInput === '' ? 0 : deeniyaatInput,
-        attendance: attendanceInput === '' ? 0 : attendanceInput,
+      calculateDynamicExamTotals({
+        quranFields: activeTemplate.quranFields,
+        deeniyaatFields: activeTemplate.deeniyaatFields,
+        attendanceMaxMarks: activeTemplate.attendanceMaxMarks,
+        scoresByFieldId: numericScores,
+        attendanceObtained: attendanceInput.trim() === '' ? 0 : Number(attendanceInput),
       }),
-    [quranInput, deeniyaatInput, attendanceInput]
+    [activeTemplate, numericScores, attendanceInput]
   );
 
   const hasTypedAny =
-    quranInput.trim() !== '' ||
-    deeniyaatInput.trim() !== '' ||
+    Object.values(scoresByFieldId).some((v) => v.trim() !== '') ||
     attendanceInput.trim() !== '';
 
   const isRecorded = Boolean(existingForSlot);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const check = computeQuickExamTotals({
-      quran: quranInput,
-      deeniyaat: deeniyaatInput,
-      attendance: attendanceInput,
+    const validationErrors: string[] = [];
+
+    for (const f of [...activeTemplate.quranFields, ...activeTemplate.deeniyaatFields]) {
+      const raw = (scoresByFieldId[f.id] ?? '').trim();
+      if (raw === '') {
+        validationErrors.push(`${f.label} marks are required (0–${f.maxMarks}).`);
+      } else if (!Number.isFinite(Number(raw))) {
+        validationErrors.push(`${f.label} must be a valid number.`);
+      }
+    }
+
+    const attRaw = attendanceInput.trim();
+    if (attRaw === '') {
+      validationErrors.push(
+        `${activeTemplate.attendanceLabel} marks are required (0–${activeTemplate.attendanceMaxMarks}).`
+      );
+    } else if (!Number.isFinite(Number(attRaw))) {
+      validationErrors.push(`${activeTemplate.attendanceLabel} must be a valid number.`);
+    }
+
+    const check = calculateDynamicExamTotals({
+      quranFields: activeTemplate.quranFields,
+      deeniyaatFields: activeTemplate.deeniyaatFields,
+      attendanceMaxMarks: activeTemplate.attendanceMaxMarks,
+      scoresByFieldId: numericScores,
+      attendanceObtained: attRaw === '' ? 0 : Number(attRaw),
     });
-    if (!check.ok) {
-      setErrors(check.errors);
+
+    const allErrors = [...validationErrors, ...check.errors];
+    if (allErrors.length > 0) {
+      setErrors(allErrors);
       return;
     }
 
-    const record = buildSavedExamResultFromQuickEntry({
-      existingRecord: existingForSlot,
-      student,
+    // Legacy 005 bucket compatibility (must stay within <= 50 / <= 30 / <= 20)
+    let qAdayegi = 0;
+    let qRawanee = 0;
+    let qLehja = 0;
+    for (const f of activeTemplate.quranFields) {
+      const val = numericScores[f.id] ?? 0;
+      const kind = matchLegacyBucketKind(f);
+      if (kind === 'adayegi') qAdayegi += val;
+      else if (kind === 'rawanee') qRawanee += val;
+      else if (kind === 'lehja') qLehja += val;
+    }
+    const clampedTotal = Math.max(0, Math.min(100, check.quranObtained));
+    const exceedsLegacyBounds =
+      qAdayegi > 50 ||
+      qRawanee > 30 ||
+      qLehja > 20 ||
+      Math.abs(qAdayegi + qRawanee + qLehja - clampedTotal) > 0.05;
+    const legacyBuckets = exceedsLegacyBounds
+      ? splitQuranMarksIntoBuckets(clampedTotal)
+      : { quranAdayegi: qAdayegi, quranRawanee: qRawanee, quranLehja: qLehja };
+
+    const record: SavedExamResultRecord = {
+      id: existingForSlot?.id || generateId(),
+      sessionId: student.sessionId,
+      classId: student.classId,
+      studentId: student.id,
       examType,
+      examDate: existingForSlot?.examDate || new Date().toISOString().slice(0, 10),
       examStatus: 'published',
+      periodFromDate: existingForSlot?.periodFromDate ?? null,
+      periodTillDate: existingForSlot?.periodTillDate ?? null,
+      quranAdayegi: legacyBuckets.quranAdayegi,
+      quranRawanee: legacyBuckets.quranRawanee,
+      quranLehja: legacyBuckets.quranLehja,
       quranObtained: check.quranObtained,
+      quranMax: check.quranMax,
       deeniyaatObtained: check.deeniyaatObtained,
+      deeniyaatMax: check.deeniyaatMax,
       attendanceObtained: check.attendanceObtained,
-      template,
-    });
+      attendanceMax: check.attendanceMax,
+      attendancePresentDays: existingForSlot?.attendancePresentDays ?? null,
+      attendanceWorkingDays: existingForSlot?.attendanceWorkingDays ?? null,
+      attendanceSundaysCount: existingForSlot?.attendanceSundaysCount ?? null,
+      attendanceMonths: existingForSlot?.attendanceMonths ?? [],
+      grandObtained: check.grandObtained,
+      grandMax: check.grandMax,
+      percentage: check.percentage,
+      quranSyllabusCovered: existingForSlot?.quranSyllabusCovered || student.quranProgress || '',
+      deeniyaatSyllabusCovered: existingForSlot?.deeniyaatSyllabusCovered || '',
+      remarks: existingForSlot?.remarks ?? '',
+      subjectRemarks: existingForSlot?.subjectRemarks ?? {},
+      customScoresByFieldId: { ...numericScores },
+      fieldSchemaSnapshot: activeTemplate,
+      updatedAt: new Date().toISOString(),
+    };
 
     onSave(record);
     onClose();
@@ -118,14 +227,14 @@ export const SingleStudentExamModal: React.FC<SingleStudentExamModalProps> = ({
       onClose={onClose}
       title={t('profile.enterMarks')}
       subtitle={`${student.fullName} • ${className} • #${student.rollNumber}`}
-      size="sm"
+      size="md"
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cream-200 bg-[#FAF8F3] px-3.5 py-2.5">
           <div className="min-w-0">
             <p className="text-xs font-extrabold text-[#0F1E36] truncate">{student.fullName}</p>
-            <p className="text-[11px] text-navy-500">
-              {tTerm(formatExamBasisLabel(examType))} • /300
+            <p className="text-[11px] text-navy-500 ltr-num">
+              {tTerm(formatExamCardTitle(examType))} • {tTerm(formatExamBasisLabel(examType))} • /{formatCompactMark(liveComputation.grandMax)}
             </p>
           </div>
           <Badge variant={isRecorded ? 'green' : 'amber'}>
@@ -148,7 +257,7 @@ export const SingleStudentExamModal: React.FC<SingleStudentExamModalProps> = ({
           <select
             id="single-exam-type"
             value={examType}
-            onChange={(e) => setExamType(e.target.value as ExamType)}
+            onChange={(e) => setExamType(normalizeExamBasis(e.target.value))}
             className="input py-2"
           >
             <option value="monthly">{t('exam.monthly')}</option>
@@ -157,66 +266,97 @@ export const SingleStudentExamModal: React.FC<SingleStudentExamModalProps> = ({
           </select>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div>
-            <label className="label" htmlFor="single-exam-quran">
-              {t('exam.quranQaida')} (/100)
-            </label>
-            <input
-              id="single-exam-quran"
-              type="number"
-              min={0}
-              max={100}
-              step="0.01"
-              value={quranInput}
-              onChange={(e) => {
-                setQuranInput(e.target.value);
-                if (errors.length > 0) setErrors([]);
-              }}
-              placeholder="0–100"
-              className="input text-center font-bold ltr-num"
-              required
-            />
+        {/* First Assessment Group */}
+        <div className="rounded-xl border border-cream-200 bg-[#FAF8F3] p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-extrabold uppercase text-[#0F1E36]">
+              {tTerm(activeTemplate.firstAssessmentLabel)} ({formatCompactMark(liveComputation.quranMax)})
+            </p>
+            <Badge variant="gold" className="ltr-num">
+              {tTerm(activeTemplate.firstAssessmentTotalLabel)}: {formatCompactMark(liveComputation.quranObtained)} / {formatCompactMark(liveComputation.quranMax)}
+            </Badge>
           </div>
-          <div>
-            <label className="label" htmlFor="single-exam-deeniyaat">
-              {t('exam.deeniyaat')} (/100)
-            </label>
-            <input
-              id="single-exam-deeniyaat"
-              type="number"
-              min={0}
-              max={100}
-              step="0.01"
-              value={deeniyaatInput}
-              onChange={(e) => {
-                setDeeniyaatInput(e.target.value);
-                if (errors.length > 0) setErrors([]);
-              }}
-              placeholder="0–100"
-              className="input text-center font-bold ltr-num"
-              required
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            {activeTemplate.quranFields.map((f) => (
+              <div key={f.id}>
+                <label className="label text-[11px]" htmlFor={`single-field-${f.id}`}>
+                  {tTerm(f.label)} (/{formatCompactMark(f.maxMarks)})
+                </label>
+                <input
+                  id={`single-field-${f.id}`}
+                  type="number"
+                  min={0}
+                  max={f.maxMarks}
+                  step="any"
+                  value={scoresByFieldId[f.id] ?? ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setScoresByFieldId((prev) => ({ ...prev, [f.id]: val }));
+                    if (errors.length > 0) setErrors([]);
+                  }}
+                  placeholder={`0–${formatCompactMark(f.maxMarks)}`}
+                  className="input py-1.5 text-center font-bold ltr-num"
+                  required
+                />
+              </div>
+            ))}
           </div>
-          <div>
-            <label className="label" htmlFor="single-exam-attendance">
-              {t('exam.attendance')} (/100)
-            </label>
-            <input
-              id="single-exam-attendance"
-              type="number"
-              min={0}
-              max={100}
-              step="0.01"
-              value={attendanceInput}
-              onChange={(e) => {
-                setAttendanceInput(e.target.value);
-                if (errors.length > 0) setErrors([]);
-              }}
-              placeholder="0–100"
-              className="input text-center font-bold ltr-num"
-              required
-            />
+        </div>
+
+        {/* Second Assessment Group & Attendance */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-cream-200 bg-[#FAF8F3] p-3">
+          <div className="space-y-2">
+            <p className="text-xs font-extrabold uppercase text-[#0F1E36]">
+              {tTerm(activeTemplate.secondAssessmentLabel)} ({formatCompactMark(liveComputation.deeniyaatMax)})
+            </p>
+            {activeTemplate.deeniyaatFields.map((f) => (
+              <div key={f.id}>
+                <label className="label text-[11px]" htmlFor={`single-field-${f.id}`}>
+                  {tTerm(f.label)} (/{formatCompactMark(f.maxMarks)})
+                </label>
+                <input
+                  id={`single-field-${f.id}`}
+                  type="number"
+                  min={0}
+                  max={f.maxMarks}
+                  step="any"
+                  value={scoresByFieldId[f.id] ?? ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setScoresByFieldId((prev) => ({ ...prev, [f.id]: val }));
+                    if (errors.length > 0) setErrors([]);
+                  }}
+                  placeholder={`0–${formatCompactMark(f.maxMarks)}`}
+                  className="input py-1.5 text-center font-bold ltr-num"
+                  required
+                />
+              </div>
+            ))}
+          </div>
+          <div className="space-y-2">
+            <p className="text-xs font-extrabold uppercase text-[#0F1E36]">
+              {tTerm(activeTemplate.attendanceLabel)} ({formatCompactMark(activeTemplate.attendanceMaxMarks)})
+            </p>
+            <div>
+              <label className="label text-[11px]" htmlFor="single-exam-attendance">
+                {tTerm(activeTemplate.attendanceLabel)} (/{formatCompactMark(activeTemplate.attendanceMaxMarks)})
+              </label>
+              <input
+                id="single-exam-attendance"
+                type="number"
+                min={0}
+                max={activeTemplate.attendanceMaxMarks}
+                step="any"
+                value={attendanceInput}
+                onChange={(e) => {
+                  setAttendanceInput(e.target.value);
+                  if (errors.length > 0) setErrors([]);
+                }}
+                placeholder={`0–${formatCompactMark(activeTemplate.attendanceMaxMarks)}`}
+                className="input py-1.5 text-center font-bold ltr-num"
+                required
+              />
+            </div>
           </div>
         </div>
 
@@ -232,24 +372,24 @@ export const SingleStudentExamModal: React.FC<SingleStudentExamModalProps> = ({
           <div className="flex items-center gap-2">
             <Award className="h-4 w-4 text-[#C59B27]" />
             <div>
-              <p className="text-[10px] font-bold uppercase tracking-wider text-cream-200/80">
-                {t('exam.grandTotal')} / 300
+              <p className="text-[10px] font-bold uppercase tracking-wider text-cream-200/80 ltr-num">
+                {t('exam.grandTotal')} / {formatCompactMark(liveComputation.grandMax)}
               </p>
               <p className="text-lg font-extrabold text-[#C59B27] ltr-num">
-                {hasTypedAny && liveComputation.ok
-                  ? `${formatNumber(liveComputation.grandObtained)} / 300`
+                {hasTypedAny && liveComputation.errors.length === 0
+                  ? `${formatNumber(liveComputation.grandObtained)} / ${formatCompactMark(liveComputation.grandMax)}`
                   : hasTypedAny
                     ? 'Invalid range'
-                    : '0.00 / 300'}
+                    : `0.00 / ${formatCompactMark(liveComputation.grandMax)}`}
               </p>
             </div>
           </div>
           <div className="text-end">
             <p className="text-xs font-bold text-cream-100 ltr-num">
-              {liveComputation.ok ? `${formatNumber(liveComputation.percentage)}%` : '—'}
+              {liveComputation.errors.length === 0 ? `${formatNumber(liveComputation.percentage)}%` : '—'}
             </p>
             <p className="text-[10px] text-cream-200/80">
-              {isRecorded || (hasTypedAny && liveComputation.ok) ? t('exam.recorded') : t('exam.pending')}
+              {isRecorded || (hasTypedAny && liveComputation.errors.length === 0) ? t('exam.recorded') : t('exam.pending')}
             </p>
           </div>
         </div>

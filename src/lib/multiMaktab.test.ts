@@ -237,6 +237,50 @@ describe('Ihya-ul-Makatib Khrew Multi-Maktab Platform', () => {
       formatPostgresConflictError({ code: '23503', message: 'insert or update violates foreign key constraint "students_session_id_fkey"' })
     ).toContain('session does not exist');
 
+    // Entity-aware 23503 delete errors: student/session NEVER emit "Cannot delete class"
+    const studentDeleteFk = formatPostgresConflictError(
+      {
+        code: '23503',
+        message:
+          'update or delete on table "students" violates foreign key constraint "fee_accounts_student_id_fkey" on table "fee_accounts"',
+        details: 'Key (id)=(stu-1) is still referenced from table "fee_accounts".',
+      },
+      { entity: 'student' }
+    );
+    expect(studentDeleteFk).not.toMatch(/Cannot delete class/i);
+    expect(studentDeleteFk).toContain('Archive the student instead');
+
+    // Even generic caller with table "students" FK details avoids class wording
+    const autoDetectedStudentFk = formatPostgresConflictError({
+      code: '23503',
+      message:
+        'update or delete on table "students" violates foreign key constraint "student_marks_student_id_fkey" on table "student_marks"',
+      details: 'Key (id)=(stu-1) is still referenced from table "student_marks".',
+    });
+    expect(autoDetectedStudentFk).not.toMatch(/Cannot delete class/i);
+    expect(autoDetectedStudentFk).toContain('Archive the student instead');
+
+    const classDeleteFk = formatPostgresConflictError(
+      {
+        code: '23503',
+        message:
+          'update or delete on table "classes" violates foreign key constraint "students_class_id_fkey" on table "students"',
+      },
+      { entity: 'class' }
+    );
+    expect(classDeleteFk).toContain('Cannot delete class');
+
+    const sessionDeleteFk = formatPostgresConflictError(
+      {
+        code: '23503',
+        message:
+          'update or delete on table "academic_sessions" violates foreign key constraint "fee_payments_session_id_fkey"',
+      },
+      { entity: 'session' }
+    );
+    expect(sessionDeleteFk).not.toMatch(/Cannot delete class/i);
+    expect(sessionDeleteFk).toContain('academic session');
+
     const next = generateUniqueStudentCode(2026, ['ASWJ-550E-2026-0001', 'ASWJ-550E-2026-0002'], '550E');
     expect(next).toBe('ASWJ-550E-2026-0003');
   });

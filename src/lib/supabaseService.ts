@@ -24,7 +24,7 @@ import type {
   UserRole,
 } from '@/types/database';
 import { splitQuranMarksIntoBuckets } from '@/lib/examEntry';
-import { formatExamBasisLabel, type ExamStatus, type ExamType } from '@/lib/maktabModel';
+import { formatExamBasisLabel, normalizeExamBasis, type ExamStatus, type ExamType } from '@/lib/maktabModel';
 import { UMBRELLA_NAME, createInitialDatabase } from '@/lib/seedData';
 
 export const STUDENT_PHOTOS_BUCKET = 'student-photos';
@@ -426,6 +426,7 @@ export async function loadPortalDatabaseFromSupabase(
 
   const classes: MaktabClass[] = (classesRes.data ?? []).map((r) => ({
     id: r.id,
+    maktabId: r.maktab_id ?? null,
     name: r.name,
     code: r.code,
     description: r.description || '',
@@ -450,7 +451,7 @@ export async function loadPortalDatabaseFromSupabase(
         fullName: r.full_name,
         fatherName: r.father_name,
         classId: r.class_id,
-        sessionId: r.session_id,
+        sessionId: r.session_id ?? null,
         admissionDate: r.admission_date,
         quranProgress: r.quran_progress || '',
         contactPhone: r.contact_phone || undefined,
@@ -460,6 +461,23 @@ export async function loadPortalDatabaseFromSupabase(
         status: r.status,
         photoStoragePath: storagePath,
         photoDataUrl: signedUrl,
+        feePaymentMode:
+          r.fee_payment_mode === 'auto' ? 'auto' : r.auto_deduct_fee ? 'auto' : 'monthly',
+        monthlyFeeAmount:
+          r.monthly_fee_amount !== null && r.monthly_fee_amount !== undefined
+            ? Number(r.monthly_fee_amount)
+            : null,
+        autoStartMonth: r.auto_start_month ?? null,
+        autoDeductDay:
+          r.auto_deduct_day !== null && r.auto_deduct_day !== undefined
+            ? Number(r.auto_deduct_day)
+            : 1,
+        feePendingFromDate: r.fee_pending_from_date ?? null,
+        feePendingTillDate: r.fee_pending_till_date ?? null,
+        legacyArrearsAmount:
+          r.legacy_arrears_amount !== null && r.legacy_arrears_amount !== undefined
+            ? Number(r.legacy_arrears_amount)
+            : 0,
         createdAt: r.created_at,
         updatedAt: r.updated_at,
       };
@@ -542,7 +560,7 @@ export async function loadPortalDatabaseFromSupabase(
 
   const feeAccounts: FeeAccount[] = (feeAccountsRes.data ?? []).map((r) => ({
     id: r.id,
-    sessionId: r.session_id,
+    sessionId: r.session_id ?? null,
     studentId: r.student_id,
     totalApplicableFee: Number(r.total_applicable_fee),
     notes: r.notes || undefined,
@@ -553,13 +571,17 @@ export async function loadPortalDatabaseFromSupabase(
   const feePayments: FeePayment[] = (feePaymentsRes.data ?? []).map((r) => ({
     id: r.id,
     feeAccountId: r.fee_account_id,
-    sessionId: r.session_id,
+    sessionId: r.session_id ?? null,
     studentId: r.student_id,
     receiptNumber: r.receipt_number,
     amount: Number(r.amount),
     paymentDate: r.payment_date,
     paymentMethod: r.payment_method,
     entryType: r.entry_type,
+    entrySource: (r.entry_source === 'auto_deduct' ? 'auto_deduct' : 'manual') as 'manual' | 'auto_deduct',
+    feeMonth: r.fee_month ?? null,
+    coveredFromDate: r.covered_from_date ?? null,
+    coveredTillDate: r.covered_till_date ?? null,
     correctsPaymentId: r.corrects_payment_id,
     notes: r.notes || undefined,
     createdAt: r.created_at,
@@ -568,7 +590,7 @@ export async function loadPortalDatabaseFromSupabase(
   const feeWaivers: FeeWaiver[] = (feeWaiversRes.data ?? []).map((r) => ({
     id: r.id,
     feeAccountId: r.fee_account_id,
-    sessionId: r.session_id,
+    sessionId: r.session_id ?? null,
     studentId: r.student_id,
     amount: Number(r.amount),
     reason: r.reason,
@@ -605,11 +627,18 @@ export async function loadPortalDatabaseFromSupabase(
         r.custom_quran_total ?? r.quran_total ?? Math.round((qAdayegi + qRawanee + qLehja) * 100) / 100
       );
       const dObtained = Number(r.custom_deeniyaat_total ?? r.deeniyaat_marks ?? 0);
-      const aObtained = Number(r.attendance_marks ?? 0);
       const grandMax = Number(r.overall_max_total ?? qMax + dMax + aMax) || 300;
+      const hasUncappedGrand =
+        r.custom_grand_total !== null && r.custom_grand_total !== undefined;
       const grandObtained = Number(
-        r.custom_grand_total ?? r.grand_total ?? Math.round((qObtained + dObtained + aObtained) * 100) / 100
+        r.custom_grand_total ??
+          r.grand_total ??
+          Math.round((qObtained + dObtained + Number(r.attendance_marks ?? 0)) * 100) / 100
       );
+      const aObtained =
+        aMax > 100 && hasUncappedGrand
+          ? Math.max(0, Math.round((grandObtained - qObtained - dObtained) * 100) / 100)
+          : Number(r.attendance_marks ?? 0);
       const percentage =
         grandMax > 0 ? Math.round((grandObtained / grandMax) * 10000) / 100 : 0;
 
@@ -623,7 +652,7 @@ export async function loadPortalDatabaseFromSupabase(
 
       return {
         id: String(r.id),
-        sessionId: String(r.session_id),
+        sessionId: r.session_id ? String(r.session_id) : null,
         classId: String(r.class_id),
         studentId: String(r.student_id),
         examType: ((parent?.exam_type as ExamType) || 'monthly'),
@@ -693,7 +722,7 @@ export async function loadPortalDatabaseFromSupabase(
         fromClassName: String(r.from_class_name || ''),
         toClassId: String(r.to_class_id),
         toClassName: String(r.to_class_name || ''),
-        sessionId: String(r.session_id),
+        sessionId: r.session_id ? String(r.session_id) : null,
         sessionName: String(r.session_name || ''),
         toSessionId: (r.to_session_id as string | null | undefined) ?? null,
         toSessionName: (r.to_session_name as string | null | undefined) ?? null,
@@ -718,6 +747,21 @@ export async function loadPortalDatabaseFromSupabase(
   const tplRow = (examTemplatesRes.data ?? [])[0] as Record<string, unknown> | undefined;
   const examFieldTemplate: SavedExamFieldTemplate | undefined = tplRow
     ? {
+        firstAssessmentLabel:
+          typeof tplRow.first_assessment_label === 'string' &&
+          tplRow.first_assessment_label.trim()
+            ? tplRow.first_assessment_label.trim()
+            : undefined,
+        firstAssessmentTotalLabel:
+          typeof tplRow.first_assessment_total_label === 'string' &&
+          tplRow.first_assessment_total_label.trim()
+            ? tplRow.first_assessment_total_label.trim()
+            : undefined,
+        secondAssessmentLabel:
+          typeof tplRow.second_assessment_label === 'string' &&
+          tplRow.second_assessment_label.trim()
+            ? tplRow.second_assessment_label.trim()
+            : undefined,
         quranFields: Array.isArray(tplRow.quran_fields)
           ? (tplRow.quran_fields as SavedExamFieldTemplate['quranFields'])
           : [],
@@ -847,17 +891,23 @@ export async function saveSettingsSupabase(
   const { error } = await client
     .from('application_settings')
     .upsert(payload, onConflict ? { onConflict } : undefined);
-  return error ? { ok: false, error: formatPostgresConflictError(error) } : { ok: true };
+  return error ? { ok: false, error: formatPostgresConflictError(error, { entity: 'generic' }) } : { ok: true };
 }
 
-export function formatPostgresConflictError(error: {
-  code?: string;
-  message?: string;
-  details?: string;
-}): string {
+export type ConflictErrorEntity = 'student' | 'class' | 'session' | 'exam' | 'fee' | 'generic';
+
+export function formatPostgresConflictError(
+  error: {
+    code?: string;
+    message?: string;
+    details?: string;
+  },
+  context?: { entity?: ConflictErrorEntity }
+): string {
   const msg = error.message || 'Database error';
   const details = error.details || '';
   const combined = `${msg} ${details}`.toLowerCase();
+  const entity: ConflictErrorEntity = context?.entity ?? 'generic';
 
   if (error.code === '23505' || combined.includes('duplicate key') || combined.includes('409')) {
     if (combined.includes('student_code')) {
@@ -876,11 +926,38 @@ export function formatPostgresConflictError(error: {
     return `Duplicate record conflict: ${msg}`;
   }
   if (error.code === '23503' || combined.includes('foreign key')) {
-    if (
+    const isDeleteOrUpdateChildRef =
       combined.includes('still referenced from table') ||
-      combined.includes('update or delete on table "classes"')
+      combined.includes('update or delete on table');
+
+    if (
+      isDeleteOrUpdateChildRef &&
+      (entity === 'student' ||
+        combined.includes('update or delete on table "students"') ||
+        (combined.includes('on table "students"') && combined.includes('fee_accounts_student_id_fkey')))
+    ) {
+      return 'Cannot permanently delete this student because linked exam, attendance, fee, or class-history records still reference them. Archive the student instead to preserve records.';
+    }
+    if (entity === 'student' && !combined.includes('insert or update')) {
+      return 'Cannot permanently delete this student because linked exam, attendance, fee, or class-history records still reference them. Archive the student instead to preserve records.';
+    }
+    if (
+      isDeleteOrUpdateChildRef &&
+      (entity === 'class' || combined.includes('update or delete on table "classes"'))
     ) {
       return 'Cannot delete class because linked students, exams, or history records still reference it. Reassign students or archive the class instead.';
+    }
+    if (
+      isDeleteOrUpdateChildRef &&
+      (entity === 'session' || combined.includes('update or delete on table "academic_sessions"'))
+    ) {
+      return 'Cannot delete this academic session because linked student, exam, fee, or attendance records still reference it. Archive the session or detach its students instead.';
+    }
+    if (isDeleteOrUpdateChildRef && entity === 'exam') {
+      return 'Cannot permanently delete this exam record because dependent entries still reference it.';
+    }
+    if (isDeleteOrUpdateChildRef && entity === 'fee') {
+      return 'Cannot permanently delete this fee record because linked ledger entries still reference it.';
     }
     if (combined.includes('session_id')) {
       return 'Selected academic session does not exist in Supabase yet. Save/create the session first.';
@@ -891,7 +968,13 @@ export function formatPostgresConflictError(error: {
     if (combined.includes('maktab_id')) {
       return 'Selected Maktab does not exist in Supabase.';
     }
-    return `Linked record missing: ${msg}`;
+    if (entity === 'class') {
+      return 'Cannot delete class because linked students, exams, or history records still reference it. Reassign students or archive the class instead.';
+    }
+    if (entity === 'session') {
+      return 'Cannot delete this academic session because linked student, exam, fee, or attendance records still reference it. Archive the session or detach its students instead.';
+    }
+    return `Cannot complete operation because linked records still reference this item: ${msg}`;
   }
   return msg;
 }
@@ -903,9 +986,77 @@ export async function upsertSessionSupabase(
 ): Promise<{ ok: boolean; error?: string }> {
   const client = clientOverride ?? getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const cleanMaktab = (session.maktabId || maktabId || '').trim() || null;
+  if (maktabId !== undefined && (!cleanMaktab || !isValidUuid(cleanMaktab))) {
+    return { ok: false, error: 'A valid Maktab must be selected before saving an academic session.' };
+  }
+
+  // Prefer atomic RPC (migration 016) so changing is_current never hits 23505
+  if (cleanMaktab && isValidUuid(cleanMaktab) && typeof client.rpc === 'function') {
+    const { error: rpcErr } = await client.rpc('save_academic_session', {
+      p_id: session.id,
+      p_maktab_id: cleanMaktab,
+      p_name: session.name.trim(),
+      p_start_date: session.startDate,
+      p_end_date: session.endDate,
+      p_exam_max_marks: session.examMaxMarks,
+      p_attendance_max_marks: session.attendanceMaxMarks,
+      p_passing_percentage: session.passingPercentage,
+      p_default_annual_fee: session.defaultAnnualFee,
+      p_status: session.status,
+      p_is_current: Boolean(session.isCurrent),
+    });
+    if (!rpcErr) return { ok: true };
+    if (
+      rpcErr.code !== '42883' &&
+      rpcErr.code !== 'PGRST202' &&
+      !/save_academic_session/i.test(rpcErr.message)
+    ) {
+      return { ok: false, error: formatPostgresConflictError(rpcErr, { entity: 'session' }) };
+    }
+  }
+
+  // Fallback for pre-016 DB or mock client: clear existing active session in this Maktab first
+  const sessTable = client.from('academic_sessions');
+  if (
+    session.isCurrent &&
+    cleanMaktab &&
+    isValidUuid(cleanMaktab) &&
+    typeof sessTable?.update === 'function'
+  ) {
+    type ChainResult = { error?: { message?: string; code?: string } | null };
+    type ClearChain = {
+      eq?: (col: string, val: unknown) => ClearChain & PromiseLike<ChainResult>;
+      neq?: (col: string, val: unknown) => PromiseLike<ChainResult>;
+    };
+    const firstStep = (sessTable.update({ is_current: false }) as unknown as ClearChain).eq?.(
+      'maktab_id',
+      cleanMaktab
+    );
+    if (firstStep && typeof firstStep.eq === 'function') {
+      const secondStep = firstStep.eq('is_current', true);
+      const res =
+        secondStep && typeof secondStep.neq === 'function'
+          ? await secondStep.neq('id', session.id)
+          : await secondStep;
+      if (res?.error) {
+        return {
+          ok: false,
+          error: formatPostgresConflictError(
+            {
+              message: res.error.message || 'Could not switch active session.',
+              code: res.error.code,
+            },
+            { entity: 'session' }
+          ),
+        };
+      }
+    }
+  }
+
   const payload: Record<string, unknown> = {
     id: session.id,
-    name: session.name,
+    name: session.name.trim(),
     start_date: session.startDate,
     end_date: session.endDate,
     exam_start_date: session.examStartDate ?? null,
@@ -920,15 +1071,169 @@ export async function upsertSessionSupabase(
     is_current: session.isCurrent,
     results_published: session.resultsPublished,
   };
-  if (maktabId !== undefined) {
-    const clean = maktabId?.trim() || null;
-    if (!clean || !isValidUuid(clean)) {
-      return { ok: false, error: 'A valid Maktab must be selected before saving an academic session.' };
-    }
-    payload.maktab_id = clean;
-  }
+  if (cleanMaktab) payload.maktab_id = cleanMaktab;
   const { error } = await client.from('academic_sessions').upsert(payload);
-  return error ? { ok: false, error: formatPostgresConflictError(error) } : { ok: true };
+  return error ? { ok: false, error: formatPostgresConflictError(error, { entity: 'session' }) } : { ok: true };
+}
+
+export async function setActiveAcademicSessionSupabase(
+  maktabId: string,
+  sessionId: string,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const cleanMaktab = maktabId.trim();
+  if (!isValidUuid(cleanMaktab)) {
+    return { ok: false, error: 'A valid Maktab UUID is required to activate an academic session.' };
+  }
+
+  if (typeof client.rpc === 'function') {
+    const { error: rpcErr } = await client.rpc('set_active_academic_session', {
+      p_maktab_id: cleanMaktab,
+      p_session_id: sessionId,
+    });
+    if (!rpcErr) return { ok: true };
+    if (
+      rpcErr.code !== '42883' &&
+      rpcErr.code !== 'PGRST202' &&
+      !/set_active_academic_session/i.test(rpcErr.message)
+    ) {
+      return { ok: false, error: formatPostgresConflictError(rpcErr, { entity: 'session' }) };
+    }
+  }
+
+  const { error: clearErr } = await client
+    .from('academic_sessions')
+    .update({ is_current: false })
+    .eq('maktab_id', cleanMaktab)
+    .eq('is_current', true)
+    .neq('id', sessionId);
+  if (clearErr) return { ok: false, error: formatPostgresConflictError(clearErr, { entity: 'session' }) };
+
+  const { error: actErr } = await client
+    .from('academic_sessions')
+    .update({ is_current: true, status: 'active' })
+    .eq('id', sessionId)
+    .eq('maktab_id', cleanMaktab);
+  return actErr ? { ok: false, error: formatPostgresConflictError(actErr, { entity: 'session' }) } : { ok: true };
+}
+
+export async function deleteAcademicSessionSupabase(
+  sessionId: string,
+  maktabId: string,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const cleanMaktab = maktabId.trim();
+  if (!isValidUuid(cleanMaktab)) {
+    return { ok: false, error: 'A valid Maktab UUID is required to delete an academic session.' };
+  }
+  const { data, error } = await client
+    .from('academic_sessions')
+    .delete()
+    .eq('id', sessionId)
+    .eq('maktab_id', cleanMaktab)
+    .select('id');
+  if (error) return { ok: false, error: formatPostgresConflictError(error, { entity: 'session' }) };
+  if (!data || data.length === 0) {
+    return {
+      ok: false,
+      error:
+        'Academic session could not be deleted (0 rows affected). Delete permission is not enabled in the database yet or session is already removed.',
+    };
+  }
+  return { ok: true };
+}
+
+export async function deleteAcademicSessionWithDetachSupabase(
+  sessionId: string,
+  maktabId: string,
+  targetSessionId?: string | null,
+  clientOverride?: SupabaseClient
+): Promise<{
+  ok: boolean;
+  detachedStudentsCount?: number;
+  nextActiveSessionId?: string | null;
+  error?: string;
+}> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const cleanMaktab = maktabId.trim();
+  if (!isValidUuid(cleanMaktab)) {
+    return { ok: false, error: 'A valid Maktab UUID is required to delete an academic session.' };
+  }
+  const cleanTarget = targetSessionId?.trim() || null;
+
+  if (typeof client.rpc === 'function') {
+    const { data, error } = await client.rpc('delete_academic_session_with_detach', {
+      p_maktab_id: cleanMaktab,
+      p_session_id: sessionId,
+      p_target_session_id: cleanTarget,
+    });
+    if (!error) {
+      const payload = (data ?? {}) as {
+        detachedStudentsCount?: number;
+        nextActiveSessionId?: string | null;
+      };
+      return {
+        ok: true,
+        detachedStudentsCount: Number(payload.detachedStudentsCount ?? 0),
+        nextActiveSessionId: payload.nextActiveSessionId ?? null,
+      };
+    }
+    if (
+      error.code !== '42883' &&
+      error.code !== 'PGRST202' &&
+      !/delete_academic_session_with_detach/i.test(error.message)
+    ) {
+      return { ok: false, error: formatPostgresConflictError(error, { entity: 'session' }) };
+    }
+  }
+
+  // Fallback for pre-017/mock clients: detach/move students first, then strictly enforce .select('id') delete
+  const stTable = client.from('students');
+  if (typeof stTable?.update === 'function') {
+    const { error: moveErr } = await stTable
+      .update({ session_id: cleanTarget })
+      .eq('maktab_id', cleanMaktab)
+      .eq('session_id', sessionId);
+    if (moveErr) return { ok: false, error: formatPostgresConflictError(moveErr, { entity: 'session' }) };
+  }
+
+  const delRes = await deleteAcademicSessionSupabase(sessionId, cleanMaktab, client);
+  if (!delRes.ok) return { ok: false, error: delRes.error };
+  return { ok: true, detachedStudentsCount: 0, nextActiveSessionId: null };
+}
+
+export async function assignStudentsSessionSupabase(
+  studentIds: readonly string[],
+  maktabId: string,
+  targetSessionId: string | null,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; updatedCount?: number; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const cleanMaktab = maktabId.trim();
+  if (!isValidUuid(cleanMaktab)) {
+    return { ok: false, error: 'A valid Maktab UUID is required before reassigning student sessions.' };
+  }
+  if (studentIds.length === 0) return { ok: true, updatedCount: 0 };
+  const cleanTarget = targetSessionId?.trim() || null;
+  if (cleanTarget && !isValidUuid(cleanTarget)) {
+    return { ok: false, error: 'Selected academic session ID is invalid.' };
+  }
+
+  const { data, error } = await client
+    .from('students')
+    .update({ session_id: cleanTarget })
+    .in('id', [...studentIds])
+    .eq('maktab_id', cleanMaktab)
+    .select('id');
+
+  if (error) return { ok: false, error: formatPostgresConflictError(error, { entity: 'student' }) };
+  return { ok: true, updatedCount: data?.length ?? studentIds.length };
 }
 
 export async function upsertClassSupabase(
@@ -955,7 +1260,7 @@ export async function upsertClassSupabase(
     display_order: cls.displayOrder,
     is_archived: cls.isArchived,
   });
-  return error ? { ok: false, error: error.message } : { ok: true };
+  return error ? { ok: false, error: formatPostgresConflictError(error, { entity: 'class' }) } : { ok: true };
 }
 
 export async function deleteClassSupabase(
@@ -972,7 +1277,7 @@ export async function deleteClassSupabase(
   }
   const { data, error } = await query.select('id');
   if (error) {
-    return { ok: false, error: formatPostgresConflictError(error) };
+    return { ok: false, error: formatPostgresConflictError(error, { entity: 'class' }) };
   }
   if (!data || data.length === 0) {
     return {
@@ -1008,7 +1313,7 @@ export async function reassignClassDependenciesSupabase(
     if (error.code === '42883' || error.code === 'PGRST202' || /reassign_class_dependencies/i.test(error.message)) {
       return { ok: false, missingRpc: true, error: error.message };
     }
-    return { ok: false, error: formatPostgresConflictError(error) };
+    return { ok: false, error: formatPostgresConflictError(error, { entity: 'class' }) };
   }
   return { ok: true };
 }
@@ -1027,13 +1332,21 @@ export async function upsertStudentSupabase(
     full_name: student.fullName,
     father_name: student.fatherName,
     class_id: student.classId,
-    session_id: student.sessionId,
+    session_id: student.sessionId || null,
     admission_date: student.admissionDate,
     quran_progress: student.quranProgress || '',
     contact_phone: student.contactPhone || null,
     guardian_address: student.guardianAddress || null,
     notes: student.notes || null,
     status: student.status,
+    fee_payment_mode: student.feePaymentMode ?? 'monthly',
+    auto_deduct_fee: (student.feePaymentMode ?? 'monthly') === 'auto',
+    monthly_fee_amount: student.monthlyFeeAmount ?? null,
+    auto_start_month: student.autoStartMonth ?? null,
+    auto_deduct_day: student.autoDeductDay ?? 1,
+    fee_pending_from_date: student.feePendingFromDate ?? null,
+    fee_pending_till_date: student.feePendingTillDate ?? null,
+    legacy_arrears_amount: student.legacyArrearsAmount ?? 0,
   };
   if (student.suspensionReason !== undefined) {
     payload.suspension_reason = student.suspensionReason || null;
@@ -1046,9 +1359,22 @@ export async function upsertStudentSupabase(
     payload.maktab_id = clean;
   }
   let { error } = await client.from('students').upsert(payload);
-  // Tolerant fallback if migration 011 column suspension_reason is not yet applied
-  if (error && 'suspension_reason' in payload && /suspension_reason/i.test(error.message)) {
+  // Tolerant fallback if migration 006/011 columns are not yet applied in older schemas
+  if (
+    error &&
+    /suspension_reason|fee_payment_mode|auto_deduct_fee|monthly_fee_amount|auto_start_month|fee_pending_|legacy_arrears_amount/i.test(
+      error.message
+    )
+  ) {
     delete payload.suspension_reason;
+    delete payload.fee_payment_mode;
+    delete payload.auto_deduct_fee;
+    delete payload.monthly_fee_amount;
+    delete payload.auto_start_month;
+    delete payload.auto_deduct_day;
+    delete payload.fee_pending_from_date;
+    delete payload.fee_pending_till_date;
+    delete payload.legacy_arrears_amount;
     const retry = await client.from('students').upsert(payload);
     error = retry.error;
   }
@@ -1058,7 +1384,7 @@ export async function upsertStudentSupabase(
       error: "Database constraint missing 'suspended' status. Run supabase/migrations/011_suspended_students_and_subject_remarks.sql in Supabase SQL Editor.",
     };
   }
-  return error ? { ok: false, error: formatPostgresConflictError(error) } : { ok: true };
+  return error ? { ok: false, error: formatPostgresConflictError(error, { entity: 'student' }) } : { ok: true };
 }
 
 export async function deleteStudentSupabase(
@@ -1068,13 +1394,74 @@ export async function deleteStudentSupabase(
 ): Promise<{ ok: boolean; error?: string }> {
   const client = clientOverride ?? getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
-  let query = client.from('students').delete().eq('id', studentId);
-  const cleanMaktab = maktabId?.trim() || null;
-  if (cleanMaktab && isValidUuid(cleanMaktab)) {
-    query = query.eq('maktab_id', cleanMaktab);
+
+  if (typeof client.rpc === 'function') {
+    const { error: rpcErr } = await client.rpc('permanently_delete_student_cascade', {
+      p_student_id: studentId,
+      p_confirm_force: false,
+    });
+    if (!rpcErr) return { ok: true };
+    if (
+      rpcErr.code !== '42883' &&
+      rpcErr.code !== 'PGRST202' &&
+      !/permanently_delete_student_cascade/i.test(rpcErr.message)
+    ) {
+      return { ok: false, error: formatPostgresConflictError(rpcErr, { entity: 'student' }) };
+    }
   }
-  const { error } = await query;
-  return error ? { ok: false, error: formatPostgresConflictError(error) } : { ok: true };
+
+  const runStudentDelete = () => {
+    let query = client.from('students').delete().eq('id', studentId);
+    const cleanMaktab = maktabId?.trim() || null;
+    if (cleanMaktab && isValidUuid(cleanMaktab)) {
+      query = query.eq('maktab_id', cleanMaktab);
+    }
+    return query;
+  };
+
+  let { error } = await runStudentDelete();
+
+  if (
+    error &&
+    (error.code === '23503' || /foreign key|still referenced/i.test(error.message || '')) &&
+    /fee_accounts/i.test(`${error.message || ''} ${error.details || ''}`)
+  ) {
+    try {
+      const feeAccountsTable = client.from('fee_accounts');
+      const payTable = client.from('fee_payments');
+      const waiverTable = client.from('fee_waivers');
+      if (
+        typeof payTable?.select === 'function' &&
+        typeof waiverTable?.select === 'function' &&
+        typeof feeAccountsTable?.delete === 'function'
+      ) {
+        const [payRes, waiverRes] = await Promise.all([
+          payTable.select('id').eq('student_id', studentId).limit(1),
+          waiverTable.select('id').eq('student_id', studentId).limit(1),
+        ]);
+        const hasFinancialEntries =
+          Boolean(payRes.error || waiverRes.error) ||
+          (payRes.data?.length ?? 0) > 0 ||
+          (waiverRes.data?.length ?? 0) > 0;
+        if (!hasFinancialEntries) {
+          const cleanMaktab = maktabId?.trim() || null;
+          let delAccQ = feeAccountsTable.delete().eq('student_id', studentId);
+          if (cleanMaktab && isValidUuid(cleanMaktab)) {
+            delAccQ = delAccQ.eq('maktab_id', cleanMaktab);
+          }
+          const { error: accErr } = await delAccQ;
+          if (!accErr) {
+            const retry = await runStudentDelete();
+            error = retry.error;
+          }
+        }
+      }
+    } catch {
+      // Fall through cleanly to entity-aware student FK formatting
+    }
+  }
+
+  return error ? { ok: false, error: formatPostgresConflictError(error, { entity: 'student' }) } : { ok: true };
 }
 
 export async function removeStudentPhotoStorageSupabase(
@@ -1110,7 +1497,7 @@ export async function permanentlyDeleteStudentCascadeSupabase(
           'Permanent student delete RPC missing. Run supabase/migrations/012_student_class_history_and_delete_support.sql in Supabase SQL Editor.',
       };
     }
-    return { ok: false, error: formatPostgresConflictError(error) };
+    return { ok: false, error: formatPostgresConflictError(error, { entity: 'student' }) };
   }
   return { ok: true };
 }
@@ -1160,7 +1547,7 @@ export async function insertStudentClassHistorySupabase(
           'Table "student_class_history" is missing. Run supabase/migrations/012_student_class_history_and_delete_support.sql in Supabase SQL Editor.',
       };
     }
-    return { ok: false, error: formatPostgresConflictError(error) };
+    return { ok: false, error: formatPostgresConflictError(error, { entity: 'student' }) };
   }
   return { ok: true };
 }
@@ -1281,6 +1668,27 @@ export async function upsertFeeAccountSupabase(
     }
     payload.maktab_id = clean;
   }
+  if (account.sessionId === null) {
+    let existingQ = client
+      .from('fee_accounts')
+      .select('id')
+      .eq('student_id', account.studentId)
+      .is('session_id', null);
+    if (typeof payload.maktab_id === 'string') {
+      existingQ = existingQ.eq('maktab_id', payload.maktab_id);
+    }
+    const { data: existingRow, error: findErr } = await existingQ.limit(1).maybeSingle();
+    if (findErr) return { ok: false, error: findErr.message };
+    if (existingRow?.id) {
+      const { error: updErr } = await client
+        .from('fee_accounts')
+        .update({ total_applicable_fee: account.totalApplicableFee, notes: account.notes ?? null })
+        .eq('id', existingRow.id);
+      return updErr ? { ok: false, error: updErr.message } : { ok: true };
+    }
+    const { error: insErr } = await client.from('fee_accounts').insert(payload);
+    return insErr ? { ok: false, error: insErr.message } : { ok: true };
+  }
   const { error } = await client.from('fee_accounts').upsert(payload, {
     onConflict: 'session_id,student_id',
   });
@@ -1308,6 +1716,10 @@ export async function insertFeePaymentSupabase(
     payment_date: payment.paymentDate,
     payment_method: payment.paymentMethod,
     entry_type: payment.entryType,
+    entry_source: payment.entrySource ?? 'manual',
+    fee_month: payment.feeMonth ?? null,
+    covered_from_date: payment.coveredFromDate ?? null,
+    covered_till_date: payment.coveredTillDate ?? null,
     corrects_payment_id: payment.correctsPaymentId ?? null,
     notes: payment.notes ?? null,
   };
@@ -1453,7 +1865,7 @@ export async function upsertExamSupabase(
     maktabId: string;
     sessionId: string;
     classId: string;
-    examType: 'monthly' | 'six_month' | 'yearly';
+    examType: 'monthly' | 'six_month' | 'yearly' | 'semester' | 'annual';
     title: string;
     examMonth: string;
     examDate?: string | null;
@@ -1465,13 +1877,14 @@ export async function upsertExamSupabase(
 ): Promise<{ ok: boolean; error?: string }> {
   const client = clientOverride ?? getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const dbExamType = normalizeExamBasis(input.examType);
   const { error } = await client.from('exams').upsert(
     {
       ...(input.id ? { id: input.id } : {}),
       maktab_id: input.maktabId,
       session_id: input.sessionId,
       class_id: input.classId,
-      exam_type: input.examType,
+      exam_type: dbExamType,
       title: input.title,
       exam_month: input.examMonth,
       exam_date: input.examDate ?? null,
@@ -1526,8 +1939,9 @@ export async function upsertExamResultSupabase(
 }
 
 function resolveExamMonthKey(record: Pick<SavedExamResultRecord, 'examType' | 'examDate'>): string {
-  if (record.examType === 'yearly') return 'ANNUAL';
-  if (record.examType === 'six_month') return 'H1';
+  const basis = normalizeExamBasis(record.examType);
+  if (basis === 'yearly') return 'ANNUAL';
+  if (basis === 'six_month') return 'H1';
   return record.examDate?.slice(0, 7) || new Date().toISOString().slice(0, 7);
 }
 
@@ -1537,22 +1951,53 @@ async function ensureParentExamIdSupabase(
   client: SupabaseClient
 ): Promise<{ ok: boolean; examId?: string; error?: string }> {
   const examMonth = resolveExamMonthKey(record);
+  const dbExamType = normalizeExamBasis(record.examType);
+  const examPayload = {
+    maktab_id: maktabId,
+    session_id: record.sessionId ?? null,
+    class_id: record.classId,
+    exam_type: dbExamType,
+    title: `${formatExamBasisLabel(record.examType)} (${examMonth})`,
+    exam_month: examMonth,
+    exam_date: record.examDate || null,
+    exam_status: record.examStatus,
+    period_from_date: record.periodFromDate ?? null,
+    period_till_date: record.periodTillDate ?? null,
+    is_published: record.examStatus === 'published',
+  };
+  if (!record.sessionId) {
+    const { data: existingExam } = await client
+      .from('exams')
+      .select('id')
+      .eq('maktab_id', maktabId)
+      .is('session_id', null)
+      .eq('class_id', record.classId)
+      .eq('exam_type', dbExamType)
+      .eq('exam_month', examMonth)
+      .limit(1)
+      .maybeSingle();
+    if (existingExam?.id) {
+      const { error: updErr } = await client
+        .from('exams')
+        .update(examPayload)
+        .eq('id', existingExam.id);
+      if (updErr) return { ok: false, error: updErr.message };
+      return { ok: true, examId: String(existingExam.id) };
+    }
+    const { data: insertedExam, error: insErr } = await client
+      .from('exams')
+      .insert(examPayload)
+      .select('id')
+      .single();
+    if (insErr || !insertedExam?.id) {
+      return { ok: false, error: insErr?.message || 'Could not resolve exam definition row.' };
+    }
+    return { ok: true, examId: String(insertedExam.id) };
+  }
   const { data, error } = await client
     .from('exams')
     .upsert(
-      {
-        maktab_id: maktabId,
-        session_id: record.sessionId,
-        class_id: record.classId,
-        exam_type: record.examType,
-        title: `${formatExamBasisLabel(record.examType)} (${examMonth})`,
-        exam_month: examMonth,
-        exam_date: record.examDate || null,
-        exam_status: record.examStatus,
-        period_from_date: record.periodFromDate ?? null,
-        period_till_date: record.periodTillDate ?? null,
-        is_published: record.examStatus === 'published',
-      },
+      examPayload,
       { onConflict: 'maktab_id,session_id,class_id,exam_type,exam_month' }
     )
     .select('id')
@@ -1734,17 +2179,38 @@ export async function upsertExamFieldTemplateSupabase(
   if (!maktabId || !isValidUuid(maktabId)) {
     return { ok: false, error: 'Select a specific Maktab before saving custom exam fields.' };
   }
-  const { error } = await client.from('exam_field_templates').upsert(
-    {
-      maktab_id: maktabId,
-      scope_key: 'default',
-      quran_fields: template.quranFields,
-      deeniyaat_fields: template.deeniyaatFields,
-      attendance_label: template.attendanceLabel,
-      attendance_max_marks: template.attendanceMaxMarks,
-    },
-    { onConflict: 'maktab_id,scope_key' }
-  );
+  const basePayload = {
+    maktab_id: maktabId,
+    scope_key: 'default',
+    quran_fields: template.quranFields,
+    deeniyaat_fields: template.deeniyaatFields,
+    attendance_label: template.attendanceLabel,
+    attendance_max_marks: template.attendanceMaxMarks,
+  };
+  const extendedPayload = {
+    ...basePayload,
+    first_assessment_label: template.firstAssessmentLabel || 'First Assessment',
+    first_assessment_total_label: template.firstAssessmentTotalLabel || 'First Assessment Total',
+    second_assessment_label: template.secondAssessmentLabel || 'Second Assessment',
+  };
+
+  let { error } = await client
+    .from('exam_field_templates')
+    .upsert(extendedPayload, { onConflict: 'maktab_id,scope_key' });
+
+  // Tolerant fallback if migration 018 group-label columns are not yet applied in SQL Editor
+  if (
+    error &&
+    /first_assessment_label|first_assessment_total_label|second_assessment_label/i.test(
+      error.message
+    )
+  ) {
+    const retry = await client
+      .from('exam_field_templates')
+      .upsert(basePayload, { onConflict: 'maktab_id,scope_key' });
+    error = retry.error;
+  }
+
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 
@@ -1900,6 +2366,130 @@ export async function runIncomingAutoCollectionsSupabase(
   });
   if (error) return { ok: false, error: error.message };
   return { ok: true, result: data as IncomingAutoCollectResponse };
+}
+
+export async function saveStudentFeePlanSupabase(
+  input: {
+    studentId: string;
+    maktabId: string;
+    sessionId: string | null;
+    isActiveStudent: boolean;
+    feePaymentMode: 'monthly' | 'auto';
+    monthlyFeeAmount: number | null;
+    applicableFeeTotal: number;
+    autoStartMonth?: string | null;
+    autoDeductDay?: number;
+    feePendingFromDate?: string | null;
+    feePendingTillDate?: string | null;
+    legacyArrearsAmount?: number;
+    feeAccountId?: string;
+  },
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; autoResult?: IncomingAutoCollectResponse | null; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+
+  if (typeof client.rpc === 'function') {
+    const { data, error } = await client.rpc('save_student_fee_plan', {
+      p_student_id: input.studentId,
+      p_fee_payment_mode: input.feePaymentMode,
+      p_monthly_fee_amount: input.monthlyFeeAmount,
+      p_auto_start_month: input.feePaymentMode === 'auto' ? (input.autoStartMonth ?? null) : null,
+      p_auto_deduct_day: Math.max(1, Math.min(28, input.autoDeductDay ?? 1)),
+      p_fee_pending_from_date:
+        input.feePaymentMode === 'monthly' ? (input.feePendingFromDate ?? null) : null,
+      p_fee_pending_till_date:
+        input.feePaymentMode === 'monthly' ? (input.feePendingTillDate ?? null) : null,
+      p_legacy_arrears_amount:
+        input.feePaymentMode === 'auto' ? Math.max(0, input.legacyArrearsAmount ?? 0) : 0,
+      p_applicable_fee_total: input.applicableFeeTotal,
+    });
+    if (!error) {
+      const payload = (data ?? {}) as { autoResult?: IncomingAutoCollectResponse | null };
+      return { ok: true, autoResult: payload.autoResult ?? null };
+    }
+    if (error.code !== '42883' && error.code !== 'PGRST202' && !/save_student_fee_plan/i.test(error.message)) {
+      return { ok: false, error: formatPostgresConflictError(error, { entity: 'fee' }) };
+    }
+  }
+
+  // Fallback for pre-016 DB or mock client: update student + fee_accounts + auto collection RPC
+  const stRes = await updateStudentFeePlanSupabase(input, client);
+  if (!stRes.ok) return { ok: false, error: stRes.error };
+
+  const accRes = await upsertFeeAccountSupabase(
+    {
+      id: input.feeAccountId || crypto.randomUUID(),
+      sessionId: input.sessionId,
+      studentId: input.studentId,
+      totalApplicableFee: input.applicableFeeTotal,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    },
+    client,
+    input.maktabId
+  );
+  if (!accRes.ok) return { ok: false, error: accRes.error };
+
+  let autoResult: IncomingAutoCollectResponse | null = null;
+  if (input.feePaymentMode === 'auto' && input.isActiveStudent) {
+    const autoRes = await runIncomingAutoCollectionsSupabase(input.maktabId, undefined, client);
+    if (!autoRes.ok) return { ok: false, error: autoRes.error };
+    autoResult = autoRes.result ?? null;
+  }
+
+  return { ok: true, autoResult };
+}
+
+export async function fetchMaktabFeeStateSupabase(
+  maktabId?: string | null,
+  clientOverride?: SupabaseClient
+): Promise<{ ok: boolean; feeAccounts: FeeAccount[]; feePayments: FeePayment[]; error?: string }> {
+  const client = clientOverride ?? getSupabaseClient();
+  if (!client) return { ok: false, feeAccounts: [], feePayments: [], error: 'Supabase is not configured.' };
+  const cleanMaktab = maktabId?.trim() || null;
+
+  const accQ = cleanMaktab && isValidUuid(cleanMaktab)
+    ? client.from('fee_accounts').select('*').eq('maktab_id', cleanMaktab)
+    : client.from('fee_accounts').select('*');
+  const payQ = cleanMaktab && isValidUuid(cleanMaktab)
+    ? client.from('fee_payments').select('*').eq('maktab_id', cleanMaktab).order('created_at', { ascending: false })
+    : client.from('fee_payments').select('*').order('created_at', { ascending: false });
+
+  const [accRes, payRes] = await Promise.all([accQ, payQ]);
+  const err = accRes.error || payRes.error;
+  if (err) return { ok: false, feeAccounts: [], feePayments: [], error: err.message };
+
+  const feeAccounts: FeeAccount[] = (accRes.data ?? []).map((r) => ({
+    id: r.id,
+    sessionId: r.session_id,
+    studentId: r.student_id,
+    totalApplicableFee: Number(r.total_applicable_fee),
+    notes: r.notes || undefined,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  }));
+
+  const feePayments: FeePayment[] = (payRes.data ?? []).map((r) => ({
+    id: r.id,
+    feeAccountId: r.fee_account_id,
+    sessionId: r.session_id,
+    studentId: r.student_id,
+    receiptNumber: r.receipt_number,
+    amount: Number(r.amount),
+    paymentDate: r.payment_date,
+    paymentMethod: r.payment_method,
+    entryType: r.entry_type,
+    entrySource: (r.entry_source === 'auto_deduct' ? 'auto_deduct' : 'manual') as 'manual' | 'auto_deduct',
+    feeMonth: r.fee_month ?? null,
+    coveredFromDate: r.covered_from_date ?? null,
+    coveredTillDate: r.covered_till_date ?? null,
+    correctsPaymentId: r.corrects_payment_id,
+    notes: r.notes || undefined,
+    createdAt: r.created_at,
+  }));
+
+  return { ok: true, feeAccounts, feePayments };
 }
 
 export interface MigrationPreview {

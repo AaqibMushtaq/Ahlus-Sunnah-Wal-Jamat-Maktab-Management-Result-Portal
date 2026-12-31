@@ -14,18 +14,24 @@ export { isActiveRosterStudent, isArchivedStudent, isSuspendedStudent };
 import type {
   AcademicSession,
   ApplicationSettings,
+  AttendanceRecord,
   ComputedStudentResult,
+  FeePayment,
+  FeeWaiver,
   MaktabClass,
   PeriodAttendanceBreakdown,
+  SavedExamFieldTemplate,
   SavedExamResultRecord,
   Student,
   StudentClassHistory,
+  Subject,
   SubjectMarkBreakdown,
   TransferType,
 } from '@/types/database';
 import { generateId } from '@/lib/utils';
 
-export type ExamType = 'monthly' | 'six_month' | 'yearly';
+export type CanonicalDbExamType = 'monthly' | 'six_month' | 'yearly';
+export type ExamType = CanonicalDbExamType | 'semester' | 'annual';
 export type ExamStatus = 'draft' | 'published' | 'pending';
 export type ExpenseCategory =
   | 'salary'
@@ -415,6 +421,9 @@ export interface ExamFieldTemplate {
   id: string;
   maktabId: string;
   scopeKey: string; // 'default' or classId
+  firstAssessmentLabel?: string;
+  firstAssessmentTotalLabel?: string;
+  secondAssessmentLabel?: string;
   quranFields: ExamFieldDefinition[];
   deeniyaatFields: ExamFieldDefinition[];
   attendanceLabel: string;
@@ -422,44 +431,441 @@ export interface ExamFieldTemplate {
   updatedAt: string;
 }
 
+export interface ResolvedExamFieldTemplate extends SavedExamFieldTemplate {
+  firstAssessmentLabel: string;
+  firstAssessmentTotalLabel: string;
+  secondAssessmentLabel: string;
+}
+
+export const DEFAULT_FIRST_ASSESSMENT_LABEL = 'First Assessment';
+export const DEFAULT_FIRST_ASSESSMENT_TOTAL_LABEL = 'First Assessment Total';
+export const DEFAULT_SECOND_ASSESSMENT_LABEL = 'Second Assessment';
+export const DEFAULT_ATTENDANCE_LABEL = 'Attendance';
+
 export const DEFAULT_QURAN_FIELDS: ExamFieldDefinition[] = [
-  { id: 'qf-adayegi', key: 'adayegi', group: 'quran', label: 'Adayegi', maxMarks: 30, order: 1 },
-  { id: 'qf-rawanee', key: 'rawanee', group: 'quran', label: 'Rawanee', maxMarks: 25, order: 2 },
-  { id: 'qf-makharij', key: 'makharij', group: 'quran', label: 'Makharij', maxMarks: 25, order: 3 },
-  { id: 'qf-lehja', key: 'lehja', group: 'quran', label: 'Lehja', maxMarks: 20, order: 4 },
+  { id: 'qf-adayegi', key: 'adayigi', group: 'quran', label: 'Adayigi', maxMarks: 50, order: 0 },
+  { id: 'qf-rawanee', key: 'rawani', group: 'quran', label: 'Rawani', maxMarks: 30, order: 1 },
+  { id: 'qf-lehja', key: 'tajweed_qawaid', group: 'quran', label: 'Tajweed & Qawaid', maxMarks: 20, order: 2 },
 ];
 
 export const DEFAULT_DEENIYAAT_FIELDS: ExamFieldDefinition[] = [
-  { id: 'df-deeniyaat', key: 'deeniyaat', group: 'deeniyaat', label: 'Deeniyaat', maxMarks: 100, order: 1 },
+  { id: 'df-deeniyaat', key: 'deeniyat', group: 'deeniyaat', label: 'Deeniyat', maxMarks: 100, order: 0 },
 ];
+
+export function createDefaultExamFieldTemplate(): ResolvedExamFieldTemplate {
+  return {
+    firstAssessmentLabel: DEFAULT_FIRST_ASSESSMENT_LABEL,
+    firstAssessmentTotalLabel: DEFAULT_FIRST_ASSESSMENT_TOTAL_LABEL,
+    secondAssessmentLabel: DEFAULT_SECOND_ASSESSMENT_LABEL,
+    quranFields: DEFAULT_QURAN_FIELDS.map((f) => ({ ...f })),
+    deeniyaatFields: DEFAULT_DEENIYAAT_FIELDS.map((f) => ({ ...f })),
+    attendanceLabel: DEFAULT_ATTENDANCE_LABEL,
+    attendanceMaxMarks: 100,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Resolves the active customizable exam template without ever mutating or dropping
+ * custom fields/labels already saved for a Maktab.
+ */
+export function resolveEffectiveExamTemplate(
+  tpl?: SavedExamFieldTemplate | null
+): ResolvedExamFieldTemplate {
+  const defaults = createDefaultExamFieldTemplate();
+  const qFields =
+    tpl?.quranFields && tpl.quranFields.length > 0
+      ? tpl.quranFields.map((f, idx) => ({ ...f, order: idx }))
+      : defaults.quranFields;
+  const dFields =
+    tpl?.deeniyaatFields && tpl.deeniyaatFields.length > 0
+      ? tpl.deeniyaatFields.map((f, idx) => ({ ...f, order: idx }))
+      : defaults.deeniyaatFields;
+
+  const rawSubtotal = tpl?.firstAssessmentTotalLabel?.trim();
+  const normalizedSubtotal =
+    !rawSubtotal || rawSubtotal === '1st Assess. Total'
+      ? DEFAULT_FIRST_ASSESSMENT_TOTAL_LABEL
+      : rawSubtotal;
+
+  return {
+    firstAssessmentLabel:
+      tpl?.firstAssessmentLabel?.trim() || DEFAULT_FIRST_ASSESSMENT_LABEL,
+    firstAssessmentTotalLabel: normalizedSubtotal,
+    secondAssessmentLabel:
+      tpl?.secondAssessmentLabel?.trim() || DEFAULT_SECOND_ASSESSMENT_LABEL,
+    quranFields: qFields,
+    deeniyaatFields: dFields,
+    attendanceLabel: tpl?.attendanceLabel?.trim() || DEFAULT_ATTENDANCE_LABEL,
+    attendanceMaxMarks:
+      Number.isFinite(tpl?.attendanceMaxMarks) && Number(tpl?.attendanceMaxMarks) > 0
+        ? round2(Number(tpl?.attendanceMaxMarks))
+        : 100,
+    updatedAt: tpl?.updatedAt || defaults.updatedAt,
+  };
+}
+
+/**
+ * Maps both historical (Adayegi/Rawanee/Lehja) and current (Adayigi/Rawani/Tajweed & Qawaid)
+ * field keys/labels cleanly onto the legacy Postgres 005 columns for backwards compatibility.
+ */
+export function matchLegacyBucketKind(
+  field: Pick<ExamFieldDefinition, 'id' | 'key' | 'label'>
+): 'adayegi' | 'rawanee' | 'lehja' | null {
+  const sig = `${field.id} ${field.key} ${field.label}`.toLowerCase();
+  if (sig.includes('adayeg') || sig.includes('adayig')) return 'adayegi';
+  if (sig.includes('rawan')) return 'rawanee';
+  if (sig.includes('lehja') || sig.includes('tajweed') || sig.includes('qawaid')) return 'lehja';
+  return null;
+}
+
+/**
+ * Resolves header & subtotal labels when displaying or exporting a saved exam result,
+ * preserving historical snapshot labels (e.g. Adayegi/Rawanee/Makharij/Lehja) while
+ * using the new Assessment labels for current & customized templates.
+ */
+export function resolveDisplayExamTemplate(
+  savedExam?: Pick<SavedExamResultRecord, 'fieldSchemaSnapshot'> | null,
+  activeTemplate?: SavedExamFieldTemplate | null
+): ResolvedExamFieldTemplate {
+  const snap = savedExam?.fieldSchemaSnapshot;
+  const resolved = resolveEffectiveExamTemplate(snap ?? activeTemplate);
+  const isLegacyRecordOrSnapshot =
+    Boolean(savedExam && !snap) ||
+    Boolean(
+      snap &&
+        !snap.firstAssessmentLabel &&
+        !snap.firstAssessmentTotalLabel &&
+        snap.quranFields?.some((f) => /rawanee|makharij|lehja/i.test(f.label))
+    );
+
+  if (isLegacyRecordOrSnapshot) {
+    return {
+      ...resolved,
+      firstAssessmentLabel: snap?.firstAssessmentLabel?.trim() || 'Quran & Qaida',
+      firstAssessmentTotalLabel: snap?.firstAssessmentTotalLabel?.trim() || 'Quran & Qaida Subtotal',
+      secondAssessmentLabel: snap?.secondAssessmentLabel?.trim() || 'Deeniyaat',
+    };
+  }
+  return resolved;
+}
+
+/**
+ * Extracts a single template field's obtained & max marks for a ComputedStudentResult row,
+ * supporting customScoresByFieldId snapshots, legacy buckets, and Subjects/Marks breakdowns.
+ */
+export function resolveTemplateFieldScore(
+  result: ComputedStudentResult,
+  field: ExamFieldDefinition,
+  deeniyaatFieldCount = 1
+): { obtained: number | null; maxMarks: number } {
+  const saved = result.savedExam;
+  const snapList =
+    field.group === 'quran'
+      ? saved?.fieldSchemaSnapshot?.quranFields
+      : saved?.fieldSchemaSnapshot?.deeniyaatFields;
+  const snapField = snapList?.find((sf) => sf.id === field.id);
+  const effectiveMax = snapField?.maxMarks ?? field.maxMarks;
+
+  if (saved?.customScoresByFieldId && Object.prototype.hasOwnProperty.call(saved.customScoresByFieldId, field.id)) {
+    const val = saved.customScoresByFieldId[field.id];
+    return {
+      obtained: val !== null && val !== undefined ? round2(Number(val) || 0) : null,
+      maxMarks: effectiveMax,
+    };
+  }
+
+  if (saved && !saved.fieldSchemaSnapshot) {
+    if (field.group === 'quran') {
+      const bucket = matchLegacyBucketKind(field);
+      if (bucket === 'adayegi') return { obtained: round2(saved.quranAdayegi ?? 0), maxMarks: 50 };
+      if (bucket === 'rawanee') return { obtained: round2(saved.quranRawanee ?? 0), maxMarks: 30 };
+      if (bucket === 'lehja') return { obtained: round2(saved.quranLehja ?? 0), maxMarks: 20 };
+    } else if (field.group === 'deeniyaat' && deeniyaatFieldCount === 1) {
+      return { obtained: round2(saved.deeniyaatObtained ?? 0), maxMarks: saved.deeniyaatMax || field.maxMarks };
+    }
+  }
+
+  const byBreakdown = result.exam.breakdown.find(
+    (b) =>
+      b.subjectId === field.id ||
+      b.subjectName.trim().toLowerCase() === field.label.trim().toLowerCase()
+  );
+  if (byBreakdown) {
+    return {
+      obtained: byBreakdown.obtainedMarks,
+      maxMarks: byBreakdown.maxMarks || field.maxMarks,
+    };
+  }
+
+  return { obtained: null, maxMarks: field.maxMarks };
+}
+
+/**
+ * Builds dynamic headers and rows for Class-wise Results CSV/PDF exports using
+ * the active customized assessment template.
+ */
+export function buildDynamicResultsTableExport(
+  results: readonly ComputedStudentResult[],
+  template?: SavedExamFieldTemplate | null,
+  feeStatusLabelFn: (status: string) => string = (s) => s,
+  ordinalFn: (n: number | null) => string = (n) => (n === null ? '' : String(n))
+): { headers: string[]; rows: (string | number)[][] } {
+  const tpl = resolveEffectiveExamTemplate(template);
+  const qMax = round2(tpl.quranFields.reduce((s, f) => s + (Number(f.maxMarks) || 0), 0));
+  const headers: string[] = [
+    'Roll',
+    'Student ID',
+    'Name',
+    'Father Name',
+    'Class',
+    ...tpl.quranFields.map((f) => `${tpl.firstAssessmentLabel} — ${f.label} (/${f.maxMarks})`),
+    `${tpl.firstAssessmentTotalLabel} (/${qMax})`,
+    ...tpl.deeniyaatFields.map((f) => `${tpl.secondAssessmentLabel} — ${f.label} (/${f.maxMarks})`),
+    `${tpl.attendanceLabel} (/${tpl.attendanceMaxMarks})`,
+    'Exam Total',
+    'Exam Max',
+    'Grand Total',
+    'Grand Max',
+    'Percentage',
+    'Grade',
+    'Fee Status',
+    'Eligibility',
+    'Official Rank',
+    'Result',
+  ];
+
+  const rows = results.map((r) => {
+    const qCells = tpl.quranFields.map((f) => {
+      const cell = resolveTemplateFieldScore(r, f, tpl.deeniyaatFields.length);
+      return cell.obtained !== null ? cell.obtained : '—';
+    });
+    const subtotalVal = r.savedExam
+      ? r.savedExam.quranObtained
+      : r.exam.breakdown.some((b) => b.groupId === 'quran')
+        ? round2(r.exam.breakdown.filter((b) => b.groupId === 'quran').reduce((s, b) => s + (b.obtainedMarks ?? 0), 0))
+        : '—';
+    const dCells = tpl.deeniyaatFields.map((f) => {
+      const cell = resolveTemplateFieldScore(r, f, tpl.deeniyaatFields.length);
+      return cell.obtained !== null ? cell.obtained : '—';
+    });
+
+    return [
+      r.student.rollNumber,
+      r.student.studentCode,
+      r.student.fullName,
+      r.student.fatherName,
+      r.className,
+      ...qCells,
+      subtotalVal,
+      ...dCells,
+      r.attendance.attendanceMarks,
+      r.exam.examObtained,
+      r.exam.examMaxMarks,
+      r.grandTotal,
+      r.grandMaxMarks,
+      `${r.percentage}%`,
+      r.grade,
+      feeStatusLabelFn(r.fee.status),
+      r.isRankingEligible ? 'Eligible' : 'Not Eligible',
+      r.officialRank !== null ? ordinalFn(r.officialRank) : '',
+      !r.isComplete ? 'Incomplete' : r.isPass ? 'Pass' : 'Fail',
+    ];
+  });
+
+  return { headers, rows };
+}
+
+export interface ResultsTableLayoutPlan {
+  showClassColumn: boolean;
+  totalExamLeafColumns: number;
+  totalLeafColumns: number;
+  useDesktopFixedFit: boolean;
+  colWidthsPct: {
+    student: number;
+    classCol: number;
+    quranFields: number[];
+    firstAssessmentTotal: number;
+    deeniyaatFields: number[];
+    attendance: number;
+    grandTotal: number;
+    percentage: number;
+    grade: number;
+    fee: number;
+    rank: number;
+    status: number;
+    actions: number;
+  };
+}
+
+/**
+ * Computes responsive percentage column budgets for Class-wise Results so the
+ * table fits cleanly inside 1280px/1440px desktop viewports with zero clipping.
+ */
+export function buildResultsTableLayout(
+  selectedClassId: string,
+  template: SavedExamFieldTemplate
+): ResultsTableLayoutPlan {
+  const showClassColumn = !selectedClassId || selectedClassId === 'all';
+  const student = showClassColumn ? 13.2 : 17.0;
+  const classCol = showClassColumn ? 8.0 : 0;
+  const attendance = 6.2;
+  const grandTotal = 6.6;
+  const percentage = 4.5;
+  const grade = 4.2;
+  const fee = 5.5;
+  const rank = 4.7;
+  const status = 5.5;
+  const actions = 8.4;
+
+  const fixedSum =
+    student + classCol + attendance + grandTotal + percentage + grade + fee + rank + status + actions;
+  const examBudgetPct = Math.max(20, Number((100 - fixedSum).toFixed(4)));
+
+  const qWeights = template.quranFields.map((f) => (f.label.trim().length > 10 ? 1.25 : 1.0));
+  const subWeight = 1.48;
+  // Give single-column Second Assessment extra width so "SECOND ASSESSMENT" never breaks mid-word
+  const dWeights = template.deeniyaatFields.map((f) =>
+    template.deeniyaatFields.length === 1 ? 1.78 : f.label.trim().length > 10 ? 1.25 : 1.15
+  );
+  const totalWeight =
+    qWeights.reduce((acc, w) => acc + w, 0) + subWeight + dWeights.reduce((acc, w) => acc + w, 0) || 1;
+
+  const scale = (w: number) => Number(((w / totalWeight) * examBudgetPct).toFixed(2));
+  const quranFields = qWeights.map(scale);
+  const deeniyaatFields = dWeights.map(scale);
+  const allocatedExam =
+    quranFields.reduce((acc, w) => acc + w, 0) + deeniyaatFields.reduce((acc, w) => acc + w, 0);
+  const firstAssessmentTotal = Number(Math.max(4, examBudgetPct - allocatedExam).toFixed(2));
+
+  const totalExamLeafColumns = template.quranFields.length + 1 + template.deeniyaatFields.length;
+  const totalLeafColumns = 1 + (showClassColumn ? 1 : 0) + totalExamLeafColumns + 8;
+
+  return {
+    showClassColumn,
+    totalExamLeafColumns,
+    totalLeafColumns,
+    useDesktopFixedFit: totalExamLeafColumns <= 8,
+    colWidthsPct: {
+      student,
+      classCol,
+      quranFields,
+      firstAssessmentTotal,
+      deeniyaatFields,
+      attendance,
+      grandTotal,
+      percentage,
+      grade,
+      fee,
+      rank,
+      status,
+      actions,
+    },
+  };
+}
+
+/**
+ * Computes proportional screen-preview scale for the fixed-width desktop Result Card
+ * so all sections fit within 100vh without shrinking inner columns or collapsing card width.
+ */
+export function computeResultPreviewScale(
+  availableWidth: number,
+  availableHeight: number,
+  cardScrollHeight: number,
+  desktopCardWidth = 820
+): number {
+  if (
+    !Number.isFinite(availableWidth) ||
+    !Number.isFinite(availableHeight) ||
+    !Number.isFinite(cardScrollHeight) ||
+    availableWidth <= 0 ||
+    availableHeight <= 0 ||
+    cardScrollHeight <= 0
+  ) {
+    return 1;
+  }
+  const raw = Math.min(1, availableHeight / cardScrollHeight, availableWidth / desktopCardWidth);
+  return Math.max(0.45, Number(raw.toFixed(4)));
+}
+
+/**
+ * Swaps adjacent items in an assessment group array and normalizes `order` indices.
+ */
+export function moveExamField(
+  fields: readonly ExamFieldDefinition[],
+  index: number,
+  direction: 'up' | 'down'
+): ExamFieldDefinition[] {
+  const nextIndex = direction === 'up' ? index - 1 : index + 1;
+  if (index < 0 || index >= fields.length || nextIndex < 0 || nextIndex >= fields.length) {
+    return fields.map((f, idx) => ({ ...f, order: idx }));
+  }
+  const copy = fields.map((f) => ({ ...f }));
+  const [moved] = copy.splice(index, 1);
+  copy.splice(nextIndex, 0, moved);
+  return copy.map((f, idx) => ({ ...f, order: idx }));
+}
 
 export function validateExamFieldTemplate(
   quranFields: ExamFieldDefinition[],
   deeniyaatFields: ExamFieldDefinition[],
-  attendanceMaxMarks: number
+  attendanceMaxMarks: number,
+  labels?: {
+    firstAssessmentLabel?: string;
+    firstAssessmentTotalLabel?: string;
+    secondAssessmentLabel?: string;
+    attendanceLabel?: string;
+  }
 ): { ok: boolean; errors: string[] } {
   const errors: string[] = [];
-  if (quranFields.length === 0) errors.push('Quran & Qaida must have at least one field.');
-  if (deeniyaatFields.length === 0) errors.push('Deeniyaat must have at least one field.');
+  const firstName =
+    labels?.firstAssessmentLabel !== undefined
+      ? labels.firstAssessmentLabel.trim()
+      : DEFAULT_FIRST_ASSESSMENT_LABEL;
+  const subtotalName =
+    labels?.firstAssessmentTotalLabel !== undefined
+      ? labels.firstAssessmentTotalLabel.trim()
+      : DEFAULT_FIRST_ASSESSMENT_TOTAL_LABEL;
+  const secondName =
+    labels?.secondAssessmentLabel !== undefined
+      ? labels.secondAssessmentLabel.trim()
+      : DEFAULT_SECOND_ASSESSMENT_LABEL;
+  const attName =
+    labels?.attendanceLabel !== undefined
+      ? labels.attendanceLabel.trim()
+      : DEFAULT_ATTENDANCE_LABEL;
+
+  if (labels) {
+    if (!firstName) errors.push('Group 1 assessment header label cannot be empty.');
+    if (!subtotalName) errors.push('Group 1 subtotal label cannot be empty.');
+    if (!secondName) errors.push('Group 2 assessment header label cannot be empty.');
+    if (!attName) errors.push('Attendance section label cannot be empty.');
+  }
+
+  const g1 = firstName || DEFAULT_FIRST_ASSESSMENT_LABEL;
+  const g2 = secondName || DEFAULT_SECOND_ASSESSMENT_LABEL;
+
+  if (quranFields.length === 0) errors.push(`${g1} must have at least one field.`);
+  if (deeniyaatFields.length === 0) errors.push(`${g2} must have at least one field.`);
   if (!Number.isFinite(attendanceMaxMarks) || attendanceMaxMarks <= 0) {
-    errors.push('Attendance max marks must be greater than 0.');
+    errors.push(`${attName || DEFAULT_ATTENDANCE_LABEL} max marks must be greater than 0.`);
   }
 
   const checkGroup = (groupName: string, fields: ExamFieldDefinition[]) => {
-    const labels = new Set<string>();
+    const seenLabels = new Set<string>();
     for (const f of fields) {
       const clean = f.label.trim().toLowerCase();
       if (!clean) errors.push(`${groupName}: field label cannot be empty.`);
-      else if (labels.has(clean)) errors.push(`${groupName}: duplicate field label "${f.label}".`);
-      labels.add(clean);
+      else if (seenLabels.has(clean)) errors.push(`${groupName}: duplicate field label "${f.label}".`);
+      seenLabels.add(clean);
       if (!Number.isFinite(f.maxMarks) || f.maxMarks <= 0) {
         errors.push(`${groupName} ("${f.label || 'Unnamed'}"): max marks must be greater than 0.`);
       }
     }
   };
 
-  checkGroup('Quran & Qaida', quranFields);
-  checkGroup('Deeniyaat', deeniyaatFields);
+  checkGroup(g1, quranFields);
+  checkGroup(g2, deeniyaatFields);
   return { ok: errors.length === 0, errors };
 }
 
@@ -633,10 +1039,60 @@ export function resolveStudentExamRow(params: {
   };
 }
 
-export function formatExamBasisLabel(examType: ExamType): string {
-  if (examType === 'six_month') return '6-Month Exam';
-  if (examType === 'yearly') return 'Yearly Exam';
+export function normalizeExamBasis(examType?: string | null): CanonicalDbExamType {
+  const clean = (examType || '').trim().toLowerCase();
+  if (
+    clean === 'yearly' ||
+    clean === 'annual' ||
+    clean === 'annual exam' ||
+    clean === 'annual marks card' ||
+    clean === 'annual / yearly exam' ||
+    clean === 'yearly exam'
+  ) {
+    return 'yearly';
+  }
+  if (
+    clean === 'six_month' ||
+    clean === 'semester' ||
+    clean === '6-month' ||
+    clean === '6-month exam' ||
+    clean === 'six-month' ||
+    clean === 'six-month exam' ||
+    clean === 'half-yearly' ||
+    clean === 'half_yearly' ||
+    clean === 'semester marks card' ||
+    clean === 'semester / 6-month exam' ||
+    clean === 'semester / six-month exam'
+  ) {
+    return 'six_month';
+  }
+  return 'monthly';
+}
+
+export function formatExamBasisLabel(examType: ExamType | string): string {
+  const basis = normalizeExamBasis(examType);
+  if (basis === 'six_month') return 'Semester / Six-Month Exam';
+  if (basis === 'yearly') return 'Annual / Yearly Exam';
   return 'Monthly Exam';
+}
+
+export function formatExamCardTitle(examType?: ExamType | string | null): string {
+  const basis = normalizeExamBasis(examType);
+  if (basis === 'six_month') return 'Semester Marks Card';
+  if (basis === 'yearly') return 'Annual Marks Card';
+  return 'Monthly Marks Card';
+}
+
+export function formatExamShortLabel(examType: ExamType | string): string {
+  const basis = normalizeExamBasis(examType);
+  if (basis === 'six_month') return 'Semester';
+  if (basis === 'yearly') return 'Annual';
+  return 'Monthly';
+}
+
+export function formatRollNoPlain(rollNumber?: string | null): string {
+  const stripped = (rollNumber ?? '').trim().replace(/^#+\s*/, '');
+  return stripped || '—';
 }
 
 export function formatMonthShortLabel(monthKey: string): string {
@@ -805,7 +1261,11 @@ export function applySavedExamResultsToClassResults(params: {
             groupId: 'deeniyaat' as const,
             maxMarks: f.maxMarks,
             obtainedMarks:
-              val !== undefined && val !== null ? round2(Number(val) || 0) : deeniyaatObtained,
+              val !== undefined && val !== null
+                ? round2(Number(val) || 0)
+                : tplSnapshot.deeniyaatFields.length === 1
+                  ? deeniyaatObtained
+                  : null,
             isAbsent: false,
             remarks: lookupRemark(f.id, f.key, 'deeniyaat', f.label),
           };
@@ -1041,7 +1501,7 @@ export interface CombinedExamsSummary {
   hasExams: boolean;
 }
 
-const STANDARD_EXAM_TYPES: ExamType[] = ['monthly', 'six_month', 'yearly'];
+const STANDARD_EXAM_TYPES: CanonicalDbExamType[] = ['monthly', 'six_month', 'yearly'];
 
 export function calculateCombinedExamsSummary(
   examResults: readonly Pick<SavedExamResultRecord, 'examType' | 'grandObtained' | 'grandMax'>[]
@@ -1062,12 +1522,12 @@ export function calculateCombinedExamsSummary(
     };
   }
 
-  const typeSet = new Set<ExamType>();
+  const typeSet = new Set<CanonicalDbExamType>();
   let sumObtained = 0;
   let sumMax = 0;
 
   for (const ex of examResults) {
-    typeSet.add(ex.examType);
+    typeSet.add(normalizeExamBasis(ex.examType));
     sumObtained += Number.isFinite(ex.grandObtained) ? ex.grandObtained : 0;
     sumMax += Number.isFinite(ex.grandMax) ? ex.grandMax : 0;
   }
@@ -1100,6 +1560,7 @@ export interface StudentDeleteGuardResult {
   canHardDelete: boolean;
   hasLinkedRecords: boolean;
   feePaymentCount: number;
+  feeWaiverCount: number;
   examResultCount: number;
   legacyMarkCount: number;
   attendanceCount: number;
@@ -1111,23 +1572,27 @@ export interface StudentDeleteGuardResult {
 export function getStudentDeleteGuard(params: {
   studentId: string;
   feePayments: readonly { studentId: string }[];
+  feeWaivers?: readonly { studentId: string }[];
   examResults: readonly { studentId: string }[];
   studentMarks: readonly { studentId: string }[];
   attendanceRecords: readonly { studentId: string }[];
   classHistory?: readonly { studentId: string }[];
 }): StudentDeleteGuardResult {
   const feePaymentCount = params.feePayments.filter((p) => p.studentId === params.studentId).length;
+  const feeWaiverCount = (params.feeWaivers ?? []).filter((w) => w.studentId === params.studentId).length;
   const examResultCount = params.examResults.filter((e) => e.studentId === params.studentId).length;
   const legacyMarkCount = params.studentMarks.filter((m) => m.studentId === params.studentId).length;
   const attendanceCount = params.attendanceRecords.filter((a) => a.studentId === params.studentId).length;
   const classHistoryCount = (params.classHistory ?? []).filter((h) => h.studentId === params.studentId).length;
-  const totalLinked = feePaymentCount + examResultCount + legacyMarkCount + attendanceCount + classHistoryCount;
+  const totalLinked =
+    feePaymentCount + feeWaiverCount + examResultCount + legacyMarkCount + attendanceCount + classHistoryCount;
 
   if (totalLinked === 0) {
     return {
       canHardDelete: true,
       hasLinkedRecords: false,
       feePaymentCount,
+      feeWaiverCount,
       examResultCount,
       legacyMarkCount,
       attendanceCount,
@@ -1140,6 +1605,7 @@ export function getStudentDeleteGuard(params: {
   const parts: string[] = [];
   if (examResultCount > 0) parts.push(`${examResultCount} exam result${examResultCount === 1 ? '' : 's'}`);
   if (feePaymentCount > 0) parts.push(`${feePaymentCount} fee payment${feePaymentCount === 1 ? '' : 's'}`);
+  if (feeWaiverCount > 0) parts.push(`${feeWaiverCount} fee waiver${feeWaiverCount === 1 ? '' : 's'}`);
   if (legacyMarkCount > 0) parts.push(`${legacyMarkCount} subject mark${legacyMarkCount === 1 ? '' : 's'}`);
   if (attendanceCount > 0) parts.push(`${attendanceCount} attendance record${attendanceCount === 1 ? '' : 's'}`);
   if (classHistoryCount > 0) parts.push(`${classHistoryCount} class transfer${classHistoryCount === 1 ? '' : 's'}`);
@@ -1148,6 +1614,7 @@ export function getStudentDeleteGuard(params: {
     canHardDelete: false,
     hasLinkedRecords: true,
     feePaymentCount,
+    feeWaiverCount,
     examResultCount,
     legacyMarkCount,
     attendanceCount,
@@ -1155,6 +1622,88 @@ export function getStudentDeleteGuard(params: {
     totalLinked,
     reason: `Hard delete blocked to preserve history (${parts.join(' • ')}). Archive the student instead.`,
   };
+}
+
+/**
+ * Computes the lowest positive integer roll number not currently occupied by an active student
+ * inside the target (classId, sessionId, maktabId) roster.
+ */
+export function suggestNextFreeRollForClass(params: {
+  classId: string;
+  sessionId?: string | null;
+  maktabId?: string | null;
+  students: readonly Student[];
+}): string {
+  if (!params.classId) return '1';
+  const activeInClass = params.students.filter(
+    (s) =>
+      s.classId === params.classId &&
+      (!params.sessionId || s.sessionId === params.sessionId) &&
+      (!params.maktabId || !s.maktabId || s.maktabId === params.maktabId) &&
+      isActiveRosterStudent(s)
+  );
+  const takenLower = new Set(activeInClass.map((s) => s.rollNumber.trim().toLowerCase()));
+  const usedNumeric = new Set<number>();
+  for (const s of activeInClass) {
+    const trimmed = s.rollNumber.trim();
+    if (/^\d+$/.test(trimmed)) usedNumeric.add(Number.parseInt(trimmed, 10));
+  }
+  let nextNum = 1;
+  while (usedNumeric.has(nextNum) || takenLower.has(String(nextNum))) {
+    nextNum += 1;
+  }
+  return String(nextNum);
+}
+
+/**
+ * Resolves the initial class UUID for the Add Student dialog:
+ * - Honors an active filtered class UUID if valid & non-archived in scope.
+ * - Otherwise returns '' so admins pick intentionally instead of silently falling back to classes[0].
+ */
+export function resolveAddStudentInitialClass(params: {
+  classFilter?: string | null;
+  scopedClasses: readonly MaktabClass[];
+}): string {
+  const cleanFilter = params.classFilter?.trim() || '';
+  if (!cleanFilter || cleanFilter === 'all') return '';
+  const match = params.scopedClasses.find((c) => c.id === cleanFilter && !isClassArchived(c));
+  return match?.id ?? '';
+}
+
+/**
+ * Validates that a chosen classId corresponds to an active, non-archived class belonging
+ * to the target Maktab before creating a student record. Never falls back to classes[0].
+ */
+export function validateEnrollClassSelection(params: {
+  classId?: string | null;
+  targetMaktabId?: string | null;
+  classes: readonly MaktabClass[];
+  requireUuid?: boolean;
+}): { ok: true; targetClass: MaktabClass } | { ok: false; error: string } {
+  const cleanId = params.classId?.trim() || '';
+  if (!cleanId) {
+    return { ok: false, error: 'Please select a valid active class before enrolling.' };
+  }
+  if (
+    params.requireUuid &&
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(cleanId)
+  ) {
+    return { ok: false, error: 'Selected class ID is invalid. Refresh classes and try again.' };
+  }
+  const match = params.classes.find((c) => c.id === cleanId);
+  if (!match || isClassArchived(match)) {
+    return {
+      ok: false,
+      error: 'Selected class does not exist or is archived. Choose an active class.',
+    };
+  }
+  if (match.maktabId && params.targetMaktabId && match.maktabId !== params.targetMaktabId) {
+    return {
+      ok: false,
+      error: 'Selected class belongs to a different Maktab. Switch Maktab or pick a valid class.',
+    };
+  }
+  return { ok: true, targetClass: match };
 }
 
 export interface ClassDeleteGuardResult {
@@ -1286,13 +1835,13 @@ export interface TransferRollResolution {
 export function findActiveRollConflict(params: {
   rollNumber: string;
   targetClassId: string;
-  targetSessionId: string;
+  targetSessionId: string | null | undefined;
   excludeStudentId: string;
   students: readonly Student[];
   maktabId?: string | null;
 }): Student | undefined {
   const normalized = params.rollNumber.trim().toLowerCase();
-  if (!normalized) return undefined;
+  if (!normalized || !params.targetSessionId) return undefined;
   return params.students.find(
     (s) =>
       s.id !== params.excludeStudentId &&
@@ -1312,19 +1861,21 @@ export function findActiveRollConflict(params: {
 export function resolveTransferRollSuggestion(params: {
   student: Pick<Student, 'id' | 'rollNumber' | 'classId' | 'maktabId'>;
   targetClassId: string;
-  targetSessionId: string;
+  targetSessionId: string | null | undefined;
   students: readonly Student[];
   activeClasses?: readonly MaktabClass[];
 }): TransferRollResolution {
   const { student, targetClassId, targetSessionId, students, activeClasses = [] } = params;
-  const activeInTarget = students.filter(
-    (s) =>
-      s.id !== student.id &&
-      s.sessionId === targetSessionId &&
-      s.classId === targetClassId &&
-      (!student.maktabId || !s.maktabId || s.maktabId === student.maktabId) &&
-      isActiveRosterStudent(s)
-  );
+  const activeInTarget = targetSessionId
+    ? students.filter(
+        (s) =>
+          s.id !== student.id &&
+          s.sessionId === targetSessionId &&
+          s.classId === targetClassId &&
+          (!student.maktabId || !s.maktabId || s.maktabId === student.maktabId) &&
+          isActiveRosterStudent(s)
+      )
+    : [];
 
   const takenLower = new Set(activeInTarget.map((s) => s.rollNumber.trim().toLowerCase()));
   const usedNumeric = new Set<number>();
@@ -1731,4 +2282,324 @@ export function resolveScopedResultRowBadge(params: {
   return pct >= passingPercentage
     ? { showBadge: true, tone: 'green', statusKey: 'passed' }
     : { showBadge: true, tone: 'red', statusKey: 'failed' };
+}
+
+/**
+ * Resolves the canonical applicable fee total for a student in a session:
+ * 1) Monthly mode with valid From->Till date range -> months * monthlyFee
+ * 2) Explicit monthlyFeeAmount saved on the student
+ * 3) Fee account applicable total or class/session fallback
+ */
+export function resolveEffectiveStudentApplicableFee(params: {
+  feePaymentMode?: 'monthly' | 'auto';
+  monthlyFeeAmount?: number | null;
+  feePendingFromDate?: string | null;
+  feePendingTillDate?: string | null;
+  existingApplicableFee?: number | null;
+  classDefaultFee?: number | null;
+  sessionDefaultFee?: number | null;
+}): number {
+  const monthlyRate =
+    params.monthlyFeeAmount !== null &&
+    params.monthlyFeeAmount !== undefined &&
+    Number.isFinite(params.monthlyFeeAmount) &&
+    params.monthlyFeeAmount >= 0
+      ? params.monthlyFeeAmount
+      : params.existingApplicableFee ?? params.classDefaultFee ?? params.sessionDefaultFee ?? 0;
+
+  if (
+    params.feePaymentMode !== 'auto' &&
+    params.feePendingFromDate &&
+    params.feePendingTillDate &&
+    params.feePendingTillDate >= params.feePendingFromDate
+  ) {
+    const [fy, fm] = params.feePendingFromDate.slice(0, 7).split('-').map(Number);
+    const [ty, tm] = params.feePendingTillDate.slice(0, 7).split('-').map(Number);
+    if (Number.isFinite(fy) && Number.isFinite(fm) && Number.isFinite(ty) && Number.isFinite(tm)) {
+      const months = Math.max(0, (ty - fy) * 12 + (tm - fm) + 1);
+      if (months > 0) {
+        return Math.round(months * monthlyRate * 100) / 100;
+      }
+    }
+  }
+
+  return Math.max(0, Math.round(monthlyRate * 100) / 100);
+}
+
+export interface SessionValidationResult {
+  ok: boolean;
+  cleanName: string;
+  error?: string;
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/**
+ * Validates Academic Session create/update inputs scoped strictly per Maktab:
+ * - Blocks empty name or invalid dates (`endDate < startDate`)
+ * - Blocks missing/non-UUID maktabId in Supabase Live Mode
+ * - Blocks duplicate session names within the SAME Maktab (case-insensitive),
+ *   while allowing the same session name across separate Maktabs.
+ */
+export function validateAcademicSessionInput(params: {
+  id?: string;
+  maktabId: string | null | undefined;
+  name: string;
+  startDate: string;
+  endDate: string;
+  existingSessions: readonly AcademicSession[];
+  isSupabaseConfigured: boolean;
+}): SessionValidationResult {
+  const cleanName = params.name.trim();
+  const cleanMaktabId = params.maktabId?.trim() || null;
+
+  if (!cleanMaktabId) {
+    return {
+      ok: false,
+      cleanName,
+      error: 'Please select a Maktab for this academic session.',
+    };
+  }
+  if (params.isSupabaseConfigured && !UUID_PATTERN.test(cleanMaktabId)) {
+    return {
+      ok: false,
+      cleanName,
+      error: 'A valid Maktab UUID is required before saving an academic session.',
+    };
+  }
+  if (!cleanName) {
+    return { ok: false, cleanName, error: 'Session name is required.' };
+  }
+  if (!params.startDate || !params.endDate) {
+    return { ok: false, cleanName, error: 'Start date and end date are required.' };
+  }
+  if (params.endDate < params.startDate) {
+    return { ok: false, cleanName, error: 'End date must be on or after start date.' };
+  }
+
+  const lower = cleanName.toLowerCase();
+  const dup = params.existingSessions.find(
+    (s) =>
+      s.id !== params.id &&
+      (s.maktabId ?? null) === cleanMaktabId &&
+      s.name.trim().toLowerCase() === lower
+  );
+  if (dup) {
+    return {
+      ok: false,
+      cleanName,
+      error: `Session "${cleanName}" already exists in this Maktab.`,
+    };
+  }
+
+  return { ok: true, cleanName };
+}
+
+export interface SessionDeleteGuardResult {
+  canDelete: boolean;
+  totalLinked: number;
+  studentCount: number;
+  examResultCount: number;
+  paymentCount: number;
+  attendanceCount: number;
+  periodCount: number;
+  subjectCount: number;
+  waiverCount: number;
+  reason: string | null;
+}
+
+/**
+ * Guards against deleting an active session or any session with linked student/exam/fee records.
+ */
+export function getSessionDeleteGuard(params: {
+  session: AcademicSession;
+  students: readonly Student[];
+  attendancePeriods: readonly { sessionId: string }[];
+  attendanceRecords: readonly AttendanceRecord[];
+  subjects: readonly Subject[];
+  examResults: readonly SavedExamResultRecord[];
+  feePayments: readonly FeePayment[];
+  feeWaivers: readonly FeeWaiver[];
+}): SessionDeleteGuardResult {
+  const sid = params.session.id;
+  const studentCount = params.students.filter((s) => s.sessionId === sid).length;
+  const periodCount = params.attendancePeriods.filter((p) => p.sessionId === sid).length;
+  const attendanceCount = params.attendanceRecords.filter((r) => r.sessionId === sid).length;
+  const subjectCount = params.subjects.filter((s) => s.sessionId === sid).length;
+  const examResultCount = params.examResults.filter((er) => er.sessionId === sid).length;
+  const paymentCount = params.feePayments.filter((p) => p.sessionId === sid).length;
+  const waiverCount = params.feeWaivers.filter((w) => w.sessionId === sid).length;
+
+  const totalLinked =
+    studentCount +
+    periodCount +
+    attendanceCount +
+    subjectCount +
+    examResultCount +
+    paymentCount +
+    waiverCount;
+
+  if (params.session.isCurrent) {
+    return {
+      canDelete: false,
+      totalLinked,
+      studentCount,
+      examResultCount,
+      paymentCount,
+      attendanceCount,
+      periodCount,
+      subjectCount,
+      waiverCount,
+      reason: 'Active session cannot be deleted. Set another session as active first.',
+    };
+  }
+
+  if (totalLinked > 0) {
+    const parts: string[] = [];
+    if (studentCount > 0) parts.push(`${studentCount} student${studentCount === 1 ? '' : 's'}`);
+    if (examResultCount > 0) parts.push(`${examResultCount} exam result${examResultCount === 1 ? '' : 's'}`);
+    if (paymentCount > 0) parts.push(`${paymentCount} fee payment${paymentCount === 1 ? '' : 's'}`);
+    if (periodCount + attendanceCount > 0) parts.push(`${periodCount + attendanceCount} attendance record(s)`);
+    if (subjectCount > 0) parts.push(`${subjectCount} subject${subjectCount === 1 ? '' : 's'}`);
+    if (waiverCount > 0) parts.push(`${waiverCount} fee waiver${waiverCount === 1 ? '' : 's'}`);
+
+    return {
+      canDelete: false,
+      totalLinked,
+      studentCount,
+      examResultCount,
+      paymentCount,
+      attendanceCount,
+      periodCount,
+      subjectCount,
+      waiverCount,
+      reason: `Cannot delete session with linked records (${parts.join(' • ')}). Archive this session instead.`,
+    };
+  }
+
+  return {
+    canDelete: true,
+    totalLinked: 0,
+    studentCount: 0,
+    examResultCount: 0,
+    paymentCount: 0,
+    attendanceCount: 0,
+    periodCount: 0,
+    subjectCount: 0,
+    waiverCount: 0,
+    reason: null,
+  };
+}
+
+/**
+ * Returns true if the student currently belongs to "No Session" (null/empty or deleted session).
+ */
+export function isStudentWithoutSession(
+  student: Pick<Student, 'sessionId'>,
+  sessions: readonly AcademicSession[]
+): boolean {
+  if (!student.sessionId) return true;
+  return !sessions.some((s) => s.id === student.sessionId);
+}
+
+/**
+ * Unified session display label across Profile, Directory, Edit modals & History:
+ * returns matching session name or `noSessionLabel` ("No Session").
+ */
+export function getSessionDisplayLabel(
+  sessionId: string | null | undefined,
+  sessions: readonly AcademicSession[],
+  noSessionLabel = 'No Session'
+): string {
+  if (!sessionId) return noSessionLabel;
+  return sessions.find((s) => s.id === sessionId)?.name || noSessionLabel;
+}
+
+export interface SessionDeleteImpact {
+  session: AcademicSession;
+  activeStudentCount: number;
+  archivedStudentCount: number;
+  totalStudentCount: number;
+  examResultCount: number;
+  paymentCount: number;
+  attendanceCount: number;
+  periodCount: number;
+  subjectCount: number;
+  waiverCount: number;
+  replacementSessions: AcademicSession[];
+  nextFallbackActiveSession: AcademicSession | null;
+}
+
+/**
+ * Resolves which non-archived session in the same Maktab becomes active if `deletedSessionId`
+ * was the currently active session, or `null` if zero sessions remain ("No Active Session").
+ */
+export function resolveNextActiveSessionAfterDelete(params: {
+  deletedSession: AcademicSession;
+  sessions: readonly AcademicSession[];
+  preferredTargetSessionId?: string | null;
+}): AcademicSession | null {
+  const { deletedSession, sessions, preferredTargetSessionId } = params;
+  if (!deletedSession.isCurrent) return null;
+
+  const targetMaktab = deletedSession.maktabId ?? null;
+  const candidates = sessions.filter(
+    (s) =>
+      s.id !== deletedSession.id &&
+      (s.maktabId ?? null) === targetMaktab &&
+      s.status !== 'archived'
+  );
+  if (candidates.length === 0) return null;
+
+  if (preferredTargetSessionId) {
+    const preferred = candidates.find((s) => s.id === preferredTargetSessionId);
+    if (preferred) return preferred;
+  }
+
+  return [...candidates].sort((a, b) => b.startDate.localeCompare(a.startDate))[0] ?? null;
+}
+
+/**
+ * Computes full impact details for the Easy Session Delete confirmation dialog.
+ */
+export function getSessionDeleteImpact(params: {
+  session: AcademicSession;
+  sessions: readonly AcademicSession[];
+  students: readonly Student[];
+  attendancePeriods: readonly { sessionId: string }[];
+  attendanceRecords: readonly AttendanceRecord[];
+  subjects: readonly Subject[];
+  examResults: readonly SavedExamResultRecord[];
+  feePayments: readonly FeePayment[];
+  feeWaivers: readonly FeeWaiver[];
+}): SessionDeleteImpact {
+  const sid = params.session.id;
+  const linkedStudents = params.students.filter((s) => s.sessionId === sid);
+  const activeStudentCount = linkedStudents.filter((s) => isActiveRosterStudent(s)).length;
+  const archivedStudentCount = linkedStudents.length - activeStudentCount;
+  const replacementSessions = params.sessions.filter(
+    (s) =>
+      s.id !== sid &&
+      (s.maktabId ?? null) === (params.session.maktabId ?? null) &&
+      s.status !== 'archived'
+  );
+  const nextFallbackActiveSession = resolveNextActiveSessionAfterDelete({
+    deletedSession: params.session,
+    sessions: params.sessions,
+  });
+
+  return {
+    session: params.session,
+    activeStudentCount,
+    archivedStudentCount,
+    totalStudentCount: linkedStudents.length,
+    examResultCount: params.examResults.filter((er) => er.sessionId === sid).length,
+    paymentCount: params.feePayments.filter((p) => p.sessionId === sid).length,
+    attendanceCount: params.attendanceRecords.filter((r) => r.sessionId === sid).length,
+    periodCount: params.attendancePeriods.filter((p) => p.sessionId === sid).length,
+    subjectCount: params.subjects.filter((s) => s.sessionId === sid).length,
+    waiverCount: params.feeWaivers.filter((w) => w.sessionId === sid).length,
+    replacementSessions,
+    nextFallbackActiveSession,
+  };
 }

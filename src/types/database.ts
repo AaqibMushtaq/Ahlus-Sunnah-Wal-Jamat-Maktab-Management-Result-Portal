@@ -83,6 +83,7 @@ export interface AcademicSession {
 
 export interface MaktabClass {
   id: string;
+  maktabId?: string | null;
   name: string;
   code: string;
   description: string;
@@ -101,7 +102,7 @@ export interface Student {
   fullName: string;
   fatherName: string;
   classId: string;
-  sessionId: string;
+  sessionId: string | null;
   admissionDate: string;
   quranProgress: string;
   contactPhone?: string;
@@ -203,7 +204,7 @@ export interface StudentMark {
 
 export interface FeeAccount {
   id: string;
-  sessionId: string;
+  sessionId: string | null;
   studentId: string;
   totalApplicableFee: number;
   notes?: string;
@@ -214,7 +215,7 @@ export interface FeeAccount {
 export interface FeePayment {
   id: string;
   feeAccountId: string;
-  sessionId: string;
+  sessionId: string | null;
   studentId: string;
   receiptNumber: string;
   amount: number; // positive payment, negative correction/reversal
@@ -233,7 +234,7 @@ export interface FeePayment {
 export interface FeeWaiver {
   id: string;
   feeAccountId: string;
-  sessionId: string;
+  sessionId: string | null;
   studentId: string;
   amount: number;
   reason: string;
@@ -329,10 +330,10 @@ export interface ComputedStudentResult {
 
 export interface SavedExamResultRecord {
   id: string;
-  sessionId: string;
+  sessionId: string | null;
   classId: string;
   studentId: string;
-  examType: 'monthly' | 'six_month' | 'yearly';
+  examType: 'monthly' | 'six_month' | 'yearly' | 'semester' | 'annual';
   examDate: string; // YYYY-MM-DD
   examStatus: 'draft' | 'published' | 'pending';
   periodFromDate?: string | null;
@@ -360,6 +361,7 @@ export interface SavedExamResultRecord {
   customScoresByFieldId?: Record<string, number>;
   fieldSchemaSnapshot?: SavedExamFieldTemplate;
   classNameSnapshot?: string;
+  sessionNameSnapshot?: string;
   updatedAt: string;
 }
 
@@ -371,7 +373,7 @@ export interface StudentClassHistory {
   fromClassName: string;
   toClassId: string;
   toClassName: string;
-  sessionId: string;
+  sessionId: string | null;
   sessionName: string;
   toSessionId?: string | null;
   toSessionName?: string | null;
@@ -390,6 +392,9 @@ export interface StudentClassHistory {
 }
 
 export interface SavedExamFieldTemplate {
+  firstAssessmentLabel?: string;
+  firstAssessmentTotalLabel?: string;
+  secondAssessmentLabel?: string;
   quranFields: { id: string; key: string; group: 'quran' | 'deeniyaat' | 'attendance'; label: string; maxMarks: number; order: number }[];
   deeniyaatFields: { id: string; key: string; group: 'quran' | 'deeniyaat' | 'attendance'; label: string; maxMarks: number; order: number }[];
   attendanceLabel: string;

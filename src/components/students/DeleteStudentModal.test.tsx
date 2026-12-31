@@ -276,7 +276,7 @@ describe('DeleteStudentModal — Hook Order Safety & End-to-End Delete Flow', ()
         {
           id: 'att-1',
           attendancePeriodId: 'ap-1',
-          sessionId: sampleStudent.sessionId,
+          sessionId: sampleStudent.sessionId || baseDb.sessions[0].id,
           studentId: sampleStudent.id,
           presentDays: 20,
           updatedAt: '2026-12-20T00:00:00Z',

@@ -66,7 +66,8 @@ export function createInitialTransferDraft(params: {
     scopedSessions.find((s) => s.id === student.sessionId)?.id ||
     scopedSessions.find((s) => s.isCurrent)?.id ||
     scopedSessions[0]?.id ||
-    student.sessionId;
+    student.sessionId ||
+    '';
   const inferredType: TransferType = suggestedClass
     ? inferTransferTypeForTargetClass(student.classId, suggestedClass, activeClasses)
     : 'promoted';
@@ -114,7 +115,7 @@ export function transferModalReducer(
       const resolution = resolveTransferRollSuggestion({
         student: action.student,
         targetClassId: action.targetClassId,
-        targetSessionId: state.targetSessionId || action.student.sessionId,
+        targetSessionId: state.targetSessionId || action.student.sessionId || '',
         students: action.students,
         activeClasses: action.activeClasses,
       });
@@ -132,19 +133,17 @@ export function transferModalReducer(
       };
     }
     case 'SET_TARGET_SESSION': {
-      const nextRoll = state.targetClassId
-        ? resolveTransferRollSuggestion({
-            student: action.student,
-            targetClassId: state.targetClassId,
-            targetSessionId: action.targetSessionId,
-            students: action.students,
-            activeClasses: action.activeClasses,
-          }).suggestedRoll
-        : state.rollNumber;
+      const resolution = resolveTransferRollSuggestion({
+        student: action.student,
+        targetClassId: state.targetClassId,
+        targetSessionId: action.targetSessionId,
+        students: action.students,
+        activeClasses: action.activeClasses,
+      });
       return {
         ...state,
         targetSessionId: action.targetSessionId,
-        rollNumber: nextRoll,
+        rollNumber: resolution.suggestedRoll,
         error: '',
       };
     }
@@ -175,7 +174,7 @@ export function buildTransferSubmitArgs(draft: TransferModalDraft, student: Stud
     targetClassId: draft.targetClassId,
     newRollNumber: draft.rollNumber.trim(),
     options: {
-      targetSessionId: draft.targetSessionId || student.sessionId,
+      targetSessionId: draft.targetSessionId || student.sessionId || null,
       transferDate: draft.transferDate,
       transferType: draft.transferType,
       reason:

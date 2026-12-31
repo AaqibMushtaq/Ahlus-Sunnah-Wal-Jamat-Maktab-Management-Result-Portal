@@ -17,11 +17,15 @@ import type {
   Subject,
 } from '@/types/database';
 import {
+  assignStudentsSessionSupabase,
   batchUpsertSavedExamResultsSupabase,
   dataUrlToFile,
+  deleteAcademicSessionSupabase,
+  deleteAcademicSessionWithDetachSupabase,
   deleteClassSupabase,
   deleteExamResultSupabase,
   deleteStudentSupabase,
+  fetchMaktabFeeStateSupabase,
   fetchServerMeritRankings,
   insertAuditLogSupabase,
   insertFeePaymentSupabase,
@@ -32,7 +36,10 @@ import {
   reassignClassDependenciesSupabase,
   removeStudentPhotoStorageSupabase,
   revokeFeeWaiverSupabase,
+  runIncomingAutoCollectionsSupabase,
   saveSettingsSupabase,
+  saveStudentFeePlanSupabase,
+  setActiveAcademicSessionSupabase,
   uploadStudentPhotoToSupabase,
   upsertAttendancePeriodSupabase,
   upsertAttendanceRecordSupabase,
@@ -44,6 +51,7 @@ import {
   upsertStudentMarkSupabase,
   upsertStudentSupabase,
   upsertSubjectSupabase,
+  type IncomingAutoCollectResponse,
   type ServerMeritRow,
 } from '@/lib/supabaseService';
 
@@ -72,7 +80,7 @@ async function runWriteWithAudit(
   writeFn: () => Promise<{ ok: boolean; error?: string }>,
   options: {
     audit?: { action: string; entityType: string; entityId?: string | null; details?: Record<string, unknown> };
-    refreshRankingsSessionId?: string;
+    refreshRankingsSessionId?: string | null;
     refreshRankingsClassId?: string;
     client?: SupabaseClient;
     maktabId?: string | null;
@@ -127,10 +135,89 @@ export const liveSync = {
 
   upsertSession: (session: AcademicSession, action: string, client?: SupabaseClient, maktabId?: string | null) =>
     runWriteWithAudit(() => upsertSessionSupabase(session, client, maktabId), {
-      audit: { action, entityType: 'academic_session', entityId: session.id, details: { name: session.name } },
+      audit: {
+        action,
+        entityType: 'academic_session',
+        entityId: session.id,
+        details: { name: session.name, status: session.status, isCurrent: session.isCurrent },
+      },
       client,
       maktabId,
     }),
+
+  setActiveSession: (sessionId: string, client?: SupabaseClient, maktabId?: string | null) =>
+    runWriteWithAudit(() => setActiveAcademicSessionSupabase(maktabId || '', sessionId, client), {
+      refreshRankingsSessionId: sessionId,
+      client,
+      maktabId,
+    }),
+
+  deleteSession: (
+    session: Pick<AcademicSession, 'id' | 'name'>,
+    client?: SupabaseClient,
+    maktabId?: string | null
+  ) =>
+    runWriteWithAudit(() => deleteAcademicSessionSupabase(session.id, maktabId || '', client), {
+      audit: {
+        action: 'DELETE_SESSION',
+        entityType: 'academic_session',
+        entityId: session.id,
+        details: { name: session.name },
+      },
+      client,
+      maktabId,
+    }),
+
+  deleteSessionWithDetach: async (
+    session: Pick<AcademicSession, 'id' | 'name'>,
+    maktabId: string,
+    targetSessionId?: string | null,
+    client?: SupabaseClient
+  ): Promise<
+    SyncResult<{
+      detachedStudentsCount: number;
+      nextActiveSessionId: string | null;
+    }>
+  > => {
+    const res = await deleteAcademicSessionWithDetachSupabase(
+      session.id,
+      maktabId,
+      targetSessionId ?? null,
+      client
+    );
+    if (!res.ok) {
+      return { ok: false, error: res.error || 'Could not delete academic session.' };
+    }
+    return {
+      ok: true,
+      data: {
+        detachedStudentsCount: res.detachedStudentsCount ?? 0,
+        nextActiveSessionId: res.nextActiveSessionId ?? null,
+      },
+    };
+  },
+
+  assignStudentsSession: (
+    studentIds: readonly string[],
+    maktabId: string,
+    targetSessionId: string | null,
+    action: 'STUDENT_SESSION_CHANGED' | 'BULK_ASSIGN_SESSION' = 'STUDENT_SESSION_CHANGED',
+    client?: SupabaseClient
+  ) =>
+    runWriteWithAudit(
+      () => assignStudentsSessionSupabase(studentIds, maktabId, targetSessionId, client),
+      {
+        audit: {
+          action,
+          entityType: 'student',
+          entityId: studentIds.length === 1 ? studentIds[0] : maktabId,
+          details: { count: studentIds.length, targetSessionId },
+        },
+        refreshRankingsSessionId: targetSessionId ?? undefined,
+        client,
+        maktabId,
+      }
+    ),
 
   upsertClass: (cls: MaktabClass, action: string, client?: SupabaseClient, maktabId?: string | null) =>
     runWriteWithAudit(() => upsertClassSupabase(cls, client, maktabId), {
@@ -296,7 +383,7 @@ export const liveSync = {
     let warning = auditRes.ok ? undefined : `Audit log failed: ${auditRes.error}`;
 
     const sessionIds = Array.from(
-      new Set([historyEntry.sessionId, updatedStudent.sessionId].filter(Boolean))
+      new Set([historyEntry.sessionId, updatedStudent.sessionId].filter((sid): sid is string => Boolean(sid)))
     );
     for (const sid of sessionIds) {
       const rankRes = await fetchServerMeritRankings(sid, undefined, client);
@@ -378,6 +465,99 @@ export const liveSync = {
       maktabId,
     }),
 
+  saveStudentFeePlan: async (
+    input: {
+      studentId: string;
+      maktabId: string;
+      sessionId: string | null;
+      isActiveStudent: boolean;
+      feePaymentMode: 'monthly' | 'auto';
+      monthlyFeeAmount: number | null;
+      applicableFeeTotal: number;
+      autoStartMonth?: string | null;
+      autoDeductDay?: number;
+      feePendingFromDate?: string | null;
+      feePendingTillDate?: string | null;
+      legacyArrearsAmount?: number;
+      feeAccountId?: string;
+    },
+    client?: SupabaseClient
+  ): Promise<
+    SyncResult<{
+      autoResult: IncomingAutoCollectResponse | null;
+      feeAccounts: FeeAccount[];
+      feePayments: FeePayment[];
+    }>
+  > => {
+    const saveRes = await saveStudentFeePlanSupabase(input, client);
+    if (!saveRes.ok) {
+      return { ok: false, error: saveRes.error || 'Could not save student fee plan.' };
+    }
+
+    const stateRes = await fetchMaktabFeeStateSupabase(input.maktabId, client);
+    let warning = stateRes.ok ? undefined : `Balance refresh warning: ${stateRes.error}`;
+
+    const rankRes = input.sessionId
+      ? await fetchServerMeritRankings(input.sessionId, undefined, client)
+      : null;
+    if (rankRes && !rankRes.ok) {
+      warning = warning
+        ? `${warning}; Rankings refresh failed: ${rankRes.error}`
+        : `Rankings refresh failed: ${rankRes.error}`;
+    }
+
+    return {
+      ok: true,
+      data: {
+        autoResult: saveRes.autoResult ?? null,
+        feeAccounts: stateRes.ok ? stateRes.feeAccounts : [],
+        feePayments: stateRes.ok ? stateRes.feePayments : [],
+      },
+      rankings: rankRes?.ok ? rankRes.rows : undefined,
+      auditWarning: warning,
+    };
+  },
+
+  syncIncomingAutoCollections: async (
+    maktabId: string,
+    sessionId?: string | null,
+    upToMonth?: string,
+    client?: SupabaseClient
+  ): Promise<
+    SyncResult<{
+      autoResult: IncomingAutoCollectResponse | null;
+      feeAccounts: FeeAccount[];
+      feePayments: FeePayment[];
+    }>
+  > => {
+    const runRes = await runIncomingAutoCollectionsSupabase(maktabId, upToMonth, client);
+    if (!runRes.ok) {
+      return { ok: false, error: runRes.error || 'Auto-Collect sync failed.' };
+    }
+
+    const stateRes = await fetchMaktabFeeStateSupabase(maktabId, client);
+    let warning = stateRes.ok ? undefined : `Fee ledger reload warning: ${stateRes.error}`;
+
+    if (sessionId) {
+      const rankRes = await fetchServerMeritRankings(sessionId, undefined, client);
+      if (!rankRes.ok) {
+        warning = warning
+          ? `${warning}; Rankings refresh failed: ${rankRes.error}`
+          : `Rankings refresh failed: ${rankRes.error}`;
+      }
+    }
+
+    return {
+      ok: true,
+      data: {
+        autoResult: runRes.result ?? null,
+        feeAccounts: stateRes.ok ? stateRes.feeAccounts : [],
+        feePayments: stateRes.ok ? stateRes.feePayments : [],
+      },
+      auditWarning: warning,
+    };
+  },
+
   /**
    * Append-only fee payment or reversal insert. Immediately re-fetches `v_class_merit_rankings`.
    */
@@ -420,7 +600,7 @@ export const liveSync = {
       }
     ),
 
-  revokeFeeWaiver: (waiverId: string, sessionId: string, client?: SupabaseClient, maktabId?: string | null) =>
+  revokeFeeWaiver: (waiverId: string, sessionId: string | null, client?: SupabaseClient, maktabId?: string | null) =>
     runWriteWithAudit(() => revokeFeeWaiverSupabase(waiverId, client), {
       audit: { action: 'REVOKE_FEE_WAIVER', entityType: 'fee_waiver', entityId: waiverId },
       refreshRankingsSessionId: sessionId,
@@ -481,7 +661,9 @@ export const liveSync = {
       auditWarning = `Audit log failed: ${auditRes.error}`;
     }
 
-    const uniqueSessions = Array.from(new Set(items.map((i) => i.record.sessionId).filter(Boolean)));
+    const uniqueSessions = Array.from(
+      new Set(items.map((i) => i.record.sessionId).filter((sid): sid is string => Boolean(sid)))
+    );
     for (const sid of uniqueSessions) {
       const rankRes = await fetchServerMeritRankings(sid, undefined, client);
       if (!rankRes.ok && !auditWarning) {
@@ -494,7 +676,7 @@ export const liveSync = {
 
   publishExamResult: (
     examResultId: string,
-    sessionId: string,
+    sessionId: string | null,
     client?: SupabaseClient,
     maktabId?: string | null
   ) =>
@@ -507,7 +689,7 @@ export const liveSync = {
 
   deleteExamResult: (
     examResultId: string,
-    sessionId: string,
+    sessionId: string | null,
     client?: SupabaseClient,
     maktabId?: string | null
   ) =>

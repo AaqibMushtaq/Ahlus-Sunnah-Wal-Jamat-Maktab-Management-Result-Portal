@@ -30,16 +30,40 @@ export const Badge: React.FC<{
   </span>
 );
 
-export const FeeStatusBadge: React.FC<{ status: string }> = ({ status }) => {
+export const FeeStatusBadge: React.FC<{
+  status: string;
+  compact?: boolean;
+  className?: string;
+}> = ({ status, compact = false, className }) => {
+  const badgeClasses = compact
+    ? cn('px-1.5 py-0.5 text-[10px] leading-tight', className)
+    : className;
+
   switch (status) {
     case 'CLEARED':
-      return <Badge variant="green">Cleared</Badge>;
+      return (
+        <Badge variant="green" className={badgeClasses}>
+          Cleared
+        </Badge>
+      );
     case 'WAIVED':
-      return <Badge variant="gold">Waived</Badge>;
+      return (
+        <Badge variant="gold" className={badgeClasses}>
+          Waived
+        </Badge>
+      );
     case 'PARTIALLY_PAID':
-      return <Badge variant="amber">Partially Paid</Badge>;
+      return (
+        <Badge variant="amber" className={badgeClasses}>
+          {compact ? 'Partial' : 'Partially Paid'}
+        </Badge>
+      );
     case 'DUE':
     default:
-      return <Badge variant="red">Due</Badge>;
+      return (
+        <Badge variant="red" className={badgeClasses}>
+          Due
+        </Badge>
+      );
   }
 };

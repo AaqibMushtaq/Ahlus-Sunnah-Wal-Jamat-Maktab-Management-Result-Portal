@@ -27,6 +27,7 @@ export const TRANSLATIONS = {
   'app.allMaktabsCombined': { en: 'All Maktabs', ur: 'تمام مکاتب' },
   'app.assignedMaktab': { en: 'Assigned Maktab', ur: 'مختص مکتب' },
   'app.noSession': { en: 'No Session', ur: 'کوئی سیشن نہیں' },
+  'app.noActiveSession': { en: 'No Active Session', ur: 'کوئی فعال سیشن نہیں' },
   'app.createSession': { en: 'Create Session', ur: 'نیا سیشن بنائیں' },
 
   // Super Admin Panel
@@ -60,9 +61,12 @@ export const TRANSLATIONS = {
   'common.cancel': { en: 'Cancel', ur: 'منسوخ' },
   'common.save': { en: 'Save', ur: 'محفوظ کریں' },
   'common.edit': { en: 'Edit', ur: 'ترمیم' },
+  'common.delete': { en: 'Delete', ur: 'حذف کریں' },
+  'common.change': { en: 'Change', ur: 'تبدیل کریں' },
   'common.add': { en: '+ Add', ur: '+ شامل کریں' },
   'common.print': { en: 'Print', ur: 'پرنٹ' },
   'common.downloadPdf': { en: 'Download PDF', ur: 'پی ڈی ایف ڈاؤنلوڈ' },
+  'common.downloadingPdf': { en: 'Generating PDF...', ur: 'پی ڈی ایف تیار ہو رہی ہے...' },
   'common.none': { en: 'None recorded', ur: 'کوئی اندراج نہیں' },
   'common.notAdded': { en: 'Not added', ur: 'درج نہیں' },
 
@@ -78,10 +82,70 @@ export const TRANSLATIONS = {
   'fee.waived': { en: 'Waived', ur: 'معاف' },
   'fee.partial': { en: 'Due', ur: 'واجب الادا' },
   'fee.unknown': { en: '—', ur: '—' },
+  'fee.manual': { en: 'Manual', ur: 'دستی' },
+  'fee.auto': { en: 'Auto', ur: 'خودکار' },
+  'fee.monthlyBase': { en: 'Monthly Base', ur: 'ماہانہ بنیاد' },
+  'fee.autoCollect': { en: 'Auto-Collect', ur: 'آٹو کلیکٹ' },
+  'fee.savePlan': { en: 'Save Fee Plan', ur: 'فیس پلان محفوظ کریں' },
+  'fee.previewAfterSave': { en: 'After Save', ur: 'محفوظ کرنے کے بعد' },
+
+  // Academic Sessions (Multi-Maktab CRUD)
+  'sessions.title': { en: 'Academic Sessions', ur: 'تعلیمی سیشنز' },
+  'sessions.subtitle': {
+    en: 'Create, activate, edit, archive, or delete isolated sessions per Maktab.',
+    ur: 'ہر مکتب کے لیے علیحدہ سیشن بنائیں، فعال کریں، ترمیم کریں، آرکائیو یا حذف کریں۔',
+  },
+  'sessions.manageSessions': { en: 'Manage Sessions', ur: 'سیشنز کا انتظام' },
+  'sessions.addSession': { en: 'Add Session', ur: 'نیا سیشن' },
+  'sessions.editSession': { en: 'Edit Academic Session', ur: 'سیشن میں ترمیم' },
+  'sessions.deleteSession': { en: 'Delete Session', ur: 'سیشن حذف کریں' },
+  'sessions.archiveSession': { en: 'Archive', ur: 'آرکائیو' },
+  'sessions.archiveInstead': { en: 'Archive Instead', ur: 'بجائے آرکائیو کریں' },
+  'sessions.restoreSession': { en: 'Restore', ur: 'بحال کریں' },
+  'sessions.setActive': { en: 'Set Active', ur: 'فعال کریں' },
+  'sessions.changeSession': { en: 'Change Session', ur: 'سیشن تبدیل کریں' },
+  'sessions.assignSession': { en: 'Assign Session', ur: 'سیشن تفویض کریں' },
+  'sessions.allSessions': { en: 'All Sessions', ur: 'تمام سیشنز' },
+  'sessions.noSessionFilter': { en: 'No Session Only', ur: 'بغیر سیشن طلبہ' },
+  'sessions.leaveNoSession': { en: 'Leave as "No Session"', ur: '"کوئی سیشن نہیں" کے طور پر چھوڑیں' },
+  'sessions.moveStudentsTo': { en: 'Move students to another session (optional)', ur: 'طلبہ کو دوسرے سیشن میں منتقل کریں (اختیاری)' },
+  'sessions.assignAllToSession': { en: 'Assign All to Session', ur: 'سب کو سیشن میں تفویض کریں' },
+  'sessions.noSessionBanner': {
+    en: 'student(s) currently have No Session. Assign them to a session anytime without losing records.',
+    ur: 'طالب علم فی الحال کسی سیشن سے منسلک نہیں ہیں۔ ریکارڈ ضائع کیے بغیر کسی بھی وقت سیشن تفویض کریں۔',
+  },
+  'sessions.detachNotice': {
+    en: 'Enrolled students will NOT be deleted — they will move to "No Session" and remain visible in Student Directory so you can assign them anytime.',
+    ur: 'داخل طلبہ حذف نہیں ہوں گے — وہ "کوئی سیشن نہیں" میں منتقل ہو جائیں گے اور طلبہ کی فہرست میں نظر آتے رہیں گے۔',
+  },
+  'sessions.name': { en: 'Session Name', ur: 'سیشن کا نام' },
+  'sessions.startDate': { en: 'Start Date', ur: 'آغاز کی تاریخ' },
+  'sessions.endDate': { en: 'End Date', ur: 'اختتام کی تاریخ' },
+  'sessions.defaultFee': { en: 'Default Monthly Fee (INR)', ur: 'بنیادی ماہانہ فیس (روپے)' },
+  'sessions.examMaxMarks': { en: 'Exam Max Marks', ur: 'امتحان کے کل نمبر' },
+  'sessions.attMaxMarks': { en: 'Attendance Max Marks', ur: 'حاضری کے کل نمبر' },
+  'sessions.passingPct': { en: 'Passing %', ur: 'کامیابی کا فیصد' },
+  'sessions.setAsActive': { en: 'Set as Active Session for this Maktab', ur: 'اس مکتب کا فعال سیشن مقرر کریں' },
+  'sessions.colDates': { en: 'Dates', ur: 'مدت' },
+  'sessions.colMaxMarks': { en: 'Marks / Pass', ur: 'نمبرات / کامیابی' },
+  'sessions.emptyTitle': { en: 'No academic sessions found', ur: 'کوئی تعلیمی سیشن موجود نہیں' },
+  'sessions.emptyDesc': {
+    en: 'Click + Add Session to create an academic session for a Maktab.',
+    ur: 'کسی مکتب کا تعلیمی سیشن شامل کرنے کے لیے نیا سیشن بٹن دبائیں۔',
+  },
 
   // Student Directory
   'dir.title': { en: 'Student Directory', ur: 'طلبہ کی فہرست' },
   'dir.addStudent': { en: 'Add Student', ur: 'طالب علم شامل کریں' },
+  'dir.selectClassPlaceholder': { en: '-- Select Class --', ur: '-- کلاس منتخب کریں --' },
+  'dir.invalidClassError': {
+    en: 'Please select a valid active class before enrolling.',
+    ur: 'داخلہ سے قبل درست فعال کلاس منتخب کریں۔',
+  },
+  'dir.enrollingIntoHint': {
+    en: 'Enrolling into: {className} · Next free roll: #{roll}',
+    ur: 'داخلہ کلاس: {className} · اگلا خالی رول نمبر: #{roll}',
+  },
   'dir.shown': { en: 'Shown', ur: 'ظاہر' },
   'dir.allClasses': { en: 'All Classes', ur: 'تمام کلاسز' },
   'dir.listView': { en: 'List view', ur: 'فہرست' },
@@ -206,6 +270,10 @@ export const TRANSLATIONS = {
     en: 'Zero linked exam, attendance, fee, or transfer records found. Safe to delete permanently.',
     ur: 'کوئی متعلقہ امتحان، حاضری، فیس یا منتقلی ریکارڈ موجود نہیں۔ مستقل حذف کرنا محفوظ ہے۔',
   },
+  'delete.fkBlockedError': {
+    en: 'Cannot permanently delete this student because linked exam, attendance, fee, or class-history records still reference them. Archive the student instead to preserve records.',
+    ur: 'اس طالب علم کو مستقل حذف نہیں کیا جا سکتا کیونکہ امتحانات، حاضری، فیس یا کلاس ہسٹری کا ریکارڈ منسلک ہے۔ ریکارڈ محفوظ رکھنے کے لیے آرکائیو کریں۔',
+  },
   'history.previousClasses': { en: 'Previous Classes', ur: 'سابقہ کلاسز' },
   'history.previousMarks': { en: 'Previous Marks', ur: 'سابقہ نمبرات' },
   'history.emptyTitle': {
@@ -245,9 +313,16 @@ export const TRANSLATIONS = {
 
   // Exam Basis & Subjects
   'exam.monthly': { en: 'Monthly Exam', ur: 'ماہانہ امتحان' },
-  'exam.sixMonth': { en: '6-Month Exam', ur: 'ششماہی امتحان' },
-  'exam.yearly': { en: 'Yearly Exam', ur: 'سالانہ امتحان' },
+  'exam.sixMonth': { en: 'Semester / Six-Month Exam', ur: 'سمسٹر / ششماہی امتحان' },
+  'exam.yearly': { en: 'Annual / Yearly Exam', ur: 'سالانہ امتحان' },
+  'exam.cardMonthly': { en: 'Monthly Marks Card', ur: 'ماہانہ نمبرات کارڈ' },
+  'exam.cardSemester': { en: 'Semester Marks Card', ur: 'سمسٹر نمبرات کارڈ' },
+  'exam.cardAnnual': { en: 'Annual Marks Card', ur: 'سالانہ نمبرات کارڈ' },
+  'exam.shortMonthly': { en: 'Monthly', ur: 'ماہانہ' },
+  'exam.shortSemester': { en: 'Semester', ur: 'سمسٹر' },
+  'exam.shortAnnual': { en: 'Annual', ur: 'سالانہ' },
   'exam.basis': { en: 'Exam Basis', ur: 'امتحان کی قسم' },
+  'exam.type': { en: 'Exam Type', ur: 'امتحان کی نوعیت' },
   'exam.date': { en: 'Exam Date', ur: 'تاریخِ امتحان' },
   'exam.status': { en: 'Status', ur: 'حالت' },
   'exam.period': { en: 'Period (From → Till)', ur: 'مدت (از ← تا)' },
@@ -257,12 +332,45 @@ export const TRANSLATIONS = {
   'exam.recorded': { en: 'Recorded', ur: 'درج شدہ' },
   'exam.quranQaida': { en: 'Quran & Qaida', ur: 'قرآن و قاعدہ' },
   'exam.quranSubtotal': { en: 'Quran & Qaida Subtotal', ur: 'قرآن و قاعدہ کل' },
+  'exam.firstAssessment': { en: 'First Assessment', ur: 'پہلا جائزہ' },
+  'exam.firstAssessmentTotal': { en: 'First Assessment Total', ur: 'پہلا جائزہ کل' },
+  'exam.secondAssessment': { en: 'Second Assessment', ur: 'دوسرا جائزہ' },
   'exam.adayegi': { en: 'Adayegi', ur: 'ادائیگی' },
+  'exam.adayigi': { en: 'Adayigi', ur: 'ادائیگی' },
   'exam.rawanee': { en: 'Rawanee', ur: 'روانی' },
+  'exam.rawani': { en: 'Rawani', ur: 'روانی' },
   'exam.lehja': { en: 'Lehja', ur: 'لہجہ' },
+  'exam.tajweedQawaid': { en: 'Tajweed & Qawaid', ur: 'تجوید و قواعد' },
   'exam.makharij': { en: 'Makharij', ur: 'مخارج' },
   'exam.deeniyaat': { en: 'Deeniyaat', ur: 'دینیات' },
+  'exam.deeniyat': { en: 'Deeniyat', ur: 'دینیات' },
   'exam.attendance': { en: 'Attendance', ur: 'حاضری' },
+  'template.customizeTitle': { en: 'Customize Exam Fields & Out-Of Marks', ur: 'امتحانی خانے اور کل نمبرات کی ترتیب' },
+  'template.customizeSubtitle': {
+    en: 'Rename assessment headers and subjects, edit max marks, reorder, add extra fields, or reset to default.',
+    ur: 'جائزے کے عنوانات اور مضامین بدلیں، کل نمبرات مقرر کریں، ترتیب دیں یا ڈیفالٹ پر بحال کریں۔',
+  },
+  'template.customizeButton': { en: 'Customize Exam Fields', ur: 'امتحانی خانے ترتیب دیں' },
+  'template.customizeCompact': { en: 'Customize Fields', ur: 'خانے ترتیب دیں' },
+  'template.groupHeaderLabel': { en: 'Section Header Label', ur: 'سیکشن کا عنوان' },
+  'template.subtotalLabel': { en: 'Subtotal Column Label', ur: 'ذیلی کل کا عنوان' },
+  'template.attendanceLabel': { en: 'Attendance Section Label', ur: 'حاضری سیکشن کا عنوان' },
+  'template.attendanceOutOf': { en: 'Attendance Out Of', ur: 'حاضری کل نمبرات' },
+  'template.addField': { en: 'Add Field', ur: 'نیا فیلڈ شامل کریں' },
+  'template.resetDefault': { en: 'Reset to Default', ur: 'ڈیفالٹ پر بحال کریں' },
+  'template.confirmReset': {
+    en: 'Reset headers and fields to the standard 300-mark default? Historical saved exams stay untouched.',
+    ur: 'کیا آپ عنوانات اور فیلڈز کو معیاری 300 نمبرات کے ڈیفالٹ پر بحال کرنا چاہتے ہیں؟ پرانے نتائج محفوظ رہیں گے۔',
+  },
+  'template.confirmResetBtn': { en: 'Confirm Reset', ur: 'بحالی کی تصدیق کریں' },
+  'template.saveTemplate': { en: 'Save Field Template', ur: 'ٹیمپلیٹ محفوظ کریں' },
+  'template.overallTotal': { en: 'Overall Total', ur: 'مجموعی کل' },
+  'template.totalOutOf': { en: 'Total Out Of', ur: 'کل نمبرات' },
+  'template.moveUp': { en: 'Move up', ur: 'اوپر لے جائیں' },
+  'template.moveDown': { en: 'Move down', ur: 'نیچے لے جائیں' },
+  'template.minOneField': { en: 'Keep at least one field in this section', ur: 'اس سیکشن میں کم از کم ایک فیلڈ رکھنا ضروری ہے' },
+  'template.fieldName': { en: 'Field Name', ur: 'فیلڈ کا نام' },
+  'template.maxMarks': { en: 'Max Marks', ur: 'کل نمبرات' },
   'exam.remarks': { en: 'Remarks', ur: 'کیفیت' },
   'exam.overallRemark': { en: 'Overall Remark', ur: 'مجموعی کیفیت' },
   'exam.teacherRemark': { en: 'Teacher remark...', ur: 'استاد کی رائے / کیفیت...' },
@@ -279,14 +387,22 @@ export const TRANSLATIONS = {
   'result.officialCardTitle': { en: 'OFFICIAL ACADEMIC RESULT CARD', ur: 'سرکاری تعلیمی نتیجہ کارڈ' },
   'result.studentName': { en: 'Student Name', ur: 'نام طالب علم' },
   'result.fatherName': { en: "Father's Name", ur: 'ولدیت' },
+  'result.rollNo': { en: 'Roll No.', ur: 'رول نمبر' },
   'result.quranMemorised': { en: 'Quran Memorised / Studied', ur: 'حفظ / ناظرہ مقدار' },
   'result.totalAttendance': { en: 'Total Attendance', ur: 'کل حاضری' },
   'result.marksTableTitle': { en: 'Examination Marks', ur: 'امتحانی نمبرات' },
+  'result.academicPerformance': { en: 'Academic Performance', ur: 'تعلیمی کارکردگی' },
+  'result.maxMarks': { en: 'Max Marks', ur: 'کل نمبرات' },
   'result.colSubject': { en: 'Subject / Component', ur: 'مضمون / جزو' },
+  'result.colObtained': { en: 'Obtained', ur: 'حاصل کردہ' },
+  'result.colOutOf': { en: 'Out Of', ur: 'کل' },
   'result.colMarks': { en: 'Marks', ur: 'نمبرات' },
   'result.colPct': { en: '%', ur: 'فیصد' },
-  'result.colStatus': { en: 'Status', ur: 'کیفیتِ کامیابی' },
+  'result.colStatus': { en: 'Result', ur: 'نتیجہ' },
   'result.colRemarks': { en: 'Remarks', ur: 'کیفیت' },
+  'result.colRank': { en: 'Rank', ur: 'مقام' },
+  'result.colCard': { en: 'Card', ur: 'کارڈ' },
+  'result.colActions': { en: 'Actions', ur: 'اقدامات' },
   'result.passed': { en: 'Passed', ur: 'کامیاب' },
   'result.failed': { en: 'Failed', ur: 'ناکام' },
   'result.grade': { en: 'Grade', ur: 'درجہ' },
@@ -298,9 +414,23 @@ export const TRANSLATIONS = {
     en: 'Actual marks and grade are shown below. Official rank is withheld until eligibility criteria are satisfied.',
     ur: 'حقیقی نمبرات اور گریڈ نیچے درج ہیں۔ اہلیت مکمل ہونے تک سرکاری پوزیشن روکی گئی ہے۔',
   },
+  'result.signaturesTitle': { en: 'Official Verification & Signatures', ur: 'سرکاری تصدیق و دستخط' },
   'result.sigTeacher': { en: 'Class Teacher', ur: 'کلاس ٹیچر' },
+  'result.sigTeacher1': { en: 'Class Teacher 1', ur: 'کلاس ٹیچر ۱' },
+  'result.sigTeacher2': { en: 'Class Teacher 2', ur: 'کلاس ٹیچر ۲' },
   'result.sigController': { en: 'Controller of Exams', ur: 'ناظم امتحانات' },
   'result.sigHead': { en: 'Head of Maktab', ur: 'مہتمم مکتب' },
+  'result.marksGradeScale': { en: 'Marks & Grade Scale', ur: 'نمبرات و درجہ بندی کا پیمانہ' },
+  'result.officialRecordFooter': {
+    en: 'Ihya-ul-Makatib Khrew · Official Academic Record',
+    ur: 'احیاء المکاتب کھریو · سرکاری تعلیمی ریکارڈ',
+  },
+  'result.totalDaysLabel': { en: 'Total Days', ur: 'کل ایام' },
+  'result.presentLabel': { en: 'Present', ur: 'حاضر' },
+  'result.absentLabel': { en: 'Absent', ur: 'غیر حاضر' },
+  'result.attTotalShort': { en: 'Total', ur: 'کل' },
+  'result.attPresentShort': { en: 'P', ur: 'حاضر' },
+  'result.attAbsentShort': { en: 'A', ur: 'غیر حاضر' },
 } as const;
 
 export type TranslationKey = keyof typeof TRANSLATIONS;
@@ -317,6 +447,19 @@ export function getTranslation(locale: Locale, key: TranslationKey, fallback?: s
 export function translateDynamicTerm(text: string, locale: Locale): string {
   if (locale === 'en' || !text) return text;
   const lower = text.toLowerCase();
+  if (lower === 'first assessment') return TRANSLATIONS['exam.firstAssessment'].ur;
+  if (lower === 'first assessment total' || lower === '1st assess. total') {
+    return TRANSLATIONS['exam.firstAssessmentTotal'].ur;
+  }
+  if (lower === 'second assessment') return TRANSLATIONS['exam.secondAssessment'].ur;
+  if (lower === 'adayigi') return TRANSLATIONS['exam.adayigi'].ur;
+  if (lower === 'rawani') return TRANSLATIONS['exam.rawani'].ur;
+  if (lower === 'tajweed & qawaid' || lower === 'first assessment — tajweed & qawaid') {
+    return lower.includes('—')
+      ? `${TRANSLATIONS['exam.firstAssessment'].ur} — ${TRANSLATIONS['exam.tajweedQawaid'].ur}`
+      : TRANSLATIONS['exam.tajweedQawaid'].ur;
+  }
+  if (lower === 'deeniyat') return TRANSLATIONS['exam.deeniyat'].ur;
   if (lower === 'adayegi' || lower === 'quran & qaida — adayegi') {
     return lower.includes('—')
       ? `${TRANSLATIONS['exam.quranQaida'].ur} — ${TRANSLATIONS['exam.adayegi'].ur}`
@@ -341,7 +484,19 @@ export function translateDynamicTerm(text: string, locale: Locale): string {
   if (lower === 'quran & qaida') return TRANSLATIONS['exam.quranQaida'].ur;
   if (lower === 'attendance') return TRANSLATIONS['exam.attendance'].ur;
   if (lower === 'monthly exam') return TRANSLATIONS['exam.monthly'].ur;
-  if (lower === '6-month exam') return TRANSLATIONS['exam.sixMonth'].ur;
-  if (lower === 'yearly exam') return TRANSLATIONS['exam.yearly'].ur;
+  if (
+    lower === '6-month exam' ||
+    lower === 'semester / 6-month exam' ||
+    lower === 'semester / six-month exam'
+  ) {
+    return TRANSLATIONS['exam.sixMonth'].ur;
+  }
+  if (lower === 'yearly exam' || lower === 'annual / yearly exam') return TRANSLATIONS['exam.yearly'].ur;
+  if (lower === 'monthly marks card') return TRANSLATIONS['exam.cardMonthly'].ur;
+  if (lower === 'semester marks card') return TRANSLATIONS['exam.cardSemester'].ur;
+  if (lower === 'annual marks card') return TRANSLATIONS['exam.cardAnnual'].ur;
+  if (lower === 'monthly') return TRANSLATIONS['exam.shortMonthly'].ur;
+  if (lower === 'semester') return TRANSLATIONS['exam.shortSemester'].ur;
+  if (lower === 'annual') return TRANSLATIONS['exam.shortAnnual'].ur;
   return text;
 }

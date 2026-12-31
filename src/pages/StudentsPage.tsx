@@ -1,9 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowRightLeft,
   Building2,
-  Camera,
   ChevronRight,
   LayoutGrid,
   List,
@@ -22,17 +21,21 @@ import { EmptyState } from '@/components/ui/StatCard';
 import { TransferClassModal } from '@/components/students/TransferClassModal';
 import { DeleteStudentModal } from '@/components/students/DeleteStudentModal';
 import {
-  isActiveRosterStudent,
   isClassArchived,
   isStudentTaggedTransferred,
+  isStudentWithoutSession,
+  resolveAddStudentInitialClass,
   sortClassesNaturally,
+  suggestNextFreeRollForClass,
+  validateEnrollClassSelection,
 } from '@/lib/maktabModel';
+import { isSupabaseConfigured } from '@/lib/supabase';
+import { calculateFeeSummary } from '@/lib/calculations';
 import {
   countActiveScopedStudents,
   filterDirectoryStudents,
   getFeeDotMeta,
   getMaktabBadgeMeta,
-  getStudentInitials,
   getStudentStatusBadgeMeta,
   resolveEffectiveMaktabFilter,
   resolveStudentMaktab,
@@ -62,6 +65,7 @@ export const StudentsPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState(searchParams.get('q') || '');
   const [classFilter, setClassFilter] = useState(searchParams.get('classId') || 'all');
+  const [sessionFilter, setSessionFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<StudentDirectoryStatusFilter>('active');
   const [viewMode, setViewMode] = useState<StudentDirectoryViewMode>('list');
   const [maktabFilter, setMaktabFilter] = useState<string>(
@@ -85,32 +89,12 @@ export const StudentsPage: React.FC = () => {
   const [guardianAddress, setGuardianAddress] = useState('');
   const [notes, setNotes] = useState('');
   const [applicableFee, setApplicableFee] = useState('');
-  const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
+  const [editSessionId, setEditSessionId] = useState<string>('');
   const [studentStatus, setStudentStatus] = useState<StudentStatus>('active');
   const [suspensionReason, setSuspensionReason] = useState('');
-
-  const activeClasses = useMemo(
-    () => sortClassesNaturally(db.classes.filter((c) => !isClassArchived(c))),
-    [db.classes]
-  );
-
-  useEffect(() => {
-    if (searchParams.get('new') === '1') {
-      openCreate();
-      searchParams.delete('new');
-      setSearchParams(searchParams, { replace: true });
-    }
-  }, [searchParams, setSearchParams]);
+  const pendingUrlClassRef = useRef<string | null>(null);
 
   const maktabs = useMemo(() => db.maktabs ?? [], [db.maktabs]);
-
-  useEffect(() => {
-    if (!isSuperAdmin) {
-      setMaktabFilter(assignedMaktabId || activeMaktabId || maktabs[0]?.id || 'all');
-      return;
-    }
-    setMaktabFilter(activeMaktabId || 'all');
-  }, [isSuperAdmin, assignedMaktabId, activeMaktabId, maktabs]);
 
   const effectiveMaktabFilter = useMemo(
     () =>
@@ -123,6 +107,58 @@ export const StudentsPage: React.FC = () => {
       }),
     [isSuperAdmin, maktabFilter, assignedMaktabId, activeMaktabId, maktabs]
   );
+
+  const activeClasses = useMemo(() => {
+    const scopedMkt = effectiveMaktabFilter !== 'all' ? effectiveMaktabFilter : null;
+    return sortClassesNaturally(
+      db.classes.filter(
+        (c) => !isClassArchived(c) && (!scopedMkt || !c.maktabId || c.maktabId === scopedMkt)
+      )
+    );
+  }, [db.classes, effectiveMaktabFilter]);
+
+  useEffect(() => {
+    if (searchParams.get('new') === '1') {
+      const requestedClassId = searchParams.get('classId');
+      pendingUrlClassRef.current = requestedClassId;
+      openCreate(requestedClassId || undefined);
+      searchParams.delete('new');
+      setSearchParams(searchParams, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
+
+  // If ?classId=...&new=1 opened before live classes finished loading, populate ONLY that explicit URL class (never classes[0])
+  useEffect(() => {
+    if (!modalOpen || editing || classId || !pendingUrlClassRef.current || activeClasses.length === 0) {
+      return;
+    }
+    const resolved = resolveAddStudentInitialClass({
+      classFilter: pendingUrlClassRef.current,
+      scopedClasses: activeClasses,
+    });
+    if (resolved) {
+      const matched = activeClasses.find((c) => c.id === resolved);
+      setClassId(resolved);
+      if (matched) setApplicableFee(String(matched.defaultFee));
+      setRollNumber(
+        suggestNextFreeRollForClass({
+          classId: resolved,
+          sessionId: currentSession?.id ?? null,
+          maktabId: effectiveMaktabFilter !== 'all' ? effectiveMaktabFilter : null,
+          students: db.students,
+        })
+      );
+      pendingUrlClassRef.current = null;
+    }
+  }, [modalOpen, editing, classId, activeClasses, currentSession, effectiveMaktabFilter, db.students]);
+
+  useEffect(() => {
+    if (!isSuperAdmin) {
+      setMaktabFilter(assignedMaktabId || activeMaktabId || maktabs[0]?.id || 'all');
+      return;
+    }
+    setMaktabFilter(activeMaktabId || 'all');
+  }, [isSuperAdmin, assignedMaktabId, activeMaktabId, maktabs]);
 
   const lockedMaktab = useMemo(
     () =>
@@ -162,6 +198,7 @@ export const StudentsPage: React.FC = () => {
         maktabs,
         sessions: db.sessions,
         currentSessionId: currentSession?.id,
+        sessionFilter,
         isSuperAdmin,
         activeMaktabId,
         assignedMaktabId,
@@ -175,6 +212,7 @@ export const StudentsPage: React.FC = () => {
       maktabs,
       db.sessions,
       currentSession,
+      sessionFilter,
       isSuperAdmin,
       activeMaktabId,
       assignedMaktabId,
@@ -184,6 +222,31 @@ export const StudentsPage: React.FC = () => {
       search,
     ]
   );
+
+  const scopedSessionOptions = useMemo(() => {
+    const scopeMkt = effectiveMaktabFilter !== 'all' ? effectiveMaktabFilter : null;
+    return db.sessions.filter((sess) => {
+      if (sess.status === 'archived') return false;
+      if (scopeMkt) return (sess.maktabId ?? null) === scopeMkt;
+      return true;
+    });
+  }, [db.sessions, effectiveMaktabFilter]);
+
+  const getStudentFeeStatus = (student: Student) => {
+    const mapped = resultsMap.get(student.id)?.fee.status;
+    if (mapped) return mapped;
+    const acc = db.feeAccounts.find(
+      (f) => f.studentId === student.id && (student.sessionId ? f.sessionId === student.sessionId : true)
+    );
+    const cls = classById.get(student.classId);
+    return calculateFeeSummary(
+      acc,
+      db.feePayments.filter((p) => p.studentId === student.id),
+      db.feeWaivers.filter((w) => w.studentId === student.id),
+      cls?.defaultFee ?? 0,
+      student
+    ).status;
+  };
 
   const activeScopedCount = useMemo(
     () =>
@@ -272,33 +335,60 @@ export const StudentsPage: React.FC = () => {
     }
   };
 
-  const openCreate = () => {
+  const openCreate = (explicitClassFilter?: string) => {
     setEditing(null);
-    const defaultClass = activeClasses[0];
+    const chosenFilter = explicitClassFilter ?? searchParams.get('classId') ?? classFilter;
+    const initialClassId = resolveAddStudentInitialClass({
+      classFilter: chosenFilter,
+      scopedClasses: activeClasses,
+    });
+    const matchedClass = initialClassId
+      ? activeClasses.find((c) => c.id === initialClassId)
+      : undefined;
+    const targetMkt = effectiveMaktabFilter !== 'all' ? effectiveMaktabFilter : null;
+
     setFullName('');
     setFatherName('');
+    setClassId(initialClassId);
     setRollNumber(
-      String(
-        db.students.filter(
-          (s) => s.classId === defaultClass?.id && s.sessionId === currentSession?.id && isActiveRosterStudent(s)
-        ).length + 1
-      )
+      initialClassId
+        ? suggestNextFreeRollForClass({
+            classId: initialClassId,
+            sessionId: currentSession?.id ?? null,
+            maktabId: targetMkt,
+            students: db.students,
+          })
+        : '1'
     );
-    setClassId(defaultClass?.id || '');
     setAdmissionDate(new Date().toISOString().slice(0, 10));
     setQuranProgress('');
     setContactPhone('');
     setGuardianAddress('');
     setNotes('');
-    setApplicableFee(String(defaultClass?.defaultFee ?? currentSession?.defaultAnnualFee ?? 1500));
-    setPhotoDataUrl(null);
+    setApplicableFee(String(matchedClass?.defaultFee ?? currentSession?.defaultAnnualFee ?? 1500));
     setStudentStatus('active');
     setSuspensionReason('');
     setFormError('');
     setModalOpen(true);
   };
 
+  const selectedFormClass = useMemo(
+    () => (classId ? activeClasses.find((c) => c.id === classId) : undefined),
+    [classId, activeClasses]
+  );
+
+  const nextFreeRollForSelectedClass = useMemo(() => {
+    if (!classId) return '1';
+    return suggestNextFreeRollForClass({
+      classId,
+      sessionId: currentSession?.id ?? null,
+      maktabId: effectiveMaktabFilter !== 'all' ? effectiveMaktabFilter : null,
+      students: db.students,
+    });
+  }, [classId, currentSession, effectiveMaktabFilter, db.students]);
+
   const openEdit = (student: Student) => {
+    pendingUrlClassRef.current = null;
     setEditing(student);
     setFullName(student.fullName);
     setFatherName(student.fatherName);
@@ -310,7 +400,7 @@ export const StudentsPage: React.FC = () => {
     setGuardianAddress(student.guardianAddress || '');
     setNotes(student.notes || '');
     setApplicableFee('');
-    setPhotoDataUrl(student.photoDataUrl ?? null);
+    setEditSessionId(student.sessionId || '');
     const meta = getStudentStatusBadgeMeta(student);
     setStudentStatus(meta.statusKey);
     setSuspensionReason(student.suspensionReason || '');
@@ -318,43 +408,38 @@ export const StudentsPage: React.FC = () => {
     setModalOpen(true);
   };
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      setFormError('Please upload a JPG, PNG, or WebP photograph.');
-      return;
-    }
-    if (file.size > 3 * 1024 * 1024) {
-      setFormError('Photograph must be smaller than 3 MB.');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      setPhotoDataUrl(reader.result as string);
-      setFormError('');
-    };
-    reader.readAsDataURL(file);
-  };
-
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fullName.trim() || !fatherName.trim() || !rollNumber.trim() || !classId) {
+    if (!fullName.trim() || !fatherName.trim() || !rollNumber.trim()) {
       setFormError('Name, Father name, Roll number, and Class are required.');
       return;
     }
+    const targetMkt =
+      editing?.maktabId ??
+      (effectiveMaktabFilter !== 'all' ? effectiveMaktabFilter : activeMaktabId || assignedMaktabId || null);
+    const classValidation = validateEnrollClassSelection({
+      classId,
+      targetMaktabId: targetMkt,
+      classes: activeClasses,
+      requireUuid: isSupabaseConfigured && !editing,
+    });
+    if (!classValidation.ok) {
+      setFormError(classValidation.error || t('dir.invalidClassError'));
+      return;
+    }
+
     if (editing) {
       const res = updateStudent(editing.id, {
         fullName,
         fatherName,
         rollNumber,
-        classId,
+        classId: classValidation.targetClass.id,
+        sessionId: editSessionId || null,
         admissionDate,
         quranProgress,
         contactPhone,
         guardianAddress,
         notes,
-        photoDataUrl,
         status: studentStatus,
         suspensionReason: studentStatus === 'suspended' ? suspensionReason.trim() || null : null,
       });
@@ -368,13 +453,12 @@ export const StudentsPage: React.FC = () => {
         fullName,
         fatherName,
         rollNumber,
-        classId,
+        classId: classValidation.targetClass.id,
         admissionDate,
         quranProgress,
         contactPhone,
         guardianAddress,
         notes,
-        photoDataUrl,
         applicableFee: feeNum,
       });
       if (!res.ok) {
@@ -382,6 +466,7 @@ export const StudentsPage: React.FC = () => {
         return;
       }
     }
+    pendingUrlClassRef.current = null;
     setModalOpen(false);
   };
 
@@ -420,7 +505,7 @@ export const StudentsPage: React.FC = () => {
         </div>
         <button
           type="button"
-          onClick={openCreate}
+          onClick={() => openCreate()}
           className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#C59B27] hover:bg-[#dfb03b] text-[#0F1E36] px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-bold shadow-sm transition shrink-0"
         >
           <Plus className="h-3.5 w-3.5 sm:hidden" />
@@ -523,6 +608,19 @@ export const StudentsPage: React.FC = () => {
           </select>
 
           <select
+            aria-label="Filter by Session"
+            value={sessionFilter}
+            onChange={(e) => setSessionFilter(e.target.value)}
+            className="input py-1.5 px-2 text-xs min-w-0 lg:order-4 lg:w-36"
+          >
+            <option value="all">{t('sessions.allSessions')}</option>
+            <option value="no_session">{t('sessions.noSessionFilter')}</option>
+            {scopedSessionOptions.map((sess) => (
+              <option key={sess.id} value={sess.id}>{sess.name}</option>
+            ))}
+          </select>
+
+          <select
             aria-label="Filter by Status"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as StudentDirectoryStatusFilter)}
@@ -543,7 +641,7 @@ export const StudentsPage: React.FC = () => {
           title={t('dir.emptyTitle')}
           description={search ? t('dir.emptySearchDesc') : t('dir.emptyDefaultDesc')}
           action={
-            <button type="button" onClick={openCreate} className="btn-primary">
+            <button type="button" onClick={() => openCreate()} className="btn-primary">
               <Plus className="h-4 w-4" /> {t('dir.enrollStudent')}
             </button>
           }
@@ -555,6 +653,8 @@ export const StudentsPage: React.FC = () => {
             const studentMaktab = resolveStudentMaktab(s, maktabs, activeMaktab, assignedMaktabId);
             const maktabMeta = getMaktabBadgeMeta(studentMaktab, activeMaktab?.name || t('app.assignedMaktab'));
             const res = resultsMap.get(s.id);
+            const feeStatus = getStudentFeeStatus(s);
+            const noSession = isStudentWithoutSession(s, db.sessions);
             const statusMeta = getStudentStatusBadgeMeta(s);
             const transferredTag = isStudentTaggedTransferred(s.id, db.classHistory);
 
@@ -573,20 +673,11 @@ export const StudentsPage: React.FC = () => {
                 className="rounded-xl bg-white border border-cream-300/90 shadow-card hover:shadow-card-hover hover:border-[#C59B27]/60 p-3 flex flex-col justify-between gap-2 transition min-w-0 cursor-pointer text-start"
               >
                 <div className="space-y-2 min-w-0">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="relative h-10 w-10 shrink-0">
-                      <div className="h-10 w-10 rounded-xl bg-navy-100 border border-cream-300 overflow-hidden flex items-center justify-center">
-                        {s.photoDataUrl ? (
-                          <img src={s.photoDataUrl} alt={s.fullName} className="h-full w-full object-contain bg-white" />
-                        ) : (
-                          <span className="text-xs font-extrabold text-navy-700 ltr-num">
-                            {getStudentInitials(s.fullName)}
-                          </span>
-                        )}
-                      </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="inline-flex items-center gap-1.5 min-w-0">
                       <span
                         className={cn(
-                          'absolute -bottom-0.5 -end-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-white',
+                          'h-2 w-2 rounded-full shrink-0',
                           statusMeta.statusKey === 'active'
                             ? 'bg-emerald-500'
                             : statusMeta.statusKey === 'suspended'
@@ -594,17 +685,17 @@ export const StudentsPage: React.FC = () => {
                               : 'bg-slate-400'
                         )}
                       />
+                      <span className="text-[11px] font-bold text-navy-700 ltr-num truncate">
+                        #{s.rollNumber} · <span className="font-mono text-navy-400">{s.studentCode}</span>
+                      </span>
                     </div>
-                    {renderFeeDot(res?.fee.status)}
+                    {renderFeeDot(res?.fee.status ?? feeStatus)}
                   </div>
 
                   <div className="min-w-0">
                     <p className="text-sm font-bold text-[#0F1E36] truncate">{s.fullName}</p>
                     <p className="text-xs text-navy-500 truncate">
                       {t('dir.sonOf')} {s.fatherName}
-                    </p>
-                    <p className="text-[11px] font-semibold text-navy-600 truncate mt-0.5 ltr-num">
-                      #{s.rollNumber} · <span className="font-mono text-navy-400">{s.studentCode}</span>
                     </p>
                   </div>
 
@@ -616,6 +707,11 @@ export const StudentsPage: React.FC = () => {
                     <Badge variant="navy" className="max-w-full px-1.5 py-0.5 text-[10px]">
                       <span className="truncate">{cls?.name || '—'}</span>
                     </Badge>
+                    {noSession && (
+                      <Badge variant="slate" className="px-1.5 py-0.5 text-[10px]">
+                        {t('app.noSession')}
+                      </Badge>
+                    )}
                     {transferredTag && (
                       <Badge variant="amber" className="px-1.5 py-0.5 text-[10px]">
                         {t('transfer.transferredBadge')}
@@ -672,6 +768,8 @@ export const StudentsPage: React.FC = () => {
               const studentMaktab = resolveStudentMaktab(s, maktabs, activeMaktab, assignedMaktabId);
               const maktabMeta = getMaktabBadgeMeta(studentMaktab, activeMaktab?.name || t('app.assignedMaktab'));
               const res = resultsMap.get(s.id);
+              const feeStatus = getStudentFeeStatus(s);
+              const noSession = isStudentWithoutSession(s, db.sessions);
               const statusMeta = getStudentStatusBadgeMeta(s);
               const transferredTag = isStudentTaggedTransferred(s.id, db.classHistory);
 
@@ -691,25 +789,14 @@ export const StudentsPage: React.FC = () => {
                 >
                   {/* Line 1 */}
                   <div className="flex items-center justify-between gap-2.5 min-w-0">
-                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                      <div className="h-9 w-9 shrink-0 rounded-lg bg-navy-100 border border-cream-300 overflow-hidden flex items-center justify-center">
-                        {s.photoDataUrl ? (
-                          <img src={s.photoDataUrl} alt={s.fullName} className="h-full w-full object-contain bg-white" />
-                        ) : (
-                          <span className="text-xs font-extrabold text-navy-700 ltr-num">
-                            {getStudentInitials(s.fullName)}
-                          </span>
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold text-[#0F1E36] truncate">{s.fullName}</p>
-                        <p className="text-xs text-navy-500 truncate">
-                          {t('dir.sonOf')} {s.fatherName}
-                        </p>
-                      </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-bold text-[#0F1E36] truncate">{s.fullName}</p>
+                      <p className="text-xs text-navy-500 truncate">
+                        {t('dir.sonOf')} {s.fatherName}
+                      </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      {renderFeeDot(res?.fee.status)}
+                      {renderFeeDot(res?.fee.status ?? feeStatus)}
                       <ChevronRight className={cn('h-4 w-4 text-navy-400', isRtl && 'rotate-180')} />
                     </div>
                   </div>
@@ -723,6 +810,11 @@ export const StudentsPage: React.FC = () => {
                     <Badge variant="navy" className="max-w-[120px] px-2 py-0.5 text-[10px]">
                       <span className="truncate">{cls?.name || '—'}</span>
                     </Badge>
+                    {noSession && (
+                      <Badge variant="slate" className="px-1.5 py-0.5 text-[10px]">
+                        {t('app.noSession')}
+                      </Badge>
+                    )}
                     {transferredTag && (
                       <Badge variant="amber" className="px-1.5 py-0.5 text-[10px]">
                         {t('transfer.transferredBadge')}
@@ -789,6 +881,8 @@ export const StudentsPage: React.FC = () => {
                     const studentMaktab = resolveStudentMaktab(s, maktabs, activeMaktab, assignedMaktabId);
                     const maktabMeta = getMaktabBadgeMeta(studentMaktab, activeMaktab?.name || t('app.assignedMaktab'));
                     const res = resultsMap.get(s.id);
+                    const feeStatus = getStudentFeeStatus(s);
+                    const noSession = isStudentWithoutSession(s, db.sessions);
                     const statusMeta = getStudentStatusBadgeMeta(s);
                     const transferredTag = isStudentTaggedTransferred(s.id, db.classHistory);
 
@@ -806,29 +900,18 @@ export const StudentsPage: React.FC = () => {
                         }}
                         className="hover:bg-[#FAF8F3] cursor-pointer transition"
                       >
-                        <td className="px-4 py-2.5">
-                          <div className="flex items-center gap-2.5">
-                            <div className="h-9 w-9 shrink-0 rounded-lg bg-navy-100 border border-cream-300 overflow-hidden flex items-center justify-center">
-                              {s.photoDataUrl ? (
-                                <img src={s.photoDataUrl} alt={s.fullName} className="h-full w-full object-contain bg-white" />
-                              ) : (
-                                <span className="text-xs font-extrabold text-navy-700 ltr-num">
-                                  {getStudentInitials(s.fullName)}
-                                </span>
-                              )}
-                            </div>
-                            <div className="min-w-0">
-                              <Link
-                                to={`/students/${s.id}`}
-                                onClick={(e) => e.stopPropagation()}
-                                className="font-bold text-[#0F1E36] truncate hover:text-[#C59B27] block"
-                              >
-                                {s.fullName}
-                              </Link>
-                              <p className="text-xs text-navy-500 truncate">
-                                {t('dir.sonOf')} {s.fatherName}
-                              </p>
-                            </div>
+                        <td className="px-4 py-2.5 text-start">
+                          <div className="min-w-0">
+                            <Link
+                              to={`/students/${s.id}`}
+                              onClick={(e) => e.stopPropagation()}
+                              className="font-bold text-[#0F1E36] truncate hover:text-[#C59B27] block"
+                            >
+                              {s.fullName}
+                            </Link>
+                            <p className="text-xs text-navy-500 truncate">
+                              {t('dir.sonOf')} {s.fatherName}
+                            </p>
                           </div>
                         </td>
                         <td className="px-3 py-2.5 whitespace-nowrap ltr-num">
@@ -845,6 +928,11 @@ export const StudentsPage: React.FC = () => {
                         <td className="px-3 py-2.5 whitespace-nowrap">
                           <div className="inline-flex flex-wrap items-center gap-1">
                             <Badge variant="navy">{cls?.name || '—'}</Badge>
+                            {noSession && (
+                              <Badge variant="slate" className="text-[10px] px-1.5 py-0.5">
+                                {t('app.noSession')}
+                              </Badge>
+                            )}
                             {transferredTag && (
                               <Badge variant="amber" className="text-[10px] px-1.5 py-0.5">
                                 {t('transfer.transferredBadge')}
@@ -859,7 +947,7 @@ export const StudentsPage: React.FC = () => {
                         </td>
                         <td className="px-3 py-2.5 text-center whitespace-nowrap">
                           <div className="inline-flex justify-center">
-                            {renderFeeDot(res?.fee.status)}
+                            {renderFeeDot(res?.fee.status ?? feeStatus)}
                           </div>
                         </td>
                         <td className="px-3 py-2.5 text-end whitespace-nowrap">
@@ -906,7 +994,7 @@ export const StudentsPage: React.FC = () => {
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title={editing ? 'Edit Student Profile' : 'Enroll New Student'}
-        subtitle="Original photograph aspect ratio is preserved automatically without cropping"
+        subtitle="Enter student personal, class, guardian, and monthly fee details"
         size="lg"
       >
         <form onSubmit={handleSubmit} className="space-y-5">
@@ -915,32 +1003,6 @@ export const StudentsPage: React.FC = () => {
               {formError}
             </div>
           )}
-
-          {/* Photo upload */}
-          <div className="flex flex-col sm:flex-row items-center gap-4 rounded-xl bg-cream-50 p-4 border border-cream-200">
-            <div className="h-24 w-20 rounded-xl border border-cream-300 bg-white flex items-center justify-center overflow-hidden shrink-0">
-              {photoDataUrl ? (
-                <img src={photoDataUrl} alt="Preview" className="h-full w-full object-contain" />
-              ) : (
-                <Camera className="h-6 w-6 text-navy-300" />
-              )}
-            </div>
-            <div className="flex-1 text-center sm:text-left">
-              <p className="text-sm font-bold text-navy-900">Student Photograph</p>
-              <p className="text-xs text-navy-500 mt-0.5">JPG, PNG, or WebP (max 3 MB). Displayed on profile & printable result cards.</p>
-              <div className="mt-2.5 flex flex-wrap justify-center sm:justify-start gap-2">
-                <label className="btn-secondary cursor-pointer py-1.5 text-xs">
-                  <Camera className="h-3.5 w-3.5" /> {photoDataUrl ? 'Replace Photo' : 'Upload Photo'}
-                  <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={handlePhotoUpload} />
-                </label>
-                {photoDataUrl && (
-                  <button type="button" onClick={() => setPhotoDataUrl(null)} className="text-xs font-semibold text-red-600 hover:underline px-2">
-                    Remove
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
@@ -958,25 +1020,36 @@ export const StudentsPage: React.FC = () => {
                 onChange={(e) => {
                   const id = e.target.value;
                   setClassId(id);
+                  setFormError('');
+                  pendingUrlClassRef.current = null;
                   if (!editing) {
                     const cls = activeClasses.find((c) => c.id === id);
                     if (cls) setApplicableFee(String(cls.defaultFee));
                     setRollNumber(
-                      String(
-                        db.students.filter(
-                          (s) => s.classId === id && s.sessionId === currentSession?.id && isActiveRosterStudent(s)
-                        ).length + 1
-                      )
+                      suggestNextFreeRollForClass({
+                        classId: id,
+                        sessionId: currentSession?.id ?? null,
+                        maktabId: effectiveMaktabFilter !== 'all' ? effectiveMaktabFilter : null,
+                        students: db.students,
+                      })
                     );
                   }
                 }}
                 className="input"
                 required
               >
+                <option value="">{t('dir.selectClassPlaceholder')}</option>
                 {activeClasses.map((c) => (
                   <option key={c.id} value={c.id}>{c.name}</option>
                 ))}
               </select>
+              {!editing && selectedFormClass && (
+                <p className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg border border-[#C59B27]/40 bg-[#FAF8F3] px-2.5 py-1 text-[11px] font-semibold text-[#0F1E36]">
+                  {t('dir.enrollingIntoHint')
+                    .replace('{className}', selectedFormClass.name)
+                    .replace('{roll}', nextFreeRollForSelectedClass)}
+                </p>
+              )}
             </div>
             <div>
               <label className="label">Roll Number *</label>
@@ -994,10 +1067,32 @@ export const StudentsPage: React.FC = () => {
               <label className="label">Contact Number (Optional)</label>
               <input value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} className="input ltr-num" placeholder="+91 ..." />
             </div>
-            {!editing && (
+            {!editing ? (
               <div>
                 <label className="label">Applicable Session Fee (INR)</label>
                 <input type="number" min="0" value={applicableFee} onChange={(e) => setApplicableFee(e.target.value)} className="input" />
+              </div>
+            ) : (
+              <div>
+                <label className="label">{t('app.session')}</label>
+                <select
+                  value={editSessionId}
+                  onChange={(e) => setEditSessionId(e.target.value)}
+                  className="input"
+                >
+                  <option value="">{t('app.noSession')}</option>
+                  {db.sessions
+                    .filter(
+                      (sess) =>
+                        sess.status !== 'archived' &&
+                        (!editing.maktabId || !sess.maktabId || sess.maktabId === editing.maktabId)
+                    )
+                    .map((sess) => (
+                      <option key={sess.id} value={sess.id}>
+                        {sess.name}{sess.isCurrent ? ' (Active)' : ''}
+                      </option>
+                    ))}
+                </select>
               </div>
             )}
           </div>

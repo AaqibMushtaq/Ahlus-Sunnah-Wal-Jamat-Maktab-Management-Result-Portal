@@ -10,14 +10,17 @@ import {
   findActiveRollConflict,
   getHistoryEntryExams,
   getLatestStudentTransferEntry,
+  getSessionDeleteGuard,
   getStudentDeleteGuard,
   inferTransferTypeForTargetClass,
   isStudentTaggedTransferred,
+  resolveEffectiveStudentApplicableFee,
   resolveRestoreRollNumber,
   resolveScopedResultRowBadge,
   resolveTransferRollSuggestion,
   suggestNextClassForTransfer,
   suggestNextRollNumber,
+  validateAcademicSessionInput,
 } from './maktabModel';
 import type { ComputedStudentResult, MaktabClass, SavedExamResultRecord, Student } from '@/types/database';
 
@@ -87,10 +90,36 @@ describe('360° Student Profile — Safe Archive / Delete Guard', () => {
   });
 });
 
-describe('360° Student Profile — Dynamic ExamFieldTemplate (incl. Makharij)', () => {
-  it('computes totals accurately using active custom Quran fields', () => {
-    const res = calculateDynamicExamTotals({
+describe('360° Student Profile — Dynamic ExamFieldTemplate (Default & Legacy)', () => {
+  it('computes totals accurately using default 50/30/20 First Assessment + Deeniyat 100 fields AND legacy 4-field snapshots', () => {
+    const defaultRes = calculateDynamicExamTotals({
       quranFields: DEFAULT_QURAN_FIELDS,
+      deeniyaatFields: DEFAULT_DEENIYAAT_FIELDS,
+      attendanceMaxMarks: 100,
+      scoresByFieldId: {
+        'qf-adayegi': 45,
+        'qf-rawanee': 27,
+        'qf-lehja': 18,
+        'df-deeniyaat': 84,
+      },
+      attendanceObtained: 80,
+    });
+
+    expect(defaultRes.errors).toHaveLength(0);
+    expect(defaultRes.quranObtained).toBe(90);
+    expect(defaultRes.quranMax).toBe(100);
+    expect(defaultRes.deeniyaatObtained).toBe(84);
+    expect(defaultRes.grandObtained).toBe(254);
+    expect(defaultRes.grandMax).toBe(300);
+    expect(defaultRes.percentage).toBe(84.67);
+
+    const legacyRes = calculateDynamicExamTotals({
+      quranFields: [
+        { id: 'qf-adayegi', key: 'adayegi', group: 'quran', label: 'Adayegi', maxMarks: 30, order: 1 },
+        { id: 'qf-rawanee', key: 'rawanee', group: 'quran', label: 'Rawanee', maxMarks: 25, order: 2 },
+        { id: 'qf-makharij', key: 'makharij', group: 'quran', label: 'Makharij', maxMarks: 25, order: 3 },
+        { id: 'qf-lehja', key: 'lehja', group: 'quran', label: 'Lehja', maxMarks: 20, order: 4 },
+      ],
       deeniyaatFields: DEFAULT_DEENIYAAT_FIELDS,
       attendanceMaxMarks: 100,
       scoresByFieldId: {
@@ -102,14 +131,9 @@ describe('360° Student Profile — Dynamic ExamFieldTemplate (incl. Makharij)',
       },
       attendanceObtained: 80,
     });
-
-    expect(res.errors).toHaveLength(0);
-    expect(res.quranObtained).toBe(90);
-    expect(res.quranMax).toBe(100);
-    expect(res.deeniyaatObtained).toBe(84);
-    expect(res.grandObtained).toBe(254);
-    expect(res.grandMax).toBe(300);
-    expect(res.percentage).toBe(84.67);
+    expect(legacyRes.errors).toHaveLength(0);
+    expect(legacyRes.quranObtained).toBe(90);
+    expect(legacyRes.grandObtained).toBe(254);
   });
 });
 
@@ -699,5 +723,150 @@ describe('Class Transfer Workflow, Historical Marks Preservation & Linked Delete
     expect(conflictedRestore.resolvedRollNumber).toBe('2');
     expect(conflictedRestore.conflictHolderName).toBe('Amaan Tariq');
     expect(archivedStudent.studentCode).toBe('ASWJ-2026-7777');
+  });
+
+  it('validates multi-Maktab Academic Sessions & delete guards cleanly', () => {
+    const db = createInitialDatabase();
+    const mktA = '550e8400-e29b-41d4-a716-446655440001';
+    const mktB = '550e8400-e29b-41d4-a716-446655440002';
+    const sessA = { ...db.sessions[0], id: 'sess-a', maktabId: mktA, name: '2026-2027', isCurrent: true };
+
+    // 1. Blocks duplicate name within SAME Maktab (case-insensitive)
+    const dupSameMkt = validateAcademicSessionInput({
+      maktabId: mktA,
+      name: ' 2026-2027 ',
+      startDate: '2026-01-01',
+      endDate: '2026-12-31',
+      existingSessions: [sessA],
+      isSupabaseConfigured: true,
+    });
+    expect(dupSameMkt.ok).toBe(false);
+
+    // 2. Allows same name in DIFFERENT Maktab
+    const sameNameOtherMkt = validateAcademicSessionInput({
+      maktabId: mktB,
+      name: '2026-2027',
+      startDate: '2026-01-01',
+      endDate: '2026-12-31',
+      existingSessions: [sessA],
+      isSupabaseConfigured: true,
+    });
+    expect(sameNameOtherMkt.ok).toBe(true);
+
+    // 3. Blocks invalid date order & non-UUID in Live Mode
+    expect(
+      validateAcademicSessionInput({
+        maktabId: mktA,
+        name: '2027',
+        startDate: '2027-06-01',
+        endDate: '2027-01-01',
+        existingSessions: [],
+        isSupabaseConfigured: false,
+      }).ok
+    ).toBe(false);
+    expect(
+      validateAcademicSessionInput({
+        maktabId: 'maktab-slug-not-uuid',
+        name: '2027',
+        startDate: '2027-01-01',
+        endDate: '2027-12-31',
+        existingSessions: [],
+        isSupabaseConfigured: true,
+      }).ok
+    ).toBe(false);
+
+    // 4. Delete guard blocks active session & linked sessions, allows empty inactive session
+    const activeGuard = getSessionDeleteGuard({
+      session: sessA,
+      students: [],
+      attendancePeriods: [],
+      attendanceRecords: [],
+      subjects: [],
+      examResults: [],
+      feePayments: [],
+      feeWaivers: [],
+    });
+    expect(activeGuard.canDelete).toBe(false);
+    expect(activeGuard.reason).toContain('Active session');
+
+    const linkedGuard = getSessionDeleteGuard({
+      session: { ...sessA, isCurrent: false },
+      students: [{ ...db.students[0], id: 'st-1', sessionId: 'sess-a' } as Student],
+      attendancePeriods: [],
+      attendanceRecords: [],
+      subjects: [],
+      examResults: [],
+      feePayments: [],
+      feeWaivers: [],
+    });
+    expect(linkedGuard.canDelete).toBe(false);
+    expect(linkedGuard.reason).toContain('1 student');
+
+    const emptyGuard = getSessionDeleteGuard({
+      session: { ...sessA, isCurrent: false },
+      students: [],
+      attendancePeriods: [],
+      attendanceRecords: [],
+      subjects: [],
+      examResults: [],
+      feePayments: [],
+      feeWaivers: [],
+    });
+    expect(emptyGuard.canDelete).toBe(true);
+  });
+
+  it('resolves canonical applicable fee for monthly overrides, ranges, and auto mode', () => {
+    expect(
+      resolveEffectiveStudentApplicableFee({
+        feePaymentMode: 'monthly',
+        monthlyFeeAmount: 500,
+        existingApplicableFee: 200,
+        classDefaultFee: 200,
+      })
+    ).toBe(500);
+
+    expect(
+      resolveEffectiveStudentApplicableFee({
+        feePaymentMode: 'monthly',
+        monthlyFeeAmount: 200,
+        feePendingFromDate: '2024-03-01',
+        feePendingTillDate: '2026-12-24',
+        existingApplicableFee: 200,
+      })
+    ).toBe(6800);
+
+    expect(
+      resolveEffectiveStudentApplicableFee({
+        feePaymentMode: 'auto',
+        monthlyFeeAmount: 500,
+        feePendingFromDate: '2024-03-01',
+        feePendingTillDate: '2026-12-24',
+        existingApplicableFee: 200,
+      })
+    ).toBe(500);
+  });
+
+  it('removes all student avatars/photo UI controls from UI pages while keeping admin header initials', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const read = (rel: string) => fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+
+    for (const file of [
+      'src/pages/StudentsPage.tsx',
+      'src/pages/StudentProfilePage.tsx',
+      'src/pages/StudentResultPage.tsx',
+      'src/lib/pdfExport.ts',
+    ]) {
+      const code = read(file);
+      expect(code).not.toContain('getStudentInitials');
+      expect(code).not.toContain('photoDataUrl');
+      expect(code).not.toContain('<Camera');
+    }
+
+    const settingsCode = read('src/pages/SettingsPage.tsx');
+    expect(settingsCode).not.toContain('Auto 4 Months');
+
+    const appLayoutCode = read('src/components/layout/AppLayout.tsx');
+    expect(appLayoutCode).toContain('presentation.accountInitials');
   });
 });

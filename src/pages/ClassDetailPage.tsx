@@ -2,15 +2,32 @@ import React, { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, BookOpen, Printer, Save, Users, Award } from 'lucide-react';
 import { usePortal } from '@/context/PortalContext';
+import { useLanguage } from '@/context/LanguageContext';
 import { BatchExamMarksModal } from '@/components/exams/BatchExamMarksModal';
 import { Badge, FeeStatusBadge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/StatCard';
+import { resolveEffectiveExamTemplate } from '@/lib/maktabModel';
 import { UMBRELLA_NAME } from '@/lib/seedData';
-import { formatNumber, ordinalSuffix } from '@/lib/utils';
+import { formatCompactMark, formatNumber, ordinalSuffix } from '@/lib/utils';
 
 export const ClassDetailPage: React.FC = () => {
   const { classId } = useParams<{ classId: string }>();
   const { db, currentSession, getClassResults, notify } = usePortal();
+  const { tTerm } = useLanguage();
+
+  const activeTemplate = useMemo(
+    () => resolveEffectiveExamTemplate(db.examFieldTemplate),
+    [db.examFieldTemplate]
+  );
+  const quranMaxTotal = Math.round(
+    activeTemplate.quranFields.reduce((s, f) => s + (Number(f.maxMarks) || 0), 0) * 100
+  ) / 100;
+  const deeniyaatMaxTotal = Math.round(
+    activeTemplate.deeniyaatFields.reduce((s, f) => s + (Number(f.maxMarks) || 0), 0) * 100
+  ) / 100;
+  const overallMaxTotal = Math.round(
+    (quranMaxTotal + deeniyaatMaxTotal + (Number(activeTemplate.attendanceMaxMarks) || 0)) * 100
+  ) / 100;
 
   const [tab, setTab] = useState<'syllabus' | 'students' | 'results'>('syllabus');
   const [scope, setScope] = useState<'monthly' | 'yearly'>('monthly');
@@ -44,7 +61,7 @@ export const ClassDetailPage: React.FC = () => {
       `aswj_syllabus_${maktabClass.id}_${currentSession?.id}_${scope}_${key}`,
       JSON.stringify({ quranSyllabus, deeniyaatSyllabus, notes, updatedAt: new Date().toISOString() })
     );
-    notify('success', 'Class syllabus saved', `${maktabClass.name} — ${scope === 'yearly' ? 'Yearly Target' : monthKey}`);
+    notify('success', 'Class syllabus saved', `${maktabClass.name} — ${scope === 'yearly' ? 'Annual / Yearly Target' : monthKey}`);
   };
 
   return (
@@ -81,7 +98,7 @@ export const ClassDetailPage: React.FC = () => {
         {[
           { id: 'syllabus', label: 'Class Syllabus', icon: BookOpen },
           { id: 'students', label: `Students (${classResults.length})`, icon: Users },
-          { id: 'results', label: 'Class Results (/300)', icon: Award },
+          { id: 'results', label: `Class Results (/${formatCompactMark(overallMaxTotal)})`, icon: Award },
         ].map((t) => {
           const Icon = t.icon;
           return (
@@ -101,9 +118,9 @@ export const ClassDetailPage: React.FC = () => {
       {tab === 'syllabus' && (
         <form onSubmit={handleSaveSyllabus} className="card p-6 space-y-5 max-w-3xl">
           <div className="flex flex-wrap items-center gap-3">
-            <select value={scope} onChange={(e) => setScope(e.target.value as 'monthly' | 'yearly')} className="input w-44">
+            <select value={scope} onChange={(e) => setScope(e.target.value as 'monthly' | 'yearly')} className="input w-48">
               <option value="monthly">Monthly Target</option>
-              <option value="yearly">Yearly Target</option>
+              <option value="yearly">Annual / Yearly Target</option>
             </select>
             {scope === 'monthly' && (
               <input type="month" value={monthKey} onChange={(e) => setMonthKey(e.target.value)} className="input w-48" />
@@ -152,7 +169,7 @@ export const ClassDetailPage: React.FC = () => {
                     <th className="px-4 py-3">Student</th>
                     <th className="px-4 py-3">Father's Name</th>
                     <th className="px-4 py-3 text-center">Fee Status</th>
-                    <th className="px-4 py-3 text-right">Profile</th>
+                    <th className="px-4 py-3 text-end">Profile</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-cream-200">
@@ -162,7 +179,7 @@ export const ClassDetailPage: React.FC = () => {
                       <td className="px-4 py-3 font-bold text-navy-900">{r.student.fullName}</td>
                       <td className="px-4 py-3 text-navy-600">{r.student.fatherName}</td>
                       <td className="px-4 py-3 text-center"><FeeStatusBadge status={r.fee.status} /></td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-4 py-3 text-end">
                         <Link to={`/students/${r.student.id}`} className="text-xs font-bold text-navy-700 hover:text-gold-600">
                           Open Profile →
                         </Link>
@@ -179,7 +196,20 @@ export const ClassDetailPage: React.FC = () => {
       {tab === 'results' && (
         <div className="card overflow-hidden">
           <div className="px-5 py-3.5 bg-cream-50 border-b border-cream-200 text-xs text-navy-600">
-            Standardized 300-Mark Model: <strong>Quran &amp; Qaida (100 = Adayegi 50 + Rawanee 30 + Lehja 20)</strong> + <strong>Deeniyaat (100)</strong> + <strong>Attendance (100)</strong>.
+            Standardized {formatCompactMark(overallMaxTotal)}-Mark Model:{' '}
+            <strong>
+              {tTerm(activeTemplate.firstAssessmentLabel)} ({formatCompactMark(quranMaxTotal)} ={' '}
+              {activeTemplate.quranFields.map((f) => `${tTerm(f.label)} ${formatCompactMark(f.maxMarks)}`).join(' + ')})
+            </strong>{' '}
+            +{' '}
+            <strong>
+              {tTerm(activeTemplate.secondAssessmentLabel)} ({formatCompactMark(deeniyaatMaxTotal)}
+              {activeTemplate.deeniyaatFields.length > 1 || activeTemplate.deeniyaatFields[0]?.label !== activeTemplate.secondAssessmentLabel
+                ? ` = ${activeTemplate.deeniyaatFields.map((f) => `${tTerm(f.label)} ${formatCompactMark(f.maxMarks)}`).join(' + ')}`
+                : ''}
+              )
+            </strong>{' '}
+            + <strong>{tTerm(activeTemplate.attendanceLabel)} ({formatCompactMark(activeTemplate.attendanceMaxMarks)})</strong>.
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -188,8 +218,10 @@ export const ClassDetailPage: React.FC = () => {
                   <th className="px-4 py-3">Roll</th>
                   <th className="px-4 py-3">Student</th>
                   <th className="px-3 py-3 text-center">Exam</th>
-                  <th className="px-3 py-3 text-center">Attendance /100</th>
-                  <th className="px-3 py-3 text-center">Total /300</th>
+                  <th className="px-3 py-3 text-center">
+                    {tTerm(activeTemplate.attendanceLabel)} /{formatCompactMark(activeTemplate.attendanceMaxMarks)}
+                  </th>
+                  <th className="px-3 py-3 text-center">Total /{formatCompactMark(overallMaxTotal)}</th>
                   <th className="px-3 py-3 text-center">Fee</th>
                   <th className="px-4 py-3 text-center">Rank</th>
                 </tr>

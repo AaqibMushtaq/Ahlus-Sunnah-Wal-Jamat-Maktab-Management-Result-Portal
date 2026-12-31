@@ -243,6 +243,7 @@ describe('Redesigned A4 Official Academic Result Card', () => {
     // Explicit single-screen 100vh desktop scaled wrapper + balanced A4 card without stretch void
     expect(html).toContain('lg:h-[calc(100vh-var(--topbar-h,6.5rem))]');
     expect(html).toContain('lg:overflow-hidden');
+    expect(html).toContain('print:p-[8mm]');
     expect(html).toContain('data-testid="a4-scale-wrapper"');
     expect(html).toContain('data-a4-transform-layer="true"');
     expect(html).toContain('print-reset-transform');

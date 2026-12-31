@@ -350,7 +350,7 @@ export const StudentResultPage: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col gap-2 lg:gap-2.5 lg:h-[calc(100vh-var(--topbar-h,6.5rem))] lg:overflow-hidden max-w-[820px] mx-auto w-full bg-[#FAF8F3] print:h-auto print:overflow-visible print:bg-white print:max-w-none print:gap-0 overflow-x-hidden">
+    <div className="flex flex-col gap-2 lg:gap-2.5 lg:h-[calc(100vh-var(--topbar-h,6.5rem))] lg:overflow-hidden max-w-[820px] mx-auto w-full bg-[#FAF8F3] print:p-[8mm] print:h-auto print:overflow-visible print:bg-white print:max-w-none print:gap-0 overflow-x-hidden">
       {/* Slim Web Action Bar (Hidden in Print) */}
       <div className="flex flex-wrap items-center justify-between gap-2 shrink-0 no-print">
         <Link

@@ -154,13 +154,121 @@ const STRIP_LAYOUT_CLASSES = [
   'mt-auto',
 ];
 
+export function normalizeClonedA4Node(
+  clonedEl: HTMLElement,
+  docRef?: Document | null
+): void {
+  const targetDoc =
+    docRef ??
+    (typeof clonedEl.ownerDocument !== 'undefined' ? clonedEl.ownerDocument : undefined) ??
+    (typeof document !== 'undefined' ? document : undefined);
+
+  STRIP_LAYOUT_CLASSES.forEach((cls) => clonedEl.classList?.remove(cls));
+  clonedEl.classList?.remove('justify-between');
+  clonedEl.classList?.add('pdf-capture-a4');
+
+  const docDir = targetDoc?.documentElement?.getAttribute?.('dir');
+  if (docDir && clonedEl.setAttribute) {
+    clonedEl.setAttribute('dir', docDir);
+  }
+
+  if (clonedEl.style) {
+    clonedEl.style.boxSizing = 'border-box';
+    clonedEl.style.width = `${A4_WIDTH_PX}px`;
+    clonedEl.style.maxWidth = `${A4_WIDTH_PX}px`;
+    clonedEl.style.minWidth = `${A4_WIDTH_PX}px`;
+    clonedEl.style.minHeight = '0';
+    clonedEl.style.height = 'auto';
+    clonedEl.style.maxHeight = 'none';
+    clonedEl.style.overflow = 'visible';
+    clonedEl.style.transform = 'none';
+    clonedEl.style.lineHeight = '1.35';
+    clonedEl.style.wordBreak = 'normal';
+    clonedEl.style.hyphens = 'none';
+    clonedEl.style.margin = '0';
+    clonedEl.style.boxShadow = 'none';
+  }
+
+  clonedEl.querySelectorAll?.('*')?.forEach((node) => {
+    STRIP_LAYOUT_CLASSES.forEach((cls) => node.classList?.remove(cls));
+    if (node.classList?.contains('flex-col')) {
+      node.classList.remove('justify-between');
+    }
+
+    if (
+      (typeof HTMLElement !== 'undefined' && node instanceof HTMLElement) ||
+      (node && typeof node === 'object' && 'style' in node)
+    ) {
+      const htmlNode = node as HTMLElement;
+      htmlNode.style.boxSizing = 'border-box';
+
+      if (
+        htmlNode.classList?.contains('no-print') ||
+        htmlNode.classList?.contains('a4-mobile-only') ||
+        htmlNode.dataset?.pdfExclude === 'true'
+      ) {
+        htmlNode.style.display = 'none';
+        return;
+      }
+
+      if (htmlNode.classList?.contains('a4-desktop-table')) {
+        htmlNode.style.display = 'block';
+        htmlNode.style.overflow = 'visible';
+      }
+      if (htmlNode.classList?.contains('a4-grid-2')) {
+        htmlNode.style.display = 'grid';
+        htmlNode.style.gridTemplateColumns = 'repeat(2, minmax(0, 1fr))';
+      }
+      if (htmlNode.classList?.contains('a4-grid-4')) {
+        htmlNode.style.display = 'grid';
+        htmlNode.style.gridTemplateColumns = 'repeat(4, minmax(0, 1fr))';
+      }
+      if (htmlNode.classList?.contains('a4-grid-row2')) {
+        htmlNode.style.display = 'grid';
+        htmlNode.style.gridTemplateColumns = '1.6fr 0.55fr 1.2fr 0.95fr';
+      }
+      if (htmlNode.classList?.contains('a4-pill')) {
+        htmlNode.style.display = 'inline-block';
+        htmlNode.style.verticalAlign = 'middle';
+        htmlNode.style.lineHeight = '1.2';
+        htmlNode.style.padding = '3px 10px';
+        htmlNode.style.textAlign = 'center';
+      }
+      if (htmlNode.dataset?.a4Num === 'true' || htmlNode.getAttribute?.('dir') === 'ltr') {
+        htmlNode.style.letterSpacing = 'normal';
+        htmlNode.style.direction = 'ltr';
+      }
+      const tag = (htmlNode as { tagName?: string }).tagName?.toUpperCase();
+      if (tag === 'TABLE') {
+        htmlNode.style.tableLayout = 'fixed';
+        htmlNode.style.width = '100%';
+        htmlNode.style.borderCollapse = 'collapse';
+      } else if (tag === 'TD' || tag === 'TH') {
+        htmlNode.style.verticalAlign = 'middle';
+        htmlNode.style.lineHeight = '1.35';
+      }
+    }
+  });
+
+  // Scope normalization CSS directly inside the cloned root (applies inside SVG <foreignObject>)
+  const styleCreator = targetDoc?.createElement ? targetDoc : null;
+  if (styleCreator) {
+    const styleEl = styleCreator.createElement('style');
+    styleEl.setAttribute('data-pdf-normalize', 'true');
+    styleEl.textContent = PDF_NORMALIZE_CSS;
+    if (typeof clonedEl.insertBefore === 'function') {
+      clonedEl.insertBefore(styleEl, clonedEl.firstChild ?? null);
+    } else if (typeof clonedEl.appendChild === 'function') {
+      clonedEl.appendChild(styleEl);
+    }
+  }
+}
+
 /**
- * Normalizes a cloned DOM tree inside an isolated 794px offscreen A4 container for
- * pixel-accurate html2canvas capture: strips transforms, viewport locks, overflow clips,
- * and stretch helpers; enforces table-fixed geometry, tabular numerals, and pill CSS.
+ * Normalizes a cloned DOM tree inside an isolated 794px offscreen A4 container: strips transforms,
+ * viewport locks, overflow clips, and stretch helpers; enforces table-fixed geometry and pill CSS.
  */
 export function normalizeClonedA4Document(clonedDoc: Document | null | undefined, clonedEl: HTMLElement): void {
-  // 1. Mount clonedEl inside a pristine 794px offscreen container on clonedDoc.body so sidebar/viewport layout never leaks
   if (
     clonedDoc &&
     typeof clonedDoc.createElement === 'function' &&
@@ -182,7 +290,6 @@ export function normalizeClonedA4Document(clonedDoc: Document | null | undefined
       if (docDir) offscreenHost.setAttribute('dir', docDir);
     }
 
-    // Hide sibling app shell elements inside cloned body before appending clean A4 host
     Array.from(clonedDoc.body.children || []).forEach((sibling) => {
       if (
         (typeof HTMLElement !== 'undefined' && sibling instanceof HTMLElement) ||
@@ -199,7 +306,6 @@ export function normalizeClonedA4Document(clonedDoc: Document | null | undefined
     clonedDoc.body.style.overflow = 'visible';
     clonedDoc.body.appendChild(offscreenHost);
   } else {
-    // Fallback walk for mocked/lightweight test DOM objects without full body
     let ancestor = clonedEl.parentElement;
     while (ancestor) {
       STRIP_LAYOUT_CLASSES.forEach((cls) => ancestor?.classList?.remove(cls));
@@ -233,55 +339,17 @@ export function normalizeClonedA4Document(clonedDoc: Document | null | undefined
       });
   }
 
-  // 2. Normalize the A4 card root and descendants
-  STRIP_LAYOUT_CLASSES.forEach((cls) => clonedEl.classList?.remove(cls));
-  clonedEl.classList?.remove('justify-between');
-  clonedEl.classList?.add('pdf-capture-a4');
+  normalizeClonedA4Node(clonedEl, clonedDoc);
 
-  if (clonedEl.style) {
-    clonedEl.style.boxSizing = 'border-box';
-    clonedEl.style.width = `${A4_WIDTH_PX}px`;
-    clonedEl.style.maxWidth = `${A4_WIDTH_PX}px`;
-    clonedEl.style.minWidth = `${A4_WIDTH_PX}px`;
-    clonedEl.style.minHeight = '0';
-    clonedEl.style.height = 'auto';
-    clonedEl.style.maxHeight = 'none';
-    clonedEl.style.overflow = 'visible';
-    clonedEl.style.transform = 'none';
-    clonedEl.style.lineHeight = '1.35';
-    clonedEl.style.wordBreak = 'normal';
-    clonedEl.style.hyphens = 'none';
-    clonedEl.style.margin = '0';
-    clonedEl.style.boxShadow = 'none';
-  }
-
-  clonedEl.querySelectorAll?.('*')?.forEach((node) => {
-    STRIP_LAYOUT_CLASSES.forEach((cls) => node.classList?.remove(cls));
-    if (node.classList?.contains('flex-col')) {
-      node.classList.remove('justify-between');
-    }
-    if (
-      (typeof HTMLElement !== 'undefined' && node instanceof HTMLElement) ||
-      (node && typeof node === 'object' && 'style' in node)
-    ) {
-      const htmlNode = node as HTMLElement;
-      htmlNode.style.boxSizing = 'border-box';
-      if (htmlNode.dataset?.a4Num === 'true' || htmlNode.getAttribute?.('dir') === 'ltr') {
-        htmlNode.style.letterSpacing = 'normal';
-      }
-    }
-  });
-
-  // 3. Inject normalization stylesheet into cloned document head for html2canvas baseline consistency
   if (clonedDoc && typeof clonedDoc.createElement === 'function' && clonedDoc.head?.appendChild) {
-    const styleEl = clonedDoc.createElement('style');
-    styleEl.setAttribute('data-pdf-normalize', 'true');
-    styleEl.textContent = PDF_NORMALIZE_CSS;
-    clonedDoc.head.appendChild(styleEl);
+    const headStyle = clonedDoc.createElement('style');
+    headStyle.setAttribute('data-pdf-normalize', 'true');
+    headStyle.textContent = PDF_NORMALIZE_CSS;
+    clonedDoc.head.appendChild(headStyle);
   }
 }
 
-/** Captures the rendered A4 Result Card DOM element identically into a single A4 portrait PDF. */
+/** Captures the rendered A4 Result Card DOM element pixel-faithfully via modern-screenshot into a single A4 portrait PDF. */
 export async function captureA4ElementToPdf(
   element: HTMLElement,
   filename: string,
@@ -295,49 +363,100 @@ export async function captureA4ElementToPdf(
     await document.fonts.ready;
   }
 
-  const { default: html2canvas } = await import('html2canvas');
+  const { domToCanvas } = await import('modern-screenshot');
   const captureScale = Math.max(2, options?.scale ?? 2);
 
-  const canvas = await html2canvas(element, {
-    scale: captureScale,
-    useCORS: true,
-    allowTaint: false,
-    backgroundColor: '#FFFFFF',
-    logging: false,
-    windowWidth: 1024,
-    windowHeight: Math.max(element.scrollHeight || 0, element.offsetHeight || 0, 800),
-    scrollX: 0,
-    scrollY: 0,
-    ignoreElements: (node) => {
-      if (typeof HTMLElement !== 'undefined' && node instanceof HTMLElement) {
-        return (
-          node.classList.contains('no-print') ||
-          node.classList.contains('a4-mobile-only') ||
-          node.dataset.pdfExclude === 'true'
-        );
-      }
+  // If element is narrower than desktop A4 width (e.g. mobile capture), measure in a temporary 794px offscreen host
+  let offscreenHost: HTMLDivElement | null = null;
+  let captureTarget: HTMLElement = element;
+
+  try {
+    if (
+      typeof element.cloneNode === 'function' &&
+      typeof element.offsetWidth === 'number' &&
+      element.offsetWidth > 0 &&
+      element.offsetWidth < 720 &&
+      document.body &&
+      typeof document.createElement === 'function'
+    ) {
+      offscreenHost = document.createElement('div');
+      offscreenHost.setAttribute('data-a4-offscreen-host', 'true');
+      offscreenHost.style.position = 'fixed';
+      offscreenHost.style.left = '-99999px';
+      offscreenHost.style.top = '0';
+      offscreenHost.style.width = `${A4_WIDTH_PX}px`;
+      offscreenHost.style.backgroundColor = '#FFFFFF';
+      offscreenHost.style.pointerEvents = 'none';
+      const docDir = document.documentElement?.getAttribute?.('dir');
+      if (docDir) offscreenHost.setAttribute('dir', docDir);
+
+      const staged = element.cloneNode(true) as HTMLElement;
+      normalizeClonedA4Node(staged, document);
+      offscreenHost.appendChild(staged);
+      document.body.appendChild(offscreenHost);
+      captureTarget = staged;
+    }
+
+    const naturalHeight = Math.max(
+      captureTarget.scrollHeight || 0,
+      captureTarget.offsetHeight || 0,
+      700
+    );
+
+    const canvas = await domToCanvas(captureTarget, {
+      width: A4_WIDTH_PX,
+      height: naturalHeight,
+      scale: captureScale,
+      backgroundColor: '#FFFFFF',
+      features: {
+        restoreScrollPosition: false,
+      },
+      fetch: {
+        requestInit: {
+          mode: 'cors',
+          cache: 'force-cache',
+        },
+      },
+      font: {
+        preferredFormat: 'woff2',
+      },
+      filter: (node) => {
+        if (typeof HTMLElement !== 'undefined' && node instanceof HTMLElement) {
+          return !(
+            node.classList.contains('no-print') ||
+            node.classList.contains('a4-mobile-only') ||
+            node.dataset.pdfExclude === 'true'
+          );
+        }
+        return true;
+      },
+      onCloneNode: (cloned) => {
+        if (cloned && typeof cloned === 'object' && 'style' in cloned) {
+          normalizeClonedA4Node(cloned as HTMLElement, document);
+        }
+      },
+    });
+
+    if (!canvas || canvas.width <= 0 || canvas.height <= 0) {
       return false;
-    },
-    onclone: (clonedDoc, clonedEl) => {
-      normalizeClonedA4Document(clonedDoc, clonedEl);
-    },
-  });
+    }
 
-  if (!canvas || canvas.width <= 0 || canvas.height <= 0) {
-    return false;
+    const imgData = canvas.toDataURL('image/png', 1.0);
+    const fit = computeA4FitDimensions(canvas.width, canvas.height, 8);
+    const doc = new jsPDF({
+      orientation: 'portrait',
+      unit: 'mm',
+      format: 'a4',
+      compress: true,
+    });
+    doc.addImage(imgData, 'PNG', fit.x, fit.y, fit.width, fit.height, undefined, 'FAST');
+    doc.save(filename);
+    return true;
+  } finally {
+    if (offscreenHost?.parentNode) {
+      offscreenHost.parentNode.removeChild(offscreenHost);
+    }
   }
-
-  const imgData = canvas.toDataURL('image/png', 1.0);
-  const fit = computeA4FitDimensions(canvas.width, canvas.height, 8);
-  const doc = new jsPDF({
-    orientation: 'portrait',
-    unit: 'mm',
-    format: 'a4',
-    compress: true,
-  });
-  doc.addImage(imgData, 'PNG', fit.x, fit.y, fit.width, fit.height, undefined, 'FAST');
-  doc.save(filename);
-  return true;
 }
 
 /**

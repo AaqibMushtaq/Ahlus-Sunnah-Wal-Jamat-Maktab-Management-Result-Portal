@@ -61,9 +61,9 @@ vi.mock('jspdf-autotable', () => ({
   default: (...args: unknown[]) => autoTableSpy(...args),
 }));
 
-const html2canvasSpy = vi.fn();
-vi.mock('html2canvas', () => ({
-  default: (...args: unknown[]) => html2canvasSpy(...args),
+const domToCanvasSpy = vi.fn();
+vi.mock('modern-screenshot', () => ({
+  domToCanvas: (...args: unknown[]) => domToCanvasSpy(...args),
 }));
 
 import {
@@ -200,16 +200,48 @@ describe('A4 Result Card PDF export', () => {
     expect(A4_HEIGHT_MM - padded.height - padded.y).toBeCloseTo(padded.y, 2);
   });
 
-  it('captures #official-result-card-a4 DOM unscaled at scale 2 onto a single A4 page with balanced margins instead of legacy autoTable', async () => {
+  it('captures #official-result-card-a4 DOM via modern-screenshot domToCanvas at 794px scale 2 onto a single A4 page', async () => {
     const { db, session, result } = buildFixture();
     const addedClasses: string[] = [];
     const removedClasses: string[] = [];
     const clonedStyle: Record<string, string> = { transform: 'scale(0.8)' };
-    const wrapperStyle: Record<string, string> = { transform: 'scale(0.75)' };
-    const appendedStyles: Array<{ attrs: Record<string, string>; textContent: string | null }> = [];
+    const pillNode = {
+      classList: {
+        contains: (c: string) => c === 'a4-pill',
+        remove: () => {},
+      },
+      dataset: {} as Record<string, string>,
+      style: {} as Record<string, string>,
+      getAttribute: () => null,
+    };
+    const tableNode = {
+      tagName: 'TABLE',
+      classList: { contains: () => false, remove: () => {} },
+      dataset: {} as Record<string, string>,
+      style: {} as Record<string, string>,
+      getAttribute: () => null,
+    };
+    const numericCell = {
+      tagName: 'TD',
+      classList: { contains: () => false, remove: () => {} },
+      dataset: { a4Num: 'true' },
+      style: {} as Record<string, string>,
+      getAttribute: (k: string) => (k === 'dir' ? 'ltr' : null),
+    };
+    const noPrintChild = {
+      classList: {
+        contains: (c: string) => c === 'no-print',
+        remove: () => {},
+      },
+      dataset: {} as Record<string, string>,
+      style: {} as Record<string, string>,
+      getAttribute: () => null,
+    };
+    const insertedNodes: Array<{ attrs: Record<string, string>; textContent: string | null }> = [];
     const mockCardElement = {
       id: 'official-result-card-a4',
       scrollHeight: 900,
+      offsetWidth: A4_WIDTH_PX,
     } as unknown as HTMLElement;
 
     Object.defineProperty(globalThis, 'window', {
@@ -220,60 +252,67 @@ describe('A4 Result Card PDF export', () => {
       configurable: true,
       value: {
         fonts: { ready: Promise.resolve() },
+        documentElement: { getAttribute: () => 'ltr' },
         getElementById: (id: string) => (id === 'official-result-card-a4' ? mockCardElement : null),
+        createElement: () => {
+          const node = {
+            attrs: {} as Record<string, string>,
+            textContent: '' as string | null,
+            setAttribute: (k: string, v: string) => {
+              node.attrs[k] = v;
+            },
+          };
+          return node;
+        },
       },
     });
 
-    html2canvasSpy.mockImplementation(async (_el: unknown, opts: {
-      onclone?: (doc: unknown, node: unknown) => void;
-    }) => {
-      opts.onclone?.(
-        {
-          querySelectorAll: () => [{ style: wrapperStyle, classList: { remove: () => {} } }],
-          createElement: () => {
-            const node = {
-              attrs: {} as Record<string, string>,
-              textContent: '' as string | null,
-              setAttribute: (k: string, v: string) => {
-                node.attrs[k] = v;
-              },
-            };
-            return node;
-          },
-          head: {
-            appendChild: (node: { attrs: Record<string, string>; textContent: string | null }) =>
-              appendedStyles.push(node),
-          },
-        },
-        {
+    domToCanvasSpy.mockImplementation(
+      async (
+        _el: unknown,
+        opts: {
+          onCloneNode?: (node: unknown) => void;
+        }
+      ) => {
+        opts.onCloneNode?.({
           classList: {
             add: (cls: string) => addedClasses.push(cls),
             remove: (cls: string) => removedClasses.push(cls),
           },
           style: clonedStyle,
-        }
-      );
-      return {
-        width: A4_WIDTH_PX * 2,
-        height: 900 * 2,
-        toDataURL: () => 'data:image/png;base64,MOCK_A4_CARD',
-      };
-    });
+          setAttribute: () => {},
+          firstChild: null,
+          insertBefore: (node: { attrs: Record<string, string>; textContent: string | null }) => {
+            insertedNodes.push(node);
+          },
+          querySelectorAll: () => [pillNode, tableNode, numericCell, noPrintChild],
+        });
+        return {
+          width: A4_WIDTH_PX * 2,
+          height: 900 * 2,
+          toDataURL: () => 'data:image/png;base64,MOCK_A4_CARD',
+        };
+      }
+    );
 
     await downloadStudentResultPdf(result, session, db.settings, db.examFieldTemplate);
 
-    expect(html2canvasSpy).toHaveBeenCalledTimes(1);
-    const [capturedNode, captureOpts] = html2canvasSpy.mock.calls[0];
+    expect(domToCanvasSpy).toHaveBeenCalledTimes(1);
+    const [capturedNode, captureOpts] = domToCanvasSpy.mock.calls[0];
     expect(capturedNode).toBe(mockCardElement);
+    expect(captureOpts.width).toBe(A4_WIDTH_PX);
+    expect(captureOpts.height).toBe(900);
     expect(captureOpts.scale).toBe(2);
-    expect(captureOpts.useCORS).toBe(true);
     expect(captureOpts.backgroundColor).toBe('#FFFFFF');
-    expect(captureOpts.windowWidth).toBe(1024);
+    expect(captureOpts.features).toEqual({ restoreScrollPosition: false });
+    expect(captureOpts.fetch).toEqual({ requestInit: { mode: 'cors', cache: 'force-cache' } });
+    expect(captureOpts.font).toEqual({ preferredFormat: 'woff2' });
+    expect(typeof captureOpts.filter).toBe('function');
+
     expect(addedClasses).toContain('pdf-capture-a4');
     expect(removedClasses).toContain('overflow-hidden');
     expect(removedClasses).toContain('min-h-[297mm]');
     expect(removedClasses).toContain('mt-auto');
-    expect(wrapperStyle.transform).toBe('none');
     expect(clonedStyle.transform).toBe('none');
     expect(clonedStyle.overflow).toBe('visible');
     expect(clonedStyle.boxSizing).toBe('border-box');
@@ -281,9 +320,19 @@ describe('A4 Result Card PDF export', () => {
     expect(clonedStyle.width).toBe(`${A4_WIDTH_PX}px`);
     expect(clonedStyle.minHeight).toBe('0');
     expect(clonedStyle.height).toBe('auto');
-    expect(appendedStyles).toHaveLength(1);
-    expect(appendedStyles[0].attrs['data-pdf-normalize']).toBe('true');
-    expect(appendedStyles[0].textContent).toBe(PDF_NORMALIZE_CSS);
+
+    expect(pillNode.style.display).toBe('inline-block');
+    expect(pillNode.style.verticalAlign).toBe('middle');
+    expect(pillNode.style.lineHeight).toBe('1.2');
+    expect(pillNode.style.padding).toBe('3px 10px');
+    expect(tableNode.style.tableLayout).toBe('fixed');
+    expect(numericCell.style.letterSpacing).toBe('normal');
+    expect(numericCell.style.direction).toBe('ltr');
+    expect(noPrintChild.style.display).toBe('none');
+
+    expect(insertedNodes).toHaveLength(1);
+    expect(insertedNodes[0].attrs['data-pdf-normalize']).toBe('true');
+    expect(insertedNodes[0].textContent).toBe(PDF_NORMALIZE_CSS);
     expect(PDF_NORMALIZE_CSS).toContain('.pdf-capture-a4 .a4-pill');
     expect(PDF_NORMALIZE_CSS).toContain('display: inline-block !important');
     expect(PDF_NORMALIZE_CSS).toContain('line-height: 1.2 !important');
@@ -309,6 +358,93 @@ describe('A4 Result Card PDF export', () => {
     expect(addImageSpy.mock.calls[0][5]).toBeLessThan(281);
     expect(saveSpy).toHaveBeenCalledWith('1_Ikhlas_Riyaz_Result.pdf');
     expect(autoTableSpy).not.toHaveBeenCalled();
+  });
+
+  it('stages narrow mobile cards into a temporary 794px offscreen host before domToCanvas and cleans it up afterwards', async () => {
+    const { db, session, result } = buildFixture();
+    const removedNodes: unknown[] = [];
+    const bodyChildren: unknown[] = [];
+
+    const stagedClone = {
+      id: 'official-result-card-a4',
+      scrollHeight: 940,
+      offsetWidth: A4_WIDTH_PX,
+      classList: { add: () => {}, remove: () => {} },
+      style: {} as Record<string, string>,
+      setAttribute: () => {},
+      querySelectorAll: () => [],
+    };
+    const mobileCardElement = {
+      id: 'official-result-card-a4',
+      scrollHeight: 1200,
+      offsetWidth: 375,
+      cloneNode: vi.fn(() => stagedClone),
+    } as unknown as HTMLElement;
+
+    const createdHosts: Array<{
+      attrs: Record<string, string>;
+      style: Record<string, string>;
+      children: unknown[];
+      parentNode: { removeChild: (n: unknown) => void } | null;
+      setAttribute: (k: string, v: string) => void;
+      appendChild: (c: unknown) => void;
+    }> = [];
+
+    const mockBody = {
+      appendChild: (el: { parentNode?: unknown }) => {
+        el.parentNode = mockBody;
+        bodyChildren.push(el);
+      },
+      removeChild: (el: unknown) => {
+        removedNodes.push(el);
+      },
+    };
+
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: {} });
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: {
+        fonts: { ready: Promise.resolve() },
+        documentElement: { getAttribute: () => 'ltr' },
+        body: mockBody,
+        getElementById: (id: string) => (id === 'official-result-card-a4' ? mobileCardElement : null),
+        createElement: (tag: string) => {
+          const el = {
+            tag,
+            attrs: {} as Record<string, string>,
+            style: {} as Record<string, string>,
+            children: [] as unknown[],
+            parentNode: null as { removeChild: (n: unknown) => void } | null,
+            textContent: '' as string | null,
+            setAttribute: (k: string, v: string) => {
+              el.attrs[k] = v;
+            },
+            appendChild: (c: unknown) => {
+              el.children.push(c);
+            },
+          };
+          if (tag === 'div') createdHosts.push(el);
+          return el;
+        },
+      },
+    });
+
+    domToCanvasSpy.mockResolvedValue({
+      width: A4_WIDTH_PX * 2,
+      height: 940 * 2,
+      toDataURL: () => 'data:image/png;base64,MOCK_MOBILE_STAGED',
+    });
+
+    await downloadStudentResultPdf(result, session, db.settings, db.examFieldTemplate);
+
+    expect(createdHosts).toHaveLength(1);
+    expect(createdHosts[0].attrs['data-a4-offscreen-host']).toBe('true');
+    expect(createdHosts[0].style.width).toBe(`${A4_WIDTH_PX}px`);
+    expect(createdHosts[0].children).toContain(stagedClone);
+    expect(domToCanvasSpy).toHaveBeenCalledTimes(1);
+    expect(domToCanvasSpy.mock.calls[0][0]).toBe(stagedClone);
+    expect(removedNodes).toContain(createdHosts[0]);
+    expect(saveSpy).toHaveBeenCalledWith('1_Ikhlas_Riyaz_Result.pdf');
   });
 
   it('normalizes ancestor viewport locks, flex-col stretch classes, and preserves horizontal justify-between rows inside onclone', () => {
@@ -445,7 +581,7 @@ describe('A4 Result Card PDF export', () => {
     const { db, session, result } = buildFixture();
     await downloadStudentResultPdf(result, session, db.settings, db.examFieldTemplate);
 
-    expect(html2canvasSpy).not.toHaveBeenCalled();
+    expect(domToCanvasSpy).not.toHaveBeenCalled();
     expect(autoTableSpy).toHaveBeenCalled();
     expect(saveSpy).toHaveBeenCalledWith('1_Ikhlas_Riyaz_Result.pdf');
   });

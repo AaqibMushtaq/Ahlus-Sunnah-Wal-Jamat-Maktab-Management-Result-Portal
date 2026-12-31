@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
@@ -32,7 +32,10 @@ export const StudentResultPage: React.FC = () => {
   const { db, currentSession, activeMaktab, assignedMaktabId, getClassResults } = usePortal();
   const { isRtl, t, tTerm } = useLanguage();
   const cardRef = useRef<HTMLElement | null>(null);
+  const previewStageRef = useRef<HTMLDivElement | null>(null);
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
+  const [previewScale, setPreviewScale] = useState(1);
+  const [scaledBoxSize, setScaledBoxSize] = useState<{ width: number; height: number } | null>(null);
 
   const student = db.students.find((s) => s.id === studentId);
   const requestedExamId = searchParams.get('examId') || '';
@@ -175,6 +178,65 @@ export const StudentResultPage: React.FC = () => {
     requestedExam,
   ]);
 
+  // Proportionally scale the full A4 card preview on desktop (lg:) so all 5 sections fit without clipping
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let cancelled = false;
+
+    const measureAndScale = () => {
+      if (cancelled) return;
+      const stageEl = previewStageRef.current;
+      const cardEl = cardRef.current;
+      if (!stageEl || !cardEl) return;
+
+      if (window.innerWidth < 1024) {
+        setPreviewScale(1);
+        setScaledBoxSize(null);
+        return;
+      }
+
+      const availW = stageEl.clientWidth;
+      const availH = stageEl.clientHeight;
+      const naturalW = cardEl.offsetWidth;
+      const naturalH = cardEl.scrollHeight;
+      if (availW <= 0 || availH <= 0 || naturalW <= 0 || naturalH <= 0) return;
+
+      const rawScale = Math.min(1, availW / naturalW, availH / naturalH);
+      const nextScale = Math.max(0.55, Number(rawScale.toFixed(4)));
+      setPreviewScale(nextScale);
+      if (nextScale < 0.999) {
+        setScaledBoxSize({
+          width: Math.ceil(naturalW * nextScale),
+          height: Math.ceil(naturalH * nextScale),
+        });
+      } else {
+        setScaledBoxSize(null);
+      }
+    };
+
+    measureAndScale();
+    const raf =
+      typeof window.requestAnimationFrame === 'function'
+        ? window.requestAnimationFrame(measureAndScale)
+        : 0;
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      void document.fonts.ready.then(measureAndScale);
+    }
+    const observer =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measureAndScale) : null;
+    if (observer && previewStageRef.current) observer.observe(previewStageRef.current);
+    window.addEventListener?.('resize', measureAndScale);
+
+    return () => {
+      cancelled = true;
+      if (raf && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(raf);
+      }
+      observer?.disconnect();
+      window.removeEventListener?.('resize', measureAndScale);
+    };
+  }, [activeExamId, studentId, isRtl]);
+
   if (!student) {
     return (
       <div className="card p-8 text-center">
@@ -282,7 +344,7 @@ export const StudentResultPage: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col gap-2 lg:gap-2.5 lg:h-[calc(100vh-var(--topbar-h,6.5rem))] lg:overflow-hidden max-w-[210mm] mx-auto w-full bg-[#FAF8F3] print:h-auto print:overflow-visible print:bg-white print:max-w-none print:gap-0 overflow-x-hidden">
+    <div className="flex flex-col gap-2 lg:gap-2.5 lg:h-[calc(100vh-var(--topbar-h,6.5rem))] lg:overflow-hidden max-w-[794px] mx-auto w-full bg-[#FAF8F3] print:h-auto print:overflow-visible print:bg-white print:max-w-none print:gap-0 overflow-x-hidden">
       {/* Slim Web Action Bar (Hidden in Print) */}
       <div className="flex flex-wrap items-center justify-between gap-2 shrink-0 no-print">
         <Link
@@ -342,102 +404,128 @@ export const StudentResultPage: React.FC = () => {
         </div>
       )}
 
-      {/* Single-Screen Desktop (100vh) + Identical A4 Portrait Sheet (Print & PDF) */}
+      {/* Viewport Preview Stage (scales proportionally on lg: so zero sections clip; unscaled on print & PDF capture) */}
+      <div
+        ref={previewStageRef}
+        className="w-full lg:flex-1 lg:min-h-0 flex justify-center items-start lg:overflow-hidden print:block print:overflow-visible"
+      >
+        <div
+          data-a4-scale-wrapper="true"
+          data-testid="a4-scale-wrapper"
+          className="w-full max-w-[794px] print:w-full print:max-w-none print:h-auto print-reset-transform flex justify-center"
+          style={
+            scaledBoxSize
+              ? { width: `${scaledBoxSize.width}px`, height: `${scaledBoxSize.height}px` }
+              : undefined
+          }
+        >
+          <div
+            data-a4-transform-layer="true"
+            className="w-full max-w-[794px] origin-top print-reset-transform"
+            style={
+              previewScale < 0.999
+                ? {
+                    width: '794px',
+                    transform: `scale(${previewScale})`,
+                    transformOrigin: 'top center',
+                  }
+                : undefined
+            }
+          >
+      {/* Printable A4 Official Result Card — Natural Balanced Spacing (No stretch/void gap) */}
       <article
         ref={cardRef}
         id="official-result-card-a4"
         data-testid="a4-result-card"
-        className="result-card-a4 mx-auto w-full max-w-[210mm] lg:flex-1 lg:min-h-0 print:flex-none print:w-[210mm] print:min-h-[297mm] print:max-w-none flex flex-col justify-between rounded-2xl overflow-hidden border border-[#0F1E36]/15 bg-white shadow-card print:rounded-none print:border-0 print:shadow-none"
+        className="result-card-a4 mx-auto w-full max-w-[794px] print:w-full print:max-w-none rounded-2xl border border-[#0F1E36]/15 bg-white shadow-card print:rounded-xl print:border print:border-[#0F1E36]/20 print:shadow-none"
       >
-        {/* 1. Clean Navy Masthead (Zero Pills, Zero Date Chips, Subtle Geometric Lattice) */}
+        {/* 1. Clean Navy Masthead (Zero Pills, Zero Date Chips, Subtle Geometric Lattice, NO overflow-hidden text clipping) */}
         <header
-          className="relative shrink-0 bg-[#0F1E36] text-white px-5 sm:px-7 py-2.5 sm:py-3 print:py-4 border-b-[3px] border-[#C59B27] text-center overflow-hidden"
+          className="relative rounded-t-[15px] bg-[#0F1E36] text-white px-5 sm:px-7 py-3 sm:py-3.5 border-b-[3px] border-[#C59B27] text-center"
           style={{
             backgroundImage:
               'radial-gradient(circle at 20% 25%, rgba(197, 155, 39, 0.08) 0%, transparent 45%), repeating-linear-gradient(45deg, rgba(197, 155, 39, 0.035) 0px, rgba(197, 155, 39, 0.035) 1px, transparent 1px, transparent 18px), repeating-linear-gradient(-45deg, rgba(197, 155, 39, 0.035) 0px, rgba(197, 155, 39, 0.035) 1px, transparent 1px, transparent 18px)',
           }}
         >
           <div className="relative z-10 flex flex-col items-center">
-            <div className="mb-1 inline-flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center rounded-full border border-[#C59B27]/50 bg-[#C59B27]/10 text-[#C59B27]">
+            <div className="mb-1 inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#C59B27]/50 bg-[#C59B27]/10 text-[#C59B27]">
               <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
             </div>
-            <p className="text-[9.5px] sm:text-[10.5px] font-bold uppercase tracking-[0.22em] text-[#C59B27]">
+            <p className="text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.22em] text-[#C59B27] leading-normal">
               {t('app.umbrella')}
             </p>
-            <h1 className="mt-0.5 text-base sm:text-xl print:text-2xl font-extrabold tracking-tight text-white">
+            <h1 className="mt-0.5 text-lg sm:text-xl font-extrabold tracking-tight text-white leading-normal">
               {maktabTitle}
             </h1>
-            <p className="text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.16em] text-cream-200/90">
+            <p className="text-[10.5px] sm:text-xs font-bold uppercase tracking-[0.16em] text-cream-200/90 leading-normal">
               {t('result.officialCardTitle')}
             </p>
-            <p className="mt-0.5 text-[11px] text-cream-200/85">
+            <p className="mt-0.5 text-[11px] text-cream-200/85 leading-normal">
               {t('app.session')}: <strong className="text-white ltr-num">{session.name}</strong>
             </p>
           </div>
         </header>
 
-        <div className="flex-1 min-h-0 flex flex-col justify-between p-3 sm:p-4 lg:p-3.5 xl:p-4 print:p-6 gap-2 xl:gap-3 print:gap-3.5">
-          <div className="space-y-2 xl:space-y-2.5 print:space-y-3">
-          {/* 2. Student Details Grid (No Student ID, No Avatar, Single-Line Fields) */}
+        <div className="p-4 sm:p-5 print:p-5 space-y-3.5">
+          {/* 2. Student Details Grid (No Student ID, No Avatar, Single-Line Class, leading-normal so html2canvas never clips descenders) */}
           <section
             aria-label="Student Details"
             className="rounded-xl border border-cream-300/90 border-s-4 border-s-[#C59B27] bg-[#FAF8F3] divide-y divide-cream-200/90 text-start"
           >
             {/* Row 1: Student Name | Father's Name */}
             <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 a4-grid-2 divide-y sm:divide-y-0 sm:divide-x sm:rtl:divide-x-reverse print:divide-y-0 print:divide-x divide-cream-200/90">
-              <div className="px-3 py-1.5 print:py-2.5">
-                <span className="text-[9.5px] font-bold uppercase tracking-wider text-navy-400 block">
+              <div className="px-3.5 py-2 pb-2.5">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-navy-400 block leading-normal">
                   {t('result.studentName')}
                 </span>
-                <span className="text-sm sm:text-[15px] font-extrabold text-[#0F1E36] block truncate" title={student.fullName}>
+                <span className="text-sm sm:text-[15px] font-extrabold text-[#0F1E36] leading-normal block break-normal">
                   {student.fullName}
                 </span>
               </div>
-              <div className="px-3 py-1.5 print:py-2.5">
-                <span className="text-[9.5px] font-bold uppercase tracking-wider text-navy-400 block">
+              <div className="px-3.5 py-2 pb-2.5">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-navy-400 block leading-normal">
                   {t('result.fatherName')}
                 </span>
-                <span className="text-xs sm:text-sm font-bold text-navy-800 block truncate" title={student.fatherName}>
+                <span className="text-xs sm:text-sm font-bold text-navy-800 leading-normal block break-normal">
                   {student.fatherName}
                 </span>
               </div>
             </div>
 
             {/* Row 2: Class (single-line) | Roll No. | Exam Type | Highlighted Exam Date */}
-            <div className="grid grid-cols-2 sm:grid-cols-[1.55fr_0.6fr_1.15fr_0.95fr] print:grid-cols-[1.55fr_0.6fr_1.15fr_0.95fr] a4-grid-row2 divide-y sm:divide-y-0 sm:divide-x sm:rtl:divide-x-reverse print:divide-y-0 print:divide-x divide-cream-200/90">
-              <div className="px-3 py-1.5 print:py-2.5 min-w-0">
-                <span className="text-[9.5px] font-bold uppercase tracking-wider text-navy-400 block">
+            <div className="grid grid-cols-2 sm:grid-cols-[1.6fr_0.55fr_1.15fr_0.95fr] print:grid-cols-[1.6fr_0.55fr_1.15fr_0.95fr] a4-grid-row2 divide-y sm:divide-y-0 sm:divide-x sm:rtl:divide-x-reverse print:divide-y-0 print:divide-x divide-cream-200/90">
+              <div className="px-3.5 py-2 pb-2.5">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-navy-400 block leading-normal">
                   {t('dir.colClass')}
                 </span>
                 <span
                   data-testid="card-class-value"
-                  className="text-xs sm:text-[13px] font-bold text-[#0F1E36] whitespace-nowrap block truncate"
-                  title={result.className}
+                  className="text-xs sm:text-[13px] font-bold text-[#0F1E36] leading-normal whitespace-nowrap block"
                 >
                   {result.className}
                 </span>
               </div>
-              <div className="px-3 py-1.5 print:py-2.5">
-                <span className="text-[9.5px] font-bold uppercase tracking-wider text-navy-400 block">
+              <div className="px-3.5 py-2 pb-2.5">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-navy-400 block leading-normal">
                   {t('result.rollNo')}
                 </span>
-                <span className="text-xs sm:text-sm font-extrabold text-[#0F1E36] tabular-nums ltr-num whitespace-nowrap">
+                <span className="text-xs sm:text-sm font-extrabold text-[#0F1E36] leading-normal tabular-nums ltr-num whitespace-nowrap block">
                   {plainRollNo}
                 </span>
               </div>
-              <div className="px-3 py-1.5 print:py-2.5">
-                <span className="text-[9.5px] font-bold uppercase tracking-wider text-navy-400 block">
+              <div className="px-3.5 py-2 pb-2.5">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-navy-400 block leading-normal">
                   {t('exam.type')}
                 </span>
-                <span className="inline-flex items-center rounded-md bg-white border border-cream-300 px-1.5 py-0.5 text-[11px] font-extrabold text-[#0F1E36] whitespace-nowrap">
+                <span className="inline-flex items-center rounded-md bg-white border border-cream-300 px-2 py-0.5 text-[11px] font-extrabold text-[#0F1E36] leading-normal whitespace-nowrap">
                   {cardTypeLabel}
                 </span>
               </div>
-              <div className="px-3 py-1.5 print:py-2.5 bg-gold-50/90">
-                <span className="text-[9.5px] font-bold uppercase tracking-wider text-gold-800 block">
+              <div className="px-3.5 py-2 pb-2.5 bg-gold-50/90">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-gold-800 block leading-normal">
                   {t('exam.date')}
                 </span>
-                <span className="text-xs sm:text-[13px] font-extrabold text-[#0F1E36] tabular-nums ltr-num whitespace-nowrap">
+                <span className="text-xs sm:text-[13px] font-extrabold text-[#0F1E36] leading-normal tabular-nums ltr-num whitespace-nowrap block">
                   {savedExam?.examDate ? formatDate(savedExam.examDate) : '—'}
                 </span>
               </div>
@@ -447,21 +535,21 @@ export const StudentResultPage: React.FC = () => {
             {(quranStudiedText || deeniyaatSyllabusText) && (
               <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 a4-grid-2 divide-y sm:divide-y-0 sm:divide-x sm:rtl:divide-x-reverse print:divide-y-0 print:divide-x divide-cream-200/90">
                 {quranStudiedText && (
-                  <div className={cn('px-3 py-1.5', !deeniyaatSyllabusText && 'sm:col-span-2')}>
-                    <span className="text-[9.5px] font-bold uppercase tracking-wider text-navy-400 block">
+                  <div className={cn('px-3.5 py-2 pb-2.5', !deeniyaatSyllabusText && 'sm:col-span-2')}>
+                    <span className="text-[9.5px] font-bold uppercase tracking-wider text-navy-400 block leading-normal">
                       {t('result.quranMemorised')}
                     </span>
-                    <span dir="auto" className="text-xs font-semibold text-navy-800">
+                    <span dir="auto" className="text-xs font-semibold text-navy-800 leading-normal block">
                       {quranStudiedText}
                     </span>
                   </div>
                 )}
                 {deeniyaatSyllabusText && (
-                  <div className={cn('px-3 py-1.5', !quranStudiedText && 'sm:col-span-2')}>
-                    <span className="text-[9.5px] font-bold uppercase tracking-wider text-navy-400 block">
+                  <div className={cn('px-3.5 py-2 pb-2.5', !quranStudiedText && 'sm:col-span-2')}>
+                    <span className="text-[9.5px] font-bold uppercase tracking-wider text-navy-400 block leading-normal">
                       {t('exam.deeniyaatSyllabus')}
                     </span>
-                    <span dir="auto" className="text-xs font-semibold text-navy-800">
+                    <span dir="auto" className="text-xs font-semibold text-navy-800 leading-normal block">
                       {deeniyaatSyllabusText}
                     </span>
                   </div>
@@ -961,27 +1049,26 @@ export const StudentResultPage: React.FC = () => {
               </div>
             </div>
           </section>
-          </div>
 
-          {/* 5. Four Signatures & Marks/Grade Scale Footer */}
-          <section aria-label="Official Verification and Signatures" className="mt-auto pt-1 print:pt-3 space-y-1.5 xl:space-y-2 print:space-y-3 shrink-0">
-            <div className="flex items-center gap-1.5 text-[9.5px] font-extrabold uppercase tracking-wider text-navy-500">
+          {/* 5. Four Signatures & Marks/Grade Scale Footer (natural ink-signing gap — zero empty void) */}
+          <section aria-label="Official Verification and Signatures" className="pt-3 mt-1 space-y-3">
+            <div className="flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-navy-500 leading-normal">
               <ShieldCheck className="h-3.5 w-3.5 text-[#C59B27]" />
               <span>{t('result.signaturesTitle')}</span>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 print:grid-cols-4 a4-grid-4 gap-3 sm:gap-4 pt-4 xl:pt-5 print:pt-7 text-center text-[10.5px] font-bold text-navy-700">
-              <div className="border-t border-navy-400 pt-1">{t('result.sigTeacher1')}</div>
-              <div className="border-t border-navy-400 pt-1">{t('result.sigTeacher2')}</div>
-              <div className="border-t border-navy-400 pt-1">{t('result.sigController')}</div>
-              <div className="border-t border-navy-400 pt-1">{t('result.sigHead')}</div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 print:grid-cols-4 a4-grid-4 gap-3 sm:gap-4 pt-6 text-center text-[11px] font-bold text-navy-700 leading-normal">
+              <div className="border-t border-navy-400 pt-1.5">{t('result.sigTeacher1')}</div>
+              <div className="border-t border-navy-400 pt-1.5">{t('result.sigTeacher2')}</div>
+              <div className="border-t border-navy-400 pt-1.5">{t('result.sigController')}</div>
+              <div className="border-t border-navy-400 pt-1.5">{t('result.sigHead')}</div>
             </div>
 
-            <footer className="border-t border-cream-200 pt-2 space-y-1">
-              <div className="rounded-lg border border-cream-300 bg-[#FAF8F3] px-3 py-1.5 print:py-2.5 text-center space-y-1">
-                <p className="text-[9.5px] font-extrabold uppercase tracking-[0.16em] text-[#0F1E36]">
+            <footer className="border-t border-cream-200 pt-2.5 space-y-1.5">
+              <div className="rounded-lg border border-cream-300 bg-[#FAF8F3] px-3.5 py-2 text-center space-y-1">
+                <p className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#0F1E36] leading-normal">
                   {t('result.marksGradeScale')}
                 </p>
-                <div className="flex flex-wrap items-center justify-center gap-1 text-[9.5px] text-navy-700">
+                <div className="flex flex-wrap items-center justify-center gap-1.5 text-[10px] text-navy-700 leading-normal">
                   {gradeScaleList.map((g, idx) => {
                     const label =
                       g.minPercentage > 0
@@ -990,7 +1077,7 @@ export const StudentResultPage: React.FC = () => {
                     return (
                       <span
                         key={g.grade}
-                        className="rounded border border-cream-300 bg-white px-1.5 py-0.5 font-bold text-[#0F1E36] ltr-num"
+                        className="rounded border border-cream-300 bg-white px-2 py-0.5 font-bold text-[#0F1E36] ltr-num"
                       >
                         {label}
                       </span>
@@ -998,16 +1085,19 @@ export const StudentResultPage: React.FC = () => {
                   })}
                 </div>
               </div>
-              <p className="text-center text-[9.5px] font-bold tracking-wide text-navy-500">
+              <p className="text-center text-[10px] font-bold tracking-wide text-navy-500 leading-normal">
                 {t('result.officialRecordFooter')}
               </p>
             </footer>
           </section>
         </div>
       </article>
+          </div>
+        </div>
+      </div>
 
       {/* Mobile Bottom Action Buttons (Strictly outside the A4 Result Card) */}
-      <div className="sm:hidden grid grid-cols-2 gap-2.5 pt-1 no-print">
+      <div className="sm:hidden grid grid-cols-2 gap-2.5 pt-1 shrink-0 no-print">
         <button type="button" onClick={() => window.print()} className="btn-primary py-2 text-xs">
           <Printer className="h-4 w-4" /> {t('common.print')}
         </button>

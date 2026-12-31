@@ -97,15 +97,14 @@
   width: 794px !important;
   max-width: 794px !important;
   min-width: 794px !important;
-  min-height: 1123px !important;
   height: auto !important;
+  min-height: 0 !important;
   overflow: visible !important;
+  transform: none !important;
   margin: 0 !important;
-  border-radius: 0 !important;
+  border-radius: 12px !important;
   box-shadow: none !important;
   background: #ffffff !important;
-  display: flex !important;
-  flex-direction: column !important;
 }
 
 .pdf-capture-a4 .no-print,
@@ -128,23 +127,31 @@
 }
 
 .pdf-capture-a4 .a4-grid-row2 {
-  grid-template-columns: 1.55fr 0.6fr 1.15fr 0.95fr !important;
+  grid-template-columns: 1.6fr 0.55fr 1.15fr 0.95fr !important;
 }
 
 /* Professional A4 Printing */
 @media print {
   @page {
     size: A4 portrait;
-    margin: 0;
+    margin: 8mm;
+  }
+
+  .print-reset-transform {
+    transform: none !important;
+    width: auto !important;
+    height: auto !important;
+    max-width: none !important;
   }
 
   .result-card-a4 {
-    width: 210mm !important;
+    width: 100% !important;
     max-width: 210mm !important;
-    min-height: 297mm !important;
+    height: auto !important;
+    min-height: 0 !important;
     margin: 0 auto !important;
-    border: none !important;
-    border-radius: 0 !important;
+    border: 1px solid rgba(15, 30, 54, 0.2) !important;
+    border-radius: 10px !important;
     box-shadow: none !important;
     break-inside: avoid;
     box-sizing: border-box;

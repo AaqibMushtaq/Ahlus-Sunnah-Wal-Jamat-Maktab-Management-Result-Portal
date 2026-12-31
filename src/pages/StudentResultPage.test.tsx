@@ -236,27 +236,38 @@ describe('Redesigned A4 Official Academic Result Card', () => {
       footerHtml.indexOf('Ihya-ul-Makatib Khrew · Official Academic Record')
     );
 
-    // Explicit single-screen 100vh desktop wrapper + A4 portrait print/PDF target & zero action buttons inside <article>
+    // Explicit single-screen 100vh desktop scaled wrapper + balanced A4 card without stretch void
     expect(html).toContain('lg:h-[calc(100vh-var(--topbar-h,6.5rem))]');
     expect(html).toContain('lg:overflow-hidden');
+    expect(html).toContain('data-testid="a4-scale-wrapper"');
+    expect(html).toContain('data-a4-transform-layer="true"');
+    expect(html).toContain('print-reset-transform');
 
     const articleMatch = html.match(/<article[^>]*id="official-result-card-a4"[\s\S]*?<\/article>/i);
     expect(articleMatch).toBeTruthy();
     const articleHtml = articleMatch![0];
     expect(articleHtml).toContain('data-testid="a4-result-card"');
-    expect(articleHtml).toContain('max-w-[210mm]');
-    expect(articleHtml).toContain('lg:flex-1');
-    expect(articleHtml).toContain('print:w-[210mm]');
-    expect(articleHtml).toContain('print:min-h-[297mm]');
+    expect(articleHtml).toContain('max-w-[794px]');
+    expect(articleHtml).toContain('print:max-w-none');
+    expect(articleHtml).not.toContain('min-h-[297mm]');
+    expect(articleHtml).not.toContain('flex-col justify-between');
+    expect(articleHtml).not.toContain('mt-auto');
+    expect(articleHtml).toContain('Official Verification &amp; Signatures');
+    expect(articleHtml).toContain('Marks &amp; Grade Scale');
     expect(articleHtml).toContain('a4-desktop-table');
     expect(articleHtml).toContain('a4-mobile-only');
     expect(articleHtml).not.toContain('no-print');
     expect(articleHtml).not.toContain('Download PDF');
 
-    // Single-line CLASS cell (`whitespace-nowrap` inside weighted Row 2 grid)
+    // Student Details must NEVER clip descenders with overflow-hidden or truncate, and keeps single-line CLASS
     expect(detailsHtml).toContain('data-testid="card-class-value"');
     expect(detailsHtml).toContain('whitespace-nowrap');
+    expect(detailsHtml).toContain('leading-normal');
     expect(detailsHtml).toContain('a4-grid-row2');
+    expect(detailsHtml).not.toContain('overflow-hidden');
+    expect(detailsHtml).not.toContain('truncate');
+    expect(detailsHtml).not.toContain('leading-none');
+    expect(detailsHtml).not.toContain('leading-tight');
   });
 
   it('hides redundant Exam Basis switcher when examId is already present in URL and shows fallback only without examId', () => {

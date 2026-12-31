@@ -35,7 +35,7 @@ export interface DownloadStudentPdfOptions {
   scale?: number;
 }
 
-/** Fits a captured image proportionally inside a 210mm × 297mm A4 portrait sheet. */
+/** Fits a captured image proportionally inside a 210mm × 297mm A4 portrait sheet centered with balanced margins. */
 export function computeA4FitDimensions(
   imgWidthPx: number,
   imgHeightPx: number,
@@ -55,7 +55,8 @@ export function computeA4FitDimensions(
   const width = Number((imgWidthPx * scale).toFixed(4));
   const height = Number((imgHeightPx * scale).toFixed(4));
   const x = Number(((A4_WIDTH_MM - width) / 2).toFixed(4));
-  return { x, y: paddingMm, width, height };
+  const y = Number(((A4_HEIGHT_MM - height) / 2).toFixed(4));
+  return { x, y, width, height };
 }
 
 export function buildStudentResultPdfFilename(result: ComputedStudentResult): string {
@@ -83,7 +84,7 @@ export async function captureA4ElementToPdf(
     scale: captureScale,
     useCORS: true,
     allowTaint: false,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#FFFFFF',
     logging: false,
     windowWidth: 1024,
     windowHeight: Math.max(element.scrollHeight || 0, A4_HEIGHT_PX),
@@ -99,15 +100,32 @@ export async function captureA4ElementToPdf(
       }
       return false;
     },
-    onclone: (_clonedDoc, clonedEl) => {
+    onclone: (clonedDoc, clonedEl) => {
+      clonedDoc
+        ?.querySelectorAll?.('[data-a4-transform-layer], [data-a4-scale-wrapper]')
+        ?.forEach((wrapper) => {
+          if (
+            (typeof HTMLElement !== 'undefined' && wrapper instanceof HTMLElement) ||
+            (wrapper && typeof wrapper === 'object' && 'style' in wrapper)
+          ) {
+            const el = wrapper as HTMLElement;
+            el.style.transform = 'none';
+            el.style.width = `${A4_WIDTH_PX}px`;
+            el.style.maxWidth = `${A4_WIDTH_PX}px`;
+            el.style.height = 'auto';
+          }
+        });
+
       clonedEl.classList?.add('pdf-capture-a4');
       if (clonedEl.style) {
         clonedEl.style.width = `${A4_WIDTH_PX}px`;
         clonedEl.style.maxWidth = `${A4_WIDTH_PX}px`;
         clonedEl.style.minWidth = `${A4_WIDTH_PX}px`;
-        clonedEl.style.minHeight = `${A4_HEIGHT_PX}px`;
+        clonedEl.style.minHeight = '0';
+        clonedEl.style.height = 'auto';
+        clonedEl.style.overflow = 'visible';
+        clonedEl.style.transform = 'none';
         clonedEl.style.margin = '0';
-        clonedEl.style.borderRadius = '0';
         clonedEl.style.boxShadow = 'none';
       }
     },
@@ -118,7 +136,7 @@ export async function captureA4ElementToPdf(
   }
 
   const imgData = canvas.toDataURL('image/png', 1.0);
-  const fit = computeA4FitDimensions(canvas.width, canvas.height, 0);
+  const fit = computeA4FitDimensions(canvas.width, canvas.height, 8);
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',

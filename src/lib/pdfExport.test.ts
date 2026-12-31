@@ -190,18 +190,22 @@ describe('A4 Result Card PDF export', () => {
     expect(tall.x).toBeGreaterThan(0);
 
     const padded = computeA4FitDimensions(A4_WIDTH_PX, A4_HEIGHT_PX, 5);
-    expect(padded.y).toBe(5);
+    expect(padded.x).toBeGreaterThanOrEqual(5);
+    expect(padded.y).toBeGreaterThanOrEqual(5);
     expect(padded.width).toBeLessThanOrEqual(A4_WIDTH_MM - 10);
     expect(padded.height).toBeLessThanOrEqual(A4_HEIGHT_MM - 10);
+    expect(A4_WIDTH_MM - padded.width - padded.x).toBeCloseTo(padded.x, 2);
+    expect(A4_HEIGHT_MM - padded.height - padded.y).toBeCloseTo(padded.y, 2);
   });
 
-  it('captures #official-result-card-a4 DOM at high DPI onto a single A4 page instead of legacy autoTable', async () => {
+  it('captures #official-result-card-a4 DOM unscaled at high DPI onto a single A4 page with balanced margins instead of legacy autoTable', async () => {
     const { db, session, result } = buildFixture();
     const addedClasses: string[] = [];
     const clonedStyle: Record<string, string> = {};
+    const wrapperStyle: Record<string, string> = { transform: 'scale(0.75)' };
     const mockCardElement = {
       id: 'official-result-card-a4',
-      scrollHeight: A4_HEIGHT_PX,
+      scrollHeight: 900,
     } as unknown as HTMLElement;
 
     Object.defineProperty(globalThis, 'window', {
@@ -220,7 +224,9 @@ describe('A4 Result Card PDF export', () => {
       onclone?: (doc: unknown, node: unknown) => void;
     }) => {
       opts.onclone?.(
-        {},
+        {
+          querySelectorAll: () => [{ style: wrapperStyle }],
+        },
         {
           classList: { add: (cls: string) => addedClasses.push(cls) },
           style: clonedStyle,
@@ -228,7 +234,7 @@ describe('A4 Result Card PDF export', () => {
       );
       return {
         width: A4_WIDTH_PX * 3,
-        height: A4_HEIGHT_PX * 3,
+        height: 900 * 3,
         toDataURL: () => 'data:image/png;base64,MOCK_A4_CARD',
       };
     });
@@ -239,11 +245,16 @@ describe('A4 Result Card PDF export', () => {
     const [capturedNode, captureOpts] = html2canvasSpy.mock.calls[0];
     expect(capturedNode).toBe(mockCardElement);
     expect(captureOpts.scale).toBe(3);
-    expect(captureOpts.backgroundColor).toBe('#ffffff');
+    expect(captureOpts.useCORS).toBe(true);
+    expect(captureOpts.backgroundColor).toBe('#FFFFFF');
     expect(captureOpts.windowWidth).toBe(1024);
     expect(addedClasses).toContain('pdf-capture-a4');
+    expect(wrapperStyle.transform).toBe('none');
+    expect(clonedStyle.transform).toBe('none');
+    expect(clonedStyle.overflow).toBe('visible');
     expect(clonedStyle.width).toBe(`${A4_WIDTH_PX}px`);
-    expect(clonedStyle.minHeight).toBe(`${A4_HEIGHT_PX}px`);
+    expect(clonedStyle.minHeight).toBe('0');
+    expect(clonedStyle.height).toBe('auto');
 
     expect(jsPdfCtorSpy).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -255,8 +266,11 @@ describe('A4 Result Card PDF export', () => {
     expect(addImageSpy).toHaveBeenCalledTimes(1);
     expect(addImageSpy.mock.calls[0][0]).toBe('data:image/png;base64,MOCK_A4_CARD');
     expect(addImageSpy.mock.calls[0][1]).toBe('PNG');
-    expect(addImageSpy.mock.calls[0][4]).toBeCloseTo(A4_WIDTH_MM, 0);
-    expect(addImageSpy.mock.calls[0][5]).toBeCloseTo(A4_HEIGHT_MM, 0);
+    // 8mm balanced horizontal margins (210 - 16 = 194mm) and vertically centered height (no stretch to 297mm)
+    expect(addImageSpy.mock.calls[0][2]).toBeCloseTo(8, 1);
+    expect(addImageSpy.mock.calls[0][3]).toBeGreaterThan(8);
+    expect(addImageSpy.mock.calls[0][4]).toBeCloseTo(194, 0);
+    expect(addImageSpy.mock.calls[0][5]).toBeLessThan(281);
     expect(saveSpy).toHaveBeenCalledWith('1_Ikhlas_Riyaz_Result.pdf');
     expect(autoTableSpy).not.toHaveBeenCalled();
   });

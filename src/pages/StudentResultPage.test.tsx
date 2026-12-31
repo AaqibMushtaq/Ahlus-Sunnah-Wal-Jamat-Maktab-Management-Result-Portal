@@ -1,4 +1,6 @@
 import React from 'react';
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { StaticRouter } from 'react-router-dom/server';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -215,13 +217,26 @@ describe('Redesigned A4 Official Academic Result Card', () => {
     expect(html).toContain('First Assessment Total');
     expect(html).not.toContain('1st Assess. Total');
     expect(html).toContain('Deeniyat');
-    expect(html).toContain('Total Days: 90');
-    expect(html).toContain('Present: 81');
-    expect(html).toContain('Absent: 9');
+    expect(html).toContain('Total: 90');
+    expect(html).toContain('P: 81');
+    expect(html).toContain('A: 9');
+    expect(html).toContain('whitespace-nowrap');
     expect(html).not.toContain('progressbar');
 
-    // Two Outcome Cards ONLY (NO Fee Status, NO duplicate Grand Total cards)
-    expect(html).toContain('Official Rank');
+    // Executive Split-Tile Outcome Cards ONLY (NO Fee Status, NO duplicate Grand Total cards)
+    const outcomeMatch = html.match(/<section aria-label="Result Outcome"[\s\S]*?<\/section>/i);
+    expect(outcomeMatch).toBeTruthy();
+    const outcomeHtml = outcomeMatch![0];
+    expect(outcomeHtml).toContain('data-testid="outcome-tile-result"');
+    expect(outcomeHtml).toContain('bg-white');
+    expect(outcomeHtml).toContain('#0F1E36 0%, #15803D 100%');
+    expect(outcomeHtml).toContain('border-[#15803D]/40 bg-[#E6F6EC] text-[#15803D]');
+    expect(outcomeHtml).toContain('Passed');
+    expect(outcomeHtml).toContain('data-testid="outcome-tile-rank"');
+    expect(outcomeHtml).toContain('bg-[#FAF8F3]');
+    expect(outcomeHtml).toContain('Official Rank');
+    expect(outcomeHtml).toContain('border-2 border-[#C59B27]');
+    expect(outcomeHtml).toContain('>1st<');
     expect(html).not.toContain('Fee Status');
     expect(html).not.toContain('Official Class Merit List');
 
@@ -243,7 +258,7 @@ describe('Redesigned A4 Official Academic Result Card', () => {
     // Explicit single-screen 100vh desktop scaled wrapper + balanced A4 card without stretch void
     expect(html).toContain('lg:h-[calc(100vh-var(--topbar-h,6.5rem))]');
     expect(html).toContain('lg:overflow-hidden');
-    expect(html).toContain('print:p-[8mm]');
+    expect(html).toContain('print:p-0');
     expect(html).toContain('data-testid="a4-scale-wrapper"');
     expect(html).toContain('data-a4-transform-layer="true"');
     expect(html).toContain('print-reset-transform');
@@ -352,6 +367,11 @@ describe('Redesigned A4 Official Academic Result Card', () => {
       expect(html).toContain('ناظم امتحانات');
       expect(html).toContain('مہتمم مکتب');
       expect(html).toContain('نمبرات و درجہ بندی کا پیمانہ');
+      expect(html).toContain('کل: 90');
+      expect(html).toContain('حاضر: 81');
+      expect(html).toContain('غیر حاضر: 9');
+      expect(html).toContain('نتیجہ');
+      expect(html).toContain('مقام / پوزیشن');
       // Numeric/percentage cells keep explicit dir="ltr" isolation even in Urdu RTL mode
       expect(html).toContain('<td dir="ltr" data-a4-num="true"');
     } finally {
@@ -373,5 +393,10 @@ describe('Redesigned A4 Official Academic Result Card', () => {
     // Guard against zero / invalid bounds
     expect(computeResultPreviewScale(0, 600, 800)).toBe(1);
     expect(computeResultPreviewScale(820, 0, 800)).toBe(1);
+  });
+
+  it('enforces @page { size: A4 portrait; margin: 8mm; } inside @media print stylesheet', () => {
+    const css = fs.readFileSync(path.resolve(process.cwd(), 'src/index.css'), 'utf8');
+    expect(css).toMatch(/@media print\s*\{[\s\S]*@page\s*\{\s*size:\s*A4 portrait;\s*margin:\s*8mm;\s*\}/);
   });
 });

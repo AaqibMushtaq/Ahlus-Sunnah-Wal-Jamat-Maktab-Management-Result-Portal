@@ -92,7 +92,7 @@
   background: #9fb3c8;
 }
 
-/* Cloned offscreen A4 desktop layout used by html2canvas PDF capture (consistent across mobile & desktop) */
+/* Cloned offscreen A4 desktop layout used by A4 PDF capture (consistent across mobile & desktop) */
 .pdf-capture-a4,
 .pdf-capture-a4 * {
   box-sizing: border-box !important;
@@ -211,7 +211,7 @@
 @media print {
   @page {
     size: A4 portrait;
-    margin: 0;
+    margin: 8mm;
   }
 
   .print-reset-transform {

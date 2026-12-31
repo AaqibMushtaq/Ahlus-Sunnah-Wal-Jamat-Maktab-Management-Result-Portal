@@ -428,9 +428,9 @@ export const TRANSLATIONS = {
   'result.totalDaysLabel': { en: 'Total Days', ur: 'کل ایام' },
   'result.presentLabel': { en: 'Present', ur: 'حاضر' },
   'result.absentLabel': { en: 'Absent', ur: 'غیر حاضر' },
-  'result.attTotalShort': { en: 'Total Days', ur: 'کل ایام' },
-  'result.attPresentShort': { en: 'Present', ur: 'حاضر' },
-  'result.attAbsentShort': { en: 'Absent', ur: 'غیر حاضر' },
+  'result.attTotalShort': { en: 'Total', ur: 'کل' },
+  'result.attPresentShort': { en: 'P', ur: 'حاضر' },
+  'result.attAbsentShort': { en: 'A', ur: 'غیر حاضر' },
 } as const;
 
 export type TranslationKey = keyof typeof TRANSLATIONS;

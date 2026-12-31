@@ -237,6 +237,17 @@ describe('A4 Result Card PDF export', () => {
       style: {} as Record<string, string>,
       getAttribute: () => null,
     };
+    const outcomeTile = {
+      classList: {
+        contains: (c: string) => c === 'a4-outcome-card',
+        remove: () => {},
+      },
+      dataset: {} as Record<string, string>,
+      style: {
+        backgroundImage: 'linear-gradient(180deg, #0F1E36 0%, #15803D 100%)',
+      } as Record<string, string>,
+      getAttribute: () => null,
+    };
     const insertedNodes: Array<{ attrs: Record<string, string>; textContent: string | null }> = [];
     const mockCardElement = {
       id: 'official-result-card-a4',
@@ -285,7 +296,7 @@ describe('A4 Result Card PDF export', () => {
           insertBefore: (node: { attrs: Record<string, string>; textContent: string | null }) => {
             insertedNodes.push(node);
           },
-          querySelectorAll: () => [pillNode, tableNode, numericCell, noPrintChild],
+          querySelectorAll: () => [pillNode, tableNode, numericCell, noPrintChild, outcomeTile],
         });
         return {
           width: A4_WIDTH_PX * 2,
@@ -329,6 +340,8 @@ describe('A4 Result Card PDF export', () => {
     expect(numericCell.style.letterSpacing).toBe('normal');
     expect(numericCell.style.direction).toBe('ltr');
     expect(noPrintChild.style.display).toBe('none');
+    expect(outcomeTile.style.backgroundImage).toBe('linear-gradient(180deg, #0F1E36 0%, #15803D 100%)');
+    expect(outcomeTile.style.boxSizing).toBe('border-box');
 
     expect(insertedNodes).toHaveLength(1);
     expect(insertedNodes[0].attrs['data-pdf-normalize']).toBe('true');

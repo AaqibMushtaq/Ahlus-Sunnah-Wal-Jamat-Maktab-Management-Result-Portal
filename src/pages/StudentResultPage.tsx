@@ -350,7 +350,7 @@ export const StudentResultPage: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col gap-2 lg:gap-2.5 lg:h-[calc(100vh-var(--topbar-h,6.5rem))] lg:overflow-hidden max-w-[820px] mx-auto w-full bg-[#FAF8F3] print:p-[8mm] print:h-auto print:overflow-visible print:bg-white print:max-w-none print:gap-0 overflow-x-hidden">
+    <div className="flex flex-col gap-2 lg:gap-2.5 lg:h-[calc(100vh-var(--topbar-h,6.5rem))] lg:overflow-hidden max-w-[820px] mx-auto w-full bg-[#FAF8F3] print:p-0 print:h-auto print:overflow-visible print:bg-white print:max-w-none print:gap-0 overflow-x-hidden">
       {/* Slim Web Action Bar (Hidden in Print) */}
       <div className="flex flex-wrap items-center justify-between gap-2 shrink-0 no-print">
         <Link
@@ -742,12 +742,12 @@ export const StudentResultPage: React.FC = () => {
               <div className="p-3 bg-[#EEF4FA] text-[#334155] flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-xs font-bold text-[#0F1E36]">{tTerm(displayTpl.attendanceLabel)}</p>
-                  <p className="text-[11px] font-semibold mt-0.5 tabular-nums ltr-num">
-                    <span>{t('result.totalDaysLabel')}: {formatCompactMark(result.attendance.totalWorkingDays)}</span>
+                  <p className="text-[11px] font-semibold mt-0.5 tabular-nums ltr-num whitespace-nowrap">
+                    <span>{t('result.attTotalShort')}: {formatCompactMark(result.attendance.totalWorkingDays)}</span>
                     {' · '}
-                    <span className="text-[#15803D] font-bold">{t('result.presentLabel')}: {formatCompactMark(result.attendance.totalPresentDays)}</span>
+                    <span className="text-[#15803D] font-bold">{t('result.attPresentShort')}: {formatCompactMark(result.attendance.totalPresentDays)}</span>
                     {' · '}
-                    <span className="text-red-600 font-bold">{t('result.absentLabel')}: {formatCompactMark(result.attendance.totalAbsentDays)}</span>
+                    <span className="text-red-600 font-bold">{t('result.attAbsentShort')}: {formatCompactMark(result.attendance.totalAbsentDays)}</span>
                   </p>
                   {attendanceRemark && (
                     <p dir="auto" className="text-[11px] text-[#334155] mt-0.5 break-words">
@@ -1055,12 +1055,12 @@ export const StudentResultPage: React.FC = () => {
                   <tr className="bg-[#EEF4FA] text-[#334155]">
                     <td className="px-3 py-2 align-middle leading-[1.35] box-border">
                       <div className="font-bold text-[#0F1E36]">{tTerm(displayTpl.attendanceLabel)}</div>
-                      <div className="text-[10.5px] font-semibold tabular-nums ltr-num">
-                        <span>{t('result.totalDaysLabel')}: {formatCompactMark(result.attendance.totalWorkingDays)}</span>
+                      <div className="text-[10.5px] font-semibold tabular-nums ltr-num whitespace-nowrap">
+                        <span>{t('result.attTotalShort')}: {formatCompactMark(result.attendance.totalWorkingDays)}</span>
                         {' · '}
-                        <span className="text-[#15803D] font-bold">{t('result.presentLabel')}: {formatCompactMark(result.attendance.totalPresentDays)}</span>
+                        <span className="text-[#15803D] font-bold">{t('result.attPresentShort')}: {formatCompactMark(result.attendance.totalPresentDays)}</span>
                         {' · '}
-                        <span className="text-red-600 font-bold">{t('result.absentLabel')}: {formatCompactMark(result.attendance.totalAbsentDays)}</span>
+                        <span className="text-red-600 font-bold">{t('result.attAbsentShort')}: {formatCompactMark(result.attendance.totalAbsentDays)}</span>
                       </div>
                     </td>
                     <td
@@ -1126,61 +1126,87 @@ export const StudentResultPage: React.FC = () => {
             </div>
           </section>
 
-          {/* 4. Two Outcome Cards Only (Result & Official Rank — NO Fee Status, NO Duplicate Totals) */}
+          {/* 4. Executive Split-Tile Outcome Row (2 Cards Only: RESULT & OFFICIAL RANK — NO Fee Status, NO Duplicate Totals) */}
           <section
             aria-label="Result Outcome"
             className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 a4-grid-2 gap-2.5"
           >
-            <div className="a4-outcome-card min-w-0 rounded-xl border border-cream-300 bg-[#FAF8F3] px-3.5 py-2.5 flex items-center justify-between gap-3 box-border leading-[1.35]">
+            <div
+              data-testid="outcome-tile-result"
+              className="a4-outcome-card min-w-0 rounded-xl border border-cream-300 bg-white ps-4 pe-3.5 py-2.5 flex items-center justify-between gap-3 box-border leading-[1.35] shadow-sm"
+              style={{
+                backgroundImage: 'linear-gradient(180deg, #0F1E36 0%, #15803D 100%)',
+                backgroundSize: '4px 100%',
+                backgroundRepeat: 'no-repeat',
+                backgroundPosition: isRtl ? 'right top' : 'left top',
+              }}
+            >
               <div className="min-w-0">
-                <p className="text-[9.5px] font-extrabold uppercase tracking-wider text-navy-500 leading-[1.35] mb-1">
+                <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#0F1E36] leading-[1.35] mb-1">
                   {t('result.result')}
                 </p>
                 <div className="flex items-center gap-2">
                   {savedExam?.examStatus === 'draft' ? (
-                    <Badge variant="gold" className="a4-pill py-1 px-2.5 leading-[1.2] inline-flex items-center justify-center box-border">{t('exam.draft')}</Badge>
+                    <Badge variant="gold" className="a4-pill py-1 px-2.5 font-bold leading-[1.2] inline-flex items-center justify-center box-border">{t('exam.draft')}</Badge>
                   ) : savedExam?.examStatus === 'pending' ? (
-                    <Badge variant="amber" className="a4-pill py-1 px-2.5 leading-[1.2] inline-flex items-center justify-center box-border">{t('exam.pending')}</Badge>
+                    <Badge variant="amber" className="a4-pill py-1 px-2.5 font-bold leading-[1.2] inline-flex items-center justify-center box-border">{t('exam.pending')}</Badge>
                   ) : !result.isComplete ? (
-                    <Badge variant="amber" className="a4-pill py-1 px-2.5 leading-[1.2] inline-flex items-center justify-center box-border">Incomplete</Badge>
+                    <Badge variant="amber" className="a4-pill py-1 px-2.5 font-bold leading-[1.2] inline-flex items-center justify-center box-border">Incomplete</Badge>
                   ) : result.isPass ? (
-                    <Badge variant="green" className="a4-pill py-1 px-2.5 leading-[1.2] inline-flex items-center justify-center box-border">{t('result.passed')}</Badge>
+                    <Badge
+                      variant="green"
+                      className="a4-pill py-1 px-3 font-extrabold leading-[1.2] inline-flex items-center justify-center box-border border border-[#15803D]/40 bg-[#E6F6EC] text-[#15803D]"
+                    >
+                      {t('result.passed')}
+                    </Badge>
                   ) : (
-                    <Badge variant="red" className="a4-pill py-1 px-2.5 leading-[1.2] inline-flex items-center justify-center box-border">{t('result.failed')}</Badge>
+                    <Badge variant="red" className="a4-pill py-1 px-2.5 font-bold leading-[1.2] inline-flex items-center justify-center box-border">{t('result.failed')}</Badge>
                   )}
                 </div>
               </div>
               <div className="shrink-0 w-9 text-end">
-                <div className="a4-outcome-icon inline-flex h-8 w-8 items-center justify-center rounded-full bg-white border border-cream-300 text-[#15803D]">
+                <div className="a4-outcome-icon inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#E6F6EC] border border-[#15803D]/35 text-[#15803D]">
                   {result.isPass ? (
-                    <CheckCircle2 className="h-4 w-4" />
+                    <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                   ) : (
-                    <Clock className="h-4 w-4 text-amber-600" />
+                    <Clock className="h-4 w-4 text-amber-600" aria-hidden="true" />
                   )}
                 </div>
               </div>
             </div>
 
-            <div className="a4-outcome-card min-w-0 rounded-xl border border-[#C59B27]/50 bg-gold-50/70 px-3.5 py-2.5 flex items-center justify-between gap-3 box-border leading-[1.35]">
+            <div
+              data-testid="outcome-tile-rank"
+              className="a4-outcome-card min-w-0 rounded-xl border border-[#C59B27]/50 bg-[#FAF8F3] ps-4 pe-3.5 py-2.5 flex items-center justify-between gap-3 box-border leading-[1.35] shadow-sm"
+              style={{
+                backgroundImage: 'linear-gradient(180deg, #C59B27 0%, #C59B27 100%)',
+                backgroundSize: '4px 100%',
+                backgroundRepeat: 'no-repeat',
+                backgroundPosition: isRtl ? 'right top' : 'left top',
+              }}
+            >
               <div className="min-w-0">
-                <p className="text-[9.5px] font-extrabold uppercase tracking-wider text-gold-800 leading-[1.35]">
+                <p className="text-[10px] font-extrabold uppercase tracking-wider text-gold-800 leading-[1.35] mb-1">
                   {t('result.officialRank')}
                 </p>
-                <p
-                  dir="ltr"
-                  data-a4-num="true"
-                  className="mt-1 text-sm sm:text-base font-extrabold text-[#0F1E36] leading-[1.35] tracking-normal tabular-nums ltr-num"
-                >
-                  {result.isRankingEligible ? (
-                    ordinalSuffix(result.officialRank)
-                  ) : (
-                    <span className="text-xs font-bold text-rose-700">{t('result.withheld')}</span>
-                  )}
-                </p>
+                {result.isRankingEligible ? (
+                  <span
+                    dir="ltr"
+                    data-a4-num="true"
+                    className="a4-pill inline-flex items-center justify-center gap-1.5 rounded-full border-2 border-[#C59B27] bg-white px-3 py-0.5 text-sm font-extrabold text-[#0F1E36] shadow-sm leading-[1.2] tracking-normal tabular-nums ltr-num box-border"
+                  >
+                    <Award className="h-3.5 w-3.5 text-[#C59B27] shrink-0" aria-hidden="true" />
+                    <span className="ml-0.5">{ordinalSuffix(result.officialRank)}</span>
+                  </span>
+                ) : (
+                  <Badge variant="red" className="a4-pill py-1 px-2.5 font-bold leading-[1.2] inline-flex items-center justify-center box-border">
+                    {t('result.withheld')}
+                  </Badge>
+                )}
               </div>
               <div className="shrink-0 w-9 text-end">
-                <div className="a4-outcome-icon inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#0F1E36] text-[#C59B27]">
-                  <Award className="h-4 w-4" />
+                <div className="a4-outcome-icon inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#0F1E36] border-2 border-[#C59B27] text-[#C59B27] shadow-sm">
+                  <Award className="h-4 w-4" aria-hidden="true" />
                 </div>
               </div>
             </div>

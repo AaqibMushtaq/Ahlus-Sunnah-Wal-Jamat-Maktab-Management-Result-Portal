@@ -2,8 +2,12 @@ import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { StaticRouter } from 'react-router-dom/server';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { LanguageProvider } from '@/context/LanguageContext';
-import { applySavedExamResultsToClassResults } from '@/lib/maktabModel';
+import { LanguageProvider, LOCALE_STORAGE_KEY } from '@/context/LanguageContext';
+import {
+  applySavedExamResultsToClassResults,
+  buildResultsTableLayout,
+  resolveEffectiveExamTemplate,
+} from '@/lib/maktabModel';
 import { createInitialDatabase } from '@/lib/seedData';
 import type { ComputedStudentResult, PortalDatabase, SavedExamFieldTemplate, Student } from '@/types/database';
 
@@ -262,5 +266,135 @@ describe('ResultsPage Grouped Headers & Shared ExamFieldTemplateModal UI', () =>
     expect(html).toContain('Reset to Default');
     expect(html).toContain('Move up');
     expect(html).toContain('Move down');
+  });
+
+  it('fits results table inside desktop viewport (`lg:table-fixed`, folded Roll · Student) and hides redundant Class column when single class is selected', () => {
+    const db = createInitialDatabase();
+    db.examFieldTemplate = undefined;
+    const targetClassId = db.classes[0].id;
+    stateHolder.db = db;
+    stateHolder.results = [buildStudentResult()];
+
+    // All Classes view: shows Class column + 100% normalized colgroup + folded roll
+    const allHtml = renderToStaticMarkup(
+      <StaticRouter location="/results">
+        <LanguageProvider>
+          <ResultsPage />
+        </LanguageProvider>
+      </StaticRouter>
+    );
+
+    expect(allHtml).toContain('data-testid="results-table"');
+    expect(allHtml).toContain('lg:table-fixed');
+    expect(allHtml).toContain('lg:min-w-0');
+    expect(allHtml).toContain('overflow-x-auto lg:overflow-x-visible');
+    expect(allHtml).toContain('data-testid="results-class-col"');
+    expect(allHtml).toContain('>1 ·</span>');
+    expect(allHtml).not.toContain('text-right');
+    expect(allHtml).not.toContain('space-x-2');
+
+    // Single Class view (?classId=...): hides redundant Class column to reclaim desktop width
+    const singleHtml = renderToStaticMarkup(
+      <StaticRouter location={`/results?classId=${encodeURIComponent(targetClassId)}`}>
+        <LanguageProvider>
+          <ResultsPage />
+        </LanguageProvider>
+      </StaticRouter>
+    );
+
+    expect(singleHtml).not.toContain('data-testid="results-class-col"');
+    expect(singleHtml).toContain('First Assessment');
+    expect(singleHtml).toContain('Second Assessment');
+    expect(singleHtml).toContain('Deeniyat');
+    expect(singleHtml).toContain('Grand Total');
+    expect(singleHtml).toContain('Rank');
+    expect(singleHtml).toContain('Card');
+
+    // Column width plan verification across default and custom templates
+    const defaultTpl = resolveEffectiveExamTemplate(undefined);
+    const allPlan = buildResultsTableLayout('all', defaultTpl);
+    const singlePlan = buildResultsTableLayout(targetClassId, defaultTpl);
+    const sumCols = (p: ReturnType<typeof buildResultsTableLayout>) =>
+      Number(
+        (
+          p.colWidthsPct.student +
+          p.colWidthsPct.classCol +
+          p.colWidthsPct.quranFields.reduce((s, w) => s + w, 0) +
+          p.colWidthsPct.firstAssessmentTotal +
+          p.colWidthsPct.deeniyaatFields.reduce((s, w) => s + w, 0) +
+          p.colWidthsPct.attendance +
+          p.colWidthsPct.grandTotal +
+          p.colWidthsPct.percentage +
+          p.colWidthsPct.grade +
+          p.colWidthsPct.fee +
+          p.colWidthsPct.rank +
+          p.colWidthsPct.status +
+          p.colWidthsPct.actions
+        ).toFixed(2)
+      );
+
+    expect(allPlan.showClassColumn).toBe(true);
+    expect(singlePlan.showClassColumn).toBe(false);
+    expect(allPlan.useDesktopFixedFit).toBe(true);
+    expect(singlePlan.useDesktopFixedFit).toBe(true);
+    expect(sumCols(allPlan)).toBeCloseTo(100, 1);
+    expect(sumCols(singlePlan)).toBeCloseTo(100, 1);
+
+    // Oversized custom templates fall back smoothly instead of crushing numeric columns
+    const largeTpl = {
+      ...defaultTpl,
+      quranFields: Array.from({ length: 6 }, (_, i) => ({
+        id: `q-${i}`,
+        key: `q-${i}`,
+        group: 'quran' as const,
+        label: `Q${i}`,
+        maxMarks: 20,
+        order: i,
+      })),
+      deeniyaatFields: Array.from({ length: 3 }, (_, i) => ({
+        id: `d-${i}`,
+        key: `d-${i}`,
+        group: 'deeniyaat' as const,
+        label: `D${i}`,
+        maxMarks: 20,
+        order: i,
+      })),
+    };
+    expect(buildResultsTableLayout(targetClassId, largeTpl).useDesktopFixedFit).toBe(false);
+  });
+
+  it('renders Urdu RTL Rank and Card column headers and logical arrow direction', () => {
+    const origWindow = globalThis.window;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        localStorage: {
+          getItem: (k: string) => (k === LOCALE_STORAGE_KEY ? 'ur' : null),
+          setItem: () => {},
+        },
+      },
+    });
+
+    try {
+      const db = createInitialDatabase();
+      stateHolder.db = db;
+      stateHolder.results = [buildStudentResult()];
+      const html = renderToStaticMarkup(
+        <StaticRouter location={`/results?classId=${encodeURIComponent(db.classes[0].id)}`}>
+          <LanguageProvider>
+            <ResultsPage />
+          </LanguageProvider>
+        </StaticRouter>
+      );
+
+      expect(html).toContain('مقام');
+      expect(html).toContain('کارڈ');
+      expect(html).toContain('←');
+    } finally {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: origWindow,
+      });
+    }
   });
 });

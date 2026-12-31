@@ -399,6 +399,8 @@ export const TRANSLATIONS = {
   'result.colPct': { en: '%', ur: 'فیصد' },
   'result.colStatus': { en: 'Result', ur: 'نتیجہ' },
   'result.colRemarks': { en: 'Remarks', ur: 'کیفیت' },
+  'result.colRank': { en: 'Rank', ur: 'مقام' },
+  'result.colCard': { en: 'Card', ur: 'کارڈ' },
   'result.passed': { en: 'Passed', ur: 'کامیاب' },
   'result.failed': { en: 'Failed', ur: 'ناکام' },
   'result.grade': { en: 'Grade', ur: 'درجہ' },

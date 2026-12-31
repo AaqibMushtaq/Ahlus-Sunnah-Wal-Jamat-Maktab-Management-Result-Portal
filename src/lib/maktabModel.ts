@@ -676,6 +676,91 @@ export function buildDynamicResultsTableExport(
   return { headers, rows };
 }
 
+export interface ResultsTableLayoutPlan {
+  showClassColumn: boolean;
+  totalExamLeafColumns: number;
+  totalLeafColumns: number;
+  useDesktopFixedFit: boolean;
+  colWidthsPct: {
+    student: number;
+    classCol: number;
+    quranFields: number[];
+    firstAssessmentTotal: number;
+    deeniyaatFields: number[];
+    attendance: number;
+    grandTotal: number;
+    percentage: number;
+    grade: number;
+    fee: number;
+    rank: number;
+    status: number;
+    actions: number;
+  };
+}
+
+/**
+ * Computes responsive percentage column budgets for Class-wise Results so the
+ * table fits cleanly inside 1280px/1440px desktop viewports with zero clipping.
+ */
+export function buildResultsTableLayout(
+  selectedClassId: string,
+  template: SavedExamFieldTemplate
+): ResultsTableLayoutPlan {
+  const showClassColumn = !selectedClassId || selectedClassId === 'all';
+  const student = showClassColumn ? 13.5 : 17.5;
+  const classCol = showClassColumn ? 8.0 : 0;
+  const attendance = 6.5;
+  const grandTotal = 7.5;
+  const percentage = 4.8;
+  const grade = 4.4;
+  const fee = 6.0;
+  const rank = 5.0;
+  const status = 6.0;
+  const actions = 7.8;
+
+  const fixedSum =
+    student + classCol + attendance + grandTotal + percentage + grade + fee + rank + status + actions;
+  const examBudgetPct = Math.max(20, Number((100 - fixedSum).toFixed(4)));
+
+  const qWeights = template.quranFields.map((f) => (f.label.trim().length > 10 ? 1.25 : 1.0));
+  const subWeight = 1.4;
+  const dWeights = template.deeniyaatFields.map((f) => (f.label.trim().length > 10 ? 1.25 : 1.2));
+  const totalWeight =
+    qWeights.reduce((acc, w) => acc + w, 0) + subWeight + dWeights.reduce((acc, w) => acc + w, 0) || 1;
+
+  const scale = (w: number) => Number(((w / totalWeight) * examBudgetPct).toFixed(2));
+  const quranFields = qWeights.map(scale);
+  const deeniyaatFields = dWeights.map(scale);
+  const allocatedExam =
+    quranFields.reduce((acc, w) => acc + w, 0) + deeniyaatFields.reduce((acc, w) => acc + w, 0);
+  const firstAssessmentTotal = Number(Math.max(4, examBudgetPct - allocatedExam).toFixed(2));
+
+  const totalExamLeafColumns = template.quranFields.length + 1 + template.deeniyaatFields.length;
+  const totalLeafColumns = 1 + (showClassColumn ? 1 : 0) + totalExamLeafColumns + 8;
+
+  return {
+    showClassColumn,
+    totalExamLeafColumns,
+    totalLeafColumns,
+    useDesktopFixedFit: totalExamLeafColumns <= 8,
+    colWidthsPct: {
+      student,
+      classCol,
+      quranFields,
+      firstAssessmentTotal,
+      deeniyaatFields,
+      attendance,
+      grandTotal,
+      percentage,
+      grade,
+      fee,
+      rank,
+      status,
+      actions,
+    },
+  };
+}
+
 /**
  * Swaps adjacent items in an assessment group array and normalizes `order` indices.
  */

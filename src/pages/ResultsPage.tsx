@@ -10,6 +10,7 @@ import { EmptyState } from '@/components/ui/StatCard';
 import { downloadClassResultsPdf } from '@/lib/pdfExport';
 import {
   buildDynamicResultsTableExport,
+  buildResultsTableLayout,
   isActiveRosterStudent,
   isClassArchived,
   resolveEffectiveExamTemplate,
@@ -17,7 +18,7 @@ import {
   sortClassesNaturally,
 } from '@/lib/maktabModel';
 import { UMBRELLA_NAME } from '@/lib/seedData';
-import { exportToCsv, formatCompactMark, formatNumber, getFeeStatusLabel, ordinalSuffix } from '@/lib/utils';
+import { cn, exportToCsv, formatCompactMark, formatNumber, getFeeStatusLabel, ordinalSuffix } from '@/lib/utils';
 
 export const ResultsPage: React.FC = () => {
   const {
@@ -29,7 +30,7 @@ export const ResultsPage: React.FC = () => {
     deleteExamResult,
     updateExamFieldTemplate,
   } = usePortal();
-  const { t, tTerm } = useLanguage();
+  const { isRtl, t, tTerm } = useLanguage();
   const [searchParams] = useSearchParams();
 
   const sortedActiveClasses = useMemo(
@@ -82,6 +83,11 @@ export const ResultsPage: React.FC = () => {
   const activeTemplate = useMemo(
     () => resolveEffectiveExamTemplate(db.examFieldTemplate),
     [db.examFieldTemplate]
+  );
+
+  const tableLayout = useMemo(
+    () => buildResultsTableLayout(selectedClassId, activeTemplate),
+    [selectedClassId, activeTemplate]
   );
 
   const selectedClass = selectedClassId === 'all' ? undefined : db.classes.find((c) => c.id === selectedClassId);
@@ -253,65 +259,135 @@ export const ResultsPage: React.FC = () => {
         />
       ) : (
         <div className="card overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-[#0F1E36] text-cream-100 text-xs uppercase tracking-wider">
+          <div
+            className={cn(
+              tableLayout.useDesktopFixedFit
+                ? 'overflow-x-auto lg:overflow-x-visible print:overflow-visible'
+                : 'overflow-x-auto print:overflow-visible'
+            )}
+          >
+            <table
+              data-testid="results-table"
+              className={cn(
+                'w-full min-w-[920px] print:min-w-0 text-[11px] xl:text-xs tabular-nums',
+                tableLayout.useDesktopFixedFit && 'lg:min-w-0 lg:table-fixed'
+              )}
+            >
+              <colgroup>
+                <col style={{ width: `${tableLayout.colWidthsPct.student}%` }} />
+                {tableLayout.showClassColumn && (
+                  <col style={{ width: `${tableLayout.colWidthsPct.classCol}%` }} />
+                )}
+                {tableLayout.colWidthsPct.quranFields.map((w, idx) => (
+                  <col key={`q-col-${activeTemplate.quranFields[idx]?.id ?? idx}`} style={{ width: `${w}%` }} />
+                ))}
+                <col style={{ width: `${tableLayout.colWidthsPct.firstAssessmentTotal}%` }} />
+                {tableLayout.colWidthsPct.deeniyaatFields.map((w, idx) => (
+                  <col key={`d-col-${activeTemplate.deeniyaatFields[idx]?.id ?? idx}`} style={{ width: `${w}%` }} />
+                ))}
+                <col style={{ width: `${tableLayout.colWidthsPct.attendance}%` }} />
+                <col style={{ width: `${tableLayout.colWidthsPct.grandTotal}%` }} />
+                <col style={{ width: `${tableLayout.colWidthsPct.percentage}%` }} />
+                <col style={{ width: `${tableLayout.colWidthsPct.grade}%` }} />
+                <col style={{ width: `${tableLayout.colWidthsPct.fee}%` }} />
+                <col style={{ width: `${tableLayout.colWidthsPct.rank}%` }} />
+                <col style={{ width: `${tableLayout.colWidthsPct.status}%` }} />
+                <col style={{ width: `${tableLayout.colWidthsPct.actions}%` }} />
+              </colgroup>
+              <thead className="bg-[#0F1E36] text-cream-100 text-[10px] xl:text-[11px] uppercase tracking-wide">
                 <tr>
-                  <th rowSpan={2} className="px-3 py-2.5 text-start whitespace-nowrap border-e border-navy-700/80">
-                    Roll
+                  <th
+                    rowSpan={2}
+                    className="px-1.5 sm:px-2 py-2 text-start border-e border-navy-700/80 whitespace-normal break-words leading-tight"
+                  >
+                    {t('dir.colStudent')}
                   </th>
-                  <th rowSpan={2} className="px-3 py-2.5 text-start whitespace-nowrap border-e border-navy-700/80">
-                    Student
-                  </th>
-                  <th rowSpan={2} className="px-3 py-2.5 text-start whitespace-nowrap border-e border-navy-700/80">
-                    Class
-                  </th>
+                  {tableLayout.showClassColumn && (
+                    <th
+                      rowSpan={2}
+                      data-testid="results-class-col"
+                      className="px-1.5 sm:px-2 py-2 text-start border-e border-navy-700/80 whitespace-normal break-words leading-tight"
+                    >
+                      {t('dir.colClass')}
+                    </th>
+                  )}
                   <th
                     colSpan={activeTemplate.quranFields.length + 1}
-                    className="px-3 py-2 text-center whitespace-nowrap border-b border-e border-navy-700/80 text-[#E5C158] font-extrabold"
+                    className="px-1.5 sm:px-2 py-1.5 text-center border-b border-e border-navy-700/80 text-[#E5C158] font-extrabold whitespace-normal break-words leading-tight"
                   >
                     {tTerm(activeTemplate.firstAssessmentLabel)} ({formatCompactMark(quranMaxTotal)} Marks)
                   </th>
                   <th
                     colSpan={activeTemplate.deeniyaatFields.length}
-                    className="px-3 py-2 text-center whitespace-nowrap border-b border-e border-navy-700/80 text-[#E5C158] font-extrabold"
+                    className="px-1.5 sm:px-2 py-1.5 text-center border-b border-e border-navy-700/80 text-[#E5C158] font-extrabold whitespace-normal break-words leading-tight"
                   >
                     {tTerm(activeTemplate.secondAssessmentLabel)} ({formatCompactMark(deeniyaatMaxTotal)} Marks)
                   </th>
-                  <th rowSpan={2} className="px-3 py-2.5 text-center whitespace-nowrap border-e border-navy-700/80">
+                  <th
+                    rowSpan={2}
+                    className="px-1 sm:px-1.5 py-2 text-center border-e border-navy-700/80 normal-case tracking-normal font-bold leading-tight whitespace-normal break-words"
+                  >
                     <div>{tTerm(activeTemplate.attendanceLabel)}</div>
                     <div className="text-[10px] font-normal text-cream-200/80 ltr-num">
-                      (/{formatCompactMark(activeTemplate.attendanceMaxMarks)})
+                      /{formatCompactMark(activeTemplate.attendanceMaxMarks)}
                     </div>
                   </th>
-                  <th rowSpan={2} className="px-3 py-2.5 text-center whitespace-nowrap border-e border-navy-700/80">
+                  <th
+                    rowSpan={2}
+                    className="px-1 sm:px-1.5 py-2 text-center border-e border-navy-700/80 normal-case tracking-normal font-bold leading-tight whitespace-normal break-words"
+                  >
                     <div>{t('exam.grandTotal')}</div>
                     <div className="text-[10px] font-normal text-[#E5C158] ltr-num">
-                      (/{formatCompactMark(overallMaxTotal)})
+                      /{formatCompactMark(overallMaxTotal)}
                     </div>
                   </th>
-                  <th rowSpan={2} className="px-3 py-2.5 text-center whitespace-nowrap">%</th>
-                  <th rowSpan={2} className="px-3 py-2.5 text-center whitespace-nowrap">Grade</th>
-                  <th rowSpan={2} className="px-3 py-2.5 text-center whitespace-nowrap">Fee</th>
-                  <th rowSpan={2} className="px-3 py-2.5 text-center whitespace-nowrap">Rank</th>
-                  <th rowSpan={2} className="px-3 py-2.5 text-center whitespace-nowrap">Status</th>
-                  <th rowSpan={2} className="px-3 py-2.5 text-end no-print whitespace-nowrap">Actions</th>
+                  <th rowSpan={2} className="px-1 py-2 text-center normal-case tracking-normal font-bold whitespace-nowrap">
+                    %
+                  </th>
+                  <th rowSpan={2} className="px-1 py-2 text-center normal-case tracking-normal font-bold whitespace-nowrap">
+                    {t('result.grade')}
+                  </th>
+                  <th rowSpan={2} className="px-1 py-2 text-center normal-case tracking-normal font-bold whitespace-nowrap">
+                    {t('dir.colFee')}
+                  </th>
+                  <th rowSpan={2} className="px-1 py-2 text-center normal-case tracking-normal font-bold whitespace-nowrap">
+                    {t('result.colRank')}
+                  </th>
+                  <th rowSpan={2} className="px-1 py-2 text-center normal-case tracking-normal font-bold whitespace-nowrap">
+                    {t('dir.colStatus')}
+                  </th>
+                  <th
+                    rowSpan={2}
+                    className="px-1.5 sm:px-2 py-2 text-end no-print normal-case tracking-normal font-bold whitespace-nowrap"
+                  >
+                    {t('result.colCard')}
+                  </th>
                 </tr>
-                <tr className="bg-navy-800/95 text-[11px] font-bold normal-case tracking-normal text-cream-100">
+                <tr className="bg-navy-800/95 text-[10px] xl:text-[11px] font-bold normal-case tracking-normal text-cream-100">
                   {activeTemplate.quranFields.map((f) => (
-                    <th key={f.id} className="px-2.5 py-2 text-center whitespace-nowrap border-e border-navy-700/60">
-                      <span>{tTerm(f.label)}</span>{' '}
-                      <span className="text-cream-300 font-normal ltr-num">(/{formatCompactMark(f.maxMarks)})</span>
+                    <th
+                      key={f.id}
+                      className="px-1 sm:px-1.5 py-1.5 text-center border-e border-navy-700/60 whitespace-normal break-words leading-tight"
+                    >
+                      <div>{tTerm(f.label)}</div>
+                      <div className="text-[10px] text-cream-300 font-normal ltr-num">
+                        /{formatCompactMark(f.maxMarks)}
+                      </div>
                     </th>
                   ))}
-                  <th className="px-2.5 py-2 text-center whitespace-nowrap border-e border-navy-700/80 bg-emerald-950/50 text-emerald-200 font-extrabold">
-                    <span>{tTerm(activeTemplate.firstAssessmentTotalLabel)}</span>{' '}
-                    <span className="font-normal ltr-num">(/{formatCompactMark(quranMaxTotal)})</span>
+                  <th className="px-1 sm:px-1.5 py-1.5 text-center border-e border-navy-700/80 bg-emerald-950/50 text-emerald-200 font-extrabold whitespace-normal break-words leading-tight">
+                    <div>{tTerm(activeTemplate.firstAssessmentTotalLabel)}</div>
+                    <div className="text-[10px] font-normal ltr-num">/{formatCompactMark(quranMaxTotal)}</div>
                   </th>
                   {activeTemplate.deeniyaatFields.map((f) => (
-                    <th key={f.id} className="px-2.5 py-2 text-center whitespace-nowrap border-e border-navy-700/80">
-                      <span>{tTerm(f.label)}</span>{' '}
-                      <span className="text-cream-300 font-normal ltr-num">(/{formatCompactMark(f.maxMarks)})</span>
+                    <th
+                      key={f.id}
+                      className="px-1 sm:px-1.5 py-1.5 text-center border-e border-navy-700/80 whitespace-normal break-words leading-tight"
+                    >
+                      <div>{tTerm(f.label)}</div>
+                      <div className="text-[10px] text-cream-300 font-normal ltr-num">
+                        /{formatCompactMark(f.maxMarks)}
+                      </div>
                     </th>
                   ))}
                 </tr>
@@ -331,41 +407,59 @@ export const ResultsPage: React.FC = () => {
 
                   return (
                   <tr key={r.student.id} className="hover:bg-cream-50/70">
-                    <td className="px-3 py-3 font-bold text-navy-700 whitespace-nowrap ltr-num">{r.student.rollNumber}</td>
-                    <td className="px-3 py-3 whitespace-nowrap">
-                      <p className="font-bold text-navy-900">{r.student.fullName}</p>
-                      <p className="text-[11px] text-navy-500">S/O {r.student.fatherName}</p>
-                    </td>
-                    <td className="px-3 py-3 whitespace-nowrap">
-                      {!cls ? (
-                        <span className="inline-flex items-center rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
-                          Unassigned / Removed
-                        </span>
-                      ) : clsArchived ? (
-                        <Link
-                          to={`/classes/${cls.id}`}
-                          className="inline-flex items-center gap-1 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 transition"
+                    <td className="px-1.5 sm:px-2 py-2 text-start">
+                      <div className="min-w-0">
+                        <p
+                          className="font-bold text-navy-900 truncate"
+                          title={`${r.student.rollNumber} · ${r.student.fullName}`}
                         >
-                          {cls.name} <span className="text-[10px] font-bold uppercase text-amber-700">• Archived</span>
-                        </Link>
-                      ) : (
-                        <Link
-                          to={`/classes/${cls.id}`}
-                          className="inline-flex items-center rounded-lg bg-sky-50 border border-sky-200 px-2.5 py-0.5 text-xs font-semibold text-sky-900 hover:bg-sky-100 transition"
+                          <span className="font-extrabold text-gold-800 ltr-num me-1">
+                            {r.student.rollNumber} ·
+                          </span>
+                          <span>{r.student.fullName}</span>
+                        </p>
+                        <p
+                          className="text-[10px] xl:text-[11px] text-navy-500 truncate"
+                          title={`S/O ${r.student.fatherName}`}
                         >
-                          {cls.name}
-                        </Link>
-                      )}
+                          S/O {r.student.fatherName}
+                        </p>
+                      </div>
                     </td>
+                    {tableLayout.showClassColumn && (
+                      <td className="px-1.5 sm:px-2 py-2 text-start">
+                        {!cls ? (
+                          <span className="inline-block max-w-full truncate rounded-md bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                            Unassigned
+                          </span>
+                        ) : clsArchived ? (
+                          <Link
+                            to={`/classes/${cls.id}`}
+                            title={`${cls.name} • Archived`}
+                            className="inline-block max-w-full truncate rounded-md bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 hover:bg-amber-100 transition"
+                          >
+                            {cls.name}
+                          </Link>
+                        ) : (
+                          <Link
+                            to={`/classes/${cls.id}`}
+                            title={cls.name}
+                            className="inline-block max-w-full truncate rounded-md bg-sky-50 border border-sky-200 px-1.5 py-0.5 text-[10px] font-semibold text-sky-900 hover:bg-sky-100 transition"
+                          >
+                            {cls.name}
+                          </Link>
+                        )}
+                      </td>
+                    )}
                     {activeTemplate.quranFields.map((f) => {
                       const cell = resolveTemplateFieldScore(r, f, activeTemplate.deeniyaatFields.length);
                       return (
-                        <td key={f.id} className="px-2.5 py-3 text-center font-medium text-navy-800 whitespace-nowrap ltr-num">
+                        <td key={f.id} className="px-1 sm:px-1.5 py-2 text-center font-medium text-navy-800 ltr-num whitespace-nowrap">
                           {cell.obtained !== null ? formatCompactMark(cell.obtained) : '—'}
                         </td>
                       );
                     })}
-                    <td className="px-2.5 py-3 text-center font-extrabold text-emerald-900 bg-emerald-50/45 whitespace-nowrap ltr-num">
+                    <td className="px-1 sm:px-1.5 py-2 text-center font-extrabold text-emerald-900 bg-emerald-50/45 ltr-num whitespace-nowrap">
                       {quranSubtotalObt !== null
                         ? `${formatCompactMark(quranSubtotalObt)} / ${formatCompactMark(quranSubtotalMaxDisp)}`
                         : '—'}
@@ -373,81 +467,98 @@ export const ResultsPage: React.FC = () => {
                     {activeTemplate.deeniyaatFields.map((f) => {
                       const cell = resolveTemplateFieldScore(r, f, activeTemplate.deeniyaatFields.length);
                       return (
-                        <td key={f.id} className="px-2.5 py-3 text-center font-semibold text-navy-800 whitespace-nowrap ltr-num">
+                        <td key={f.id} className="px-1 sm:px-1.5 py-2 text-center font-semibold text-navy-800 ltr-num whitespace-nowrap">
                           {cell.obtained !== null ? `${formatCompactMark(cell.obtained)} / ${formatCompactMark(cell.maxMarks)}` : '—'}
                         </td>
                       );
                     })}
-                    <td className="px-3 py-3 text-center font-semibold whitespace-nowrap ltr-num">
-                      {formatNumber(r.attendance.attendanceMarks)} / {formatCompactMark(r.attendance.attendanceMaxMarks)}
+                    <td className="px-1 sm:px-1.5 py-2 text-center font-semibold ltr-num leading-tight">
+                      <div>{formatNumber(r.attendance.attendanceMarks)}</div>
+                      <div className="text-[10px] font-normal text-navy-400">
+                        /{formatCompactMark(r.attendance.attendanceMaxMarks)}
+                      </div>
                     </td>
-                    <td className="px-3 py-3 text-center font-extrabold text-navy-900 whitespace-nowrap ltr-num">
-                      {formatNumber(r.grandTotal)} / {formatCompactMark(r.grandMaxMarks)}
+                    <td className="px-1 sm:px-1.5 py-2 text-center font-extrabold text-navy-900 ltr-num leading-tight">
+                      <div>{formatNumber(r.grandTotal)}</div>
+                      <div className="text-[10px] font-semibold text-navy-500">
+                        /{formatCompactMark(r.grandMaxMarks)}
+                      </div>
                     </td>
-                    <td className="px-3 py-3 text-center font-bold whitespace-nowrap ltr-num">{formatNumber(r.percentage)}%</td>
-                    <td className="px-3 py-3 text-center whitespace-nowrap"><Badge variant="navy">{r.grade}</Badge></td>
-                    <td className="px-3 py-3 text-center whitespace-nowrap"><FeeStatusBadge status={r.fee.status} /></td>
-                    <td className="px-3 py-3 text-center whitespace-nowrap">
+                    <td className="px-1 py-2 text-center font-bold ltr-num whitespace-nowrap">{formatNumber(r.percentage)}%</td>
+                    <td className="px-1 py-2 text-center">
+                      <Badge variant="navy" className="px-1.5 py-0.5 text-[10px] leading-tight">
+                        {r.grade}
+                      </Badge>
+                    </td>
+                    <td className="px-1 py-2 text-center">
+                      <FeeStatusBadge status={r.fee.status} compact />
+                    </td>
+                    <td className="px-1 py-2 text-center">
                       {r.isRankingEligible ? (
-                        <span className="inline-flex items-center rounded-lg bg-gold-100 border border-gold-300 px-2.5 py-0.5 text-xs font-extrabold text-gold-900">
+                        <span className="inline-flex items-center rounded-md bg-gold-100 border border-gold-300 px-1.5 py-0.5 text-[10px] font-extrabold text-gold-900 ltr-num">
                           {ordinalSuffix(r.officialRank)}
                         </span>
                       ) : (
-                        <span className="text-[11px] font-semibold text-red-600" title={r.ineligibilityReason || ''}>
+                        <span className="inline-block text-[10px] leading-tight font-semibold text-red-600 whitespace-normal" title={r.ineligibilityReason || ''}>
                           Not Eligible
                         </span>
                       )}
                     </td>
-                    <td className="px-3 py-3 text-center whitespace-nowrap">
+                    <td className="px-1 py-2 text-center">
                       {r.savedExam?.examStatus === 'draft' ? (
-                        <Badge variant="gold">Draft</Badge>
+                        <Badge variant="gold" className="px-1.5 py-0.5 text-[10px] leading-tight">Draft</Badge>
                       ) : r.savedExam?.examStatus === 'pending' ? (
-                        <Badge variant="amber">Pending</Badge>
+                        <Badge variant="amber" className="px-1.5 py-0.5 text-[10px] leading-tight">Pending</Badge>
                       ) : !r.isComplete ? (
-                        <Badge variant="amber">Incomplete</Badge>
+                        <Badge variant="amber" className="px-1 py-0.5 text-[9.5px] leading-tight tracking-tight">Incomplete</Badge>
                       ) : r.isPass ? (
-                        <Badge variant="green">Pass</Badge>
+                        <Badge variant="green" className="px-1.5 py-0.5 text-[10px] leading-tight">Pass</Badge>
                       ) : (
-                        <Badge variant="red">Fail</Badge>
+                        <Badge variant="red" className="px-1.5 py-0.5 text-[10px] leading-tight">Fail</Badge>
                       )}
                     </td>
-                    <td className="px-3 py-3 text-right no-print whitespace-nowrap space-x-2">
-                      {r.savedExam && r.savedExam.examStatus !== 'published' && (
-                        <button
-                          type="button"
-                          onClick={() => publishExamResult(r.savedExam!.id)}
-                          className="rounded-lg bg-emerald-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
+                    <td className="px-1.5 sm:px-2 py-2 text-end no-print">
+                      <div className="flex flex-col items-end gap-1">
+                        <Link
+                          to={r.savedExam ? `/results/${r.student.id}?examId=${encodeURIComponent(r.savedExam.id)}` : `/results/${r.student.id}`}
+                          className="inline-flex items-center gap-0.5 rounded-md bg-[#0F1E36] px-1.5 py-0.5 text-[10px] font-bold text-[#E5C158] hover:bg-navy-800 whitespace-nowrap transition"
+                          title="Open Official Result Card"
                         >
-                          Publish
-                        </button>
-                      )}
-                      {r.savedExam && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (confirm(`Delete saved exam result for ${r.student.fullName}?`)) {
-                              deleteExamResult(r.savedExam!.id);
-                            }
-                          }}
-                          className="p-1 text-navy-400 hover:text-red-600 inline-flex align-middle"
-                          title="Delete exam result"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                      <Link
-                        to={`/students/${r.student.id}`}
-                        className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 hover:underline"
-                        title="Add / Edit 300-Mark Exam"
-                      >
-                        <Edit3 className="h-3.5 w-3.5" /> Marks
-                      </Link>
-                      <Link
-                        to={r.savedExam ? `/results/${r.student.id}?examId=${encodeURIComponent(r.savedExam.id)}` : `/results/${r.student.id}`}
-                        className="text-xs font-bold text-navy-700 hover:text-gold-600"
-                      >
-                        Marksheet →
-                      </Link>
+                          Card <span aria-hidden="true">{isRtl ? '←' : '→'}</span>
+                        </Link>
+                        <div className="flex flex-wrap items-center justify-end gap-1">
+                          {r.savedExam && r.savedExam.examStatus !== 'published' && (
+                            <button
+                              type="button"
+                              onClick={() => publishExamResult(r.savedExam!.id)}
+                              className="rounded bg-emerald-600 px-1.5 py-0.5 text-[9.5px] font-bold text-white hover:bg-emerald-700 whitespace-nowrap"
+                            >
+                              Publish
+                            </button>
+                          )}
+                          <Link
+                            to={`/students/${r.student.id}`}
+                            className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-700 hover:underline whitespace-nowrap"
+                            title="Add / Edit 300-Mark Exam"
+                          >
+                            <Edit3 className="h-3 w-3" /> Marks
+                          </Link>
+                          {r.savedExam && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (confirm(`Delete saved exam result for ${r.student.fullName}?`)) {
+                                  deleteExamResult(r.savedExam!.id);
+                                }
+                              }}
+                              className="p-0.5 text-navy-400 hover:text-red-600 inline-flex align-middle"
+                              title="Delete exam result"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     </td>
                   </tr>
                   );

@@ -288,6 +288,7 @@ export const SingleStudentExamModal: React.FC<SingleStudentExamModalProps> = ({
                   min={0}
                   max={f.maxMarks}
                   step="any"
+                  inputMode="decimal"
                   value={scoresByFieldId[f.id] ?? ''}
                   onChange={(e) => {
                     const val = e.target.value;
@@ -320,6 +321,7 @@ export const SingleStudentExamModal: React.FC<SingleStudentExamModalProps> = ({
                   min={0}
                   max={f.maxMarks}
                   step="any"
+                  inputMode="decimal"
                   value={scoresByFieldId[f.id] ?? ''}
                   onChange={(e) => {
                     const val = e.target.value;
@@ -347,6 +349,7 @@ export const SingleStudentExamModal: React.FC<SingleStudentExamModalProps> = ({
                 min={0}
                 max={activeTemplate.attendanceMaxMarks}
                 step="any"
+                inputMode="decimal"
                 value={attendanceInput}
                 onChange={(e) => {
                   setAttendanceInput(e.target.value);
@@ -380,7 +383,7 @@ export const SingleStudentExamModal: React.FC<SingleStudentExamModalProps> = ({
                   ? `${formatNumber(liveComputation.grandObtained)} / ${formatCompactMark(liveComputation.grandMax)}`
                   : hasTypedAny
                     ? 'Invalid range'
-                    : `0.00 / ${formatCompactMark(liveComputation.grandMax)}`}
+                    : `0 / ${formatCompactMark(liveComputation.grandMax)}`}
               </p>
             </div>
           </div>

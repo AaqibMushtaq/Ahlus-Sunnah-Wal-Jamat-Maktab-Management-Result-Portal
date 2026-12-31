@@ -636,9 +636,9 @@ export async function loadPortalDatabaseFromSupabase(
           Math.round((qObtained + dObtained + Number(r.attendance_marks ?? 0)) * 100) / 100
       );
       const aObtained =
-        aMax > 100 && hasUncappedGrand
+        aMax !== 100 && hasUncappedGrand
           ? Math.max(0, Math.round((grandObtained - qObtained - dObtained) * 100) / 100)
-          : Number(r.attendance_marks ?? 0);
+          : Math.round((Number(r.attendance_marks ?? 0) + Number.EPSILON) * 100) / 100;
       const percentage =
         grandMax > 0 ? Math.round((grandObtained / grandMax) * 10000) / 100 : 0;
 
@@ -677,11 +677,11 @@ export async function loadPortalDatabaseFromSupabase(
         attendanceMax: aMax,
         attendancePresentDays:
           r.attendance_present_days !== null && r.attendance_present_days !== undefined
-            ? Number(r.attendance_present_days)
+            ? Math.round((Number(r.attendance_present_days) + Number.EPSILON) * 100) / 100
             : null,
         attendanceWorkingDays:
           r.attendance_working_days !== null && r.attendance_working_days !== undefined
-            ? Number(r.attendance_working_days)
+            ? Math.round((Number(r.attendance_working_days) + Number.EPSILON) * 100) / 100
             : null,
         attendanceSundaysCount:
           r.attendance_sundays_count !== null && r.attendance_sundays_count !== undefined

@@ -404,4 +404,43 @@ describe('Redesigned A4 Official Academic Result Card', () => {
     const css = fs.readFileSync(path.resolve(process.cwd(), 'src/index.css'), 'utf8');
     expect(css).toMatch(/@media print\s*\{[\s\S]*@page\s*\{\s*size:\s*A4 portrait;\s*margin:\s*8mm;\s*\}/);
   });
+
+  it('renders decimal attendance (28.5 present, 1.5 absent, 30 total) cleanly without trailing .00 noise and enables decimal inputs', () => {
+    setupCardFixture({ examType: 'monthly' });
+    const base = stateHolder.db.examResults![0];
+    const decimalExam: SavedExamResultRecord = {
+      ...base,
+      id: 'er-decimal-card',
+      attendanceObtained: 95,
+      attendancePresentDays: 28.5,
+      attendanceWorkingDays: 30,
+      attendanceSundaysCount: 5,
+      attendanceMonths: [{ monthKey: '2026-11', workingDays: 30, presentDays: 28.5 }],
+      grandObtained: 270,
+      percentage: 90,
+    };
+    stateHolder.db.examResults = [decimalExam];
+    stateHolder.results = applySavedExamResultsToClassResults({
+      baseResults: stateHolder.results,
+      examResults: [decimalExam],
+      session: stateHolder.db.sessions[0],
+      settings: stateHolder.db.settings,
+    });
+
+    const html = renderCard('/results/st-card-1?examId=er-decimal-card');
+    expect(html).toContain('Total: 30');
+    expect(html).toContain('P: 28.5');
+    expect(html).toContain('A: 1.5');
+    expect(html).toContain('>95<');
+    expect(html).toContain('>270<');
+    expect(html).not.toContain('>270.00<');
+    expect(html).not.toContain('>95.00<');
+
+    const attPageSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/AttendancePage.tsx'), 'utf8');
+    const profilePageSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/StudentProfilePage.tsx'), 'utf8');
+    expect(attPageSrc).toContain('step="any"');
+    expect(attPageSrc).toContain('inputMode="decimal"');
+    expect(profilePageSrc).toContain('step="any"');
+    expect(profilePageSrc).toContain('inputMode="decimal"');
+  });
 });

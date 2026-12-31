@@ -4,7 +4,7 @@ import { FileBarChart2, FileSpreadsheet, Printer } from 'lucide-react';
 import { usePortal } from '@/context/PortalContext';
 import { Badge, FeeStatusBadge } from '@/components/ui/Badge';
 import { isArchivedStudent, isClassArchived, sortClassesNaturally } from '@/lib/maktabModel';
-import { exportToCsv, formatCurrency, formatDate, formatNumber, getFeeStatusLabel, ordinalSuffix } from '@/lib/utils';
+import { exportToCsv, formatCompactMark, formatCurrency, formatDate, formatNumber, getFeeStatusLabel, ordinalSuffix } from '@/lib/utils';
 
 type ReportType =
   | 'class_results'
@@ -246,9 +246,9 @@ export const ReportsPage: React.FC = () => {
                   <tr key={r.student.id}>
                     <td className="px-4 py-2.5">{r.student.rollNumber}</td>
                     <td className="px-4 py-2.5 font-bold">{r.student.fullName}</td>
-                    <td className="px-4 py-2.5 text-center">{r.attendance.totalWorkingDays}</td>
-                    <td className="px-4 py-2.5 text-center font-bold">{r.attendance.totalPresentDays}</td>
-                    <td className="px-4 py-2.5 text-center text-red-600">{r.attendance.totalAbsentDays}</td>
+                    <td className="px-4 py-2.5 text-center">{formatCompactMark(r.attendance.totalWorkingDays)}</td>
+                    <td className="px-4 py-2.5 text-center font-bold">{formatCompactMark(r.attendance.totalPresentDays)}</td>
+                    <td className="px-4 py-2.5 text-center text-red-600">{formatCompactMark(r.attendance.totalAbsentDays)}</td>
                     <td className="px-4 py-2.5 text-center">{formatNumber(r.attendance.attendancePercentage)}%</td>
                     <td className="px-4 py-2.5 text-center font-extrabold">{formatNumber(r.attendance.attendanceMarks)}</td>
                   </tr>

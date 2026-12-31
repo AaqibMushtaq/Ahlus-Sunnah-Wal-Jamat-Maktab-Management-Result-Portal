@@ -445,6 +445,7 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
                           min={0}
                           max={aMax}
                           step="any"
+                          inputMode="decimal"
                           value={draft.attendance}
                           onChange={(e) => updateCell(s.id, 'attendance', e.target.value)}
                           placeholder={`0–${formatCompactMark(aMax)}`}
@@ -560,6 +561,7 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
                               min={0}
                               max={aMax}
                               step="any"
+                              inputMode="decimal"
                               aria-label={`${s.fullName} ${activeTemplate.attendanceLabel} marks`}
                               value={draft.attendance}
                               onChange={(e) => updateCell(s.id, 'attendance', e.target.value)}

@@ -21,10 +21,8 @@ import type {
   TieStrategy,
 } from '@/types/database';
 
-export function round2(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return Math.round((value + Number.EPSILON) * 100) / 100;
-}
+import { formatCompactMark, round2 } from '@/lib/utils';
+export { round2 } from '@/lib/utils';
 
 export const MONTH_NAMES = [
   'January',
@@ -135,7 +133,7 @@ export function calculateMonthWorkingDays(
   const calculatedWorkingDays = Math.max(0, calendarDays - weeklyOffCount - effectiveHolidayCount);
   const effectiveWorkingDays =
     manualWorkingDays !== null && Number.isFinite(manualWorkingDays)
-      ? Math.max(0, Math.min(calendarDays, Math.round(manualWorkingDays)))
+      ? Math.max(0, Math.min(calendarDays, round2(manualWorkingDays)))
       : calculatedWorkingDays;
 
   return {
@@ -149,9 +147,51 @@ export function calculateMonthWorkingDays(
 
 export function getEffectiveWorkingDays(period: AttendancePeriod): number {
   if (period.manualWorkingDays !== null && Number.isFinite(period.manualWorkingDays)) {
-    return Math.max(0, period.manualWorkingDays);
+    return round2(Math.max(0, period.manualWorkingDays));
   }
-  return Math.max(0, period.calculatedWorkingDays);
+  return round2(Math.max(0, period.calculatedWorkingDays));
+}
+
+/**
+ * Validates monthly attendance counts (supports decimals such as 28.5).
+ */
+export function validateAttendanceCounts(input: {
+  totalDays: number;
+  presentDays: number | null;
+  absentDays?: number | null;
+}): string | null {
+  const { totalDays, presentDays, absentDays } = input;
+  if (!Number.isFinite(totalDays) || totalDays < 0) {
+    return 'Working days cannot be negative.';
+  }
+  const safeTotal = round2(totalDays);
+  if (presentDays !== null) {
+    if (!Number.isFinite(presentDays)) return 'Enter a valid number.';
+    if (presentDays < 0) return 'Present days cannot be negative.';
+    const safePresent = round2(presentDays);
+    if (safePresent > safeTotal) {
+      return `Present days (${formatCompactMark(safePresent)}) cannot exceed total days (${formatCompactMark(safeTotal)}).`;
+    }
+    if (absentDays !== undefined && absentDays !== null) {
+      if (!Number.isFinite(absentDays)) return 'Enter a valid number.';
+      if (absentDays < 0) return 'Absent days cannot be negative.';
+      const safeAbsent = round2(absentDays);
+      if (safeAbsent > safeTotal) {
+        return `Absent days (${formatCompactMark(safeAbsent)}) cannot exceed total days (${formatCompactMark(safeTotal)}).`;
+      }
+      if (round2(safePresent + safeAbsent) > safeTotal) {
+        return `Present + Absent (${formatCompactMark(round2(safePresent + safeAbsent))}) cannot exceed total days (${formatCompactMark(safeTotal)}).`;
+      }
+    }
+  } else if (absentDays !== undefined && absentDays !== null) {
+    if (!Number.isFinite(absentDays)) return 'Enter a valid number.';
+    if (absentDays < 0) return 'Absent days cannot be negative.';
+    const safeAbsent = round2(absentDays);
+    if (safeAbsent > safeTotal) {
+      return `Absent days (${formatCompactMark(safeAbsent)}) cannot exceed total days (${formatCompactMark(safeTotal)}).`;
+    }
+  }
+  return null;
 }
 
 /**
@@ -164,8 +204,10 @@ export function validatePresentDays(
   if (presentDays === null) return null; // Missing is allowed and tracked
   if (!Number.isFinite(presentDays)) return 'Enter a valid number.';
   if (presentDays < 0) return 'Present days cannot be negative.';
-  if (presentDays > workingDays) {
-    return `Present days (${presentDays}) cannot exceed working days (${workingDays}).`;
+  const safePresent = round2(presentDays);
+  const safeWorking = round2(workingDays);
+  if (safePresent > safeWorking) {
+    return `Present days (${formatCompactMark(safePresent)}) cannot exceed working days (${formatCompactMark(safeWorking)}).`;
   }
   return null;
 }
@@ -193,13 +235,14 @@ export function calculateAttendanceSummary(
   const breakdown = sortedPeriods.map((period) => {
     const workingDays = getEffectiveWorkingDays(period);
     const rec = recordMap.get(period.id);
-    const presentDays = rec && rec.presentDays !== null && Number.isFinite(rec.presentDays)
-      ? rec.presentDays
-      : null;
+    const presentDays =
+      rec && rec.presentDays !== null && Number.isFinite(rec.presentDays)
+        ? round2(rec.presentDays)
+        : null;
 
-    totalWorkingDays += workingDays;
+    totalWorkingDays = round2(totalWorkingDays + workingDays);
     if (presentDays !== null) {
-      totalPresentDays += presentDays;
+      totalPresentDays = round2(totalPresentDays + presentDays);
       enteredPeriodsCount++;
     }
 

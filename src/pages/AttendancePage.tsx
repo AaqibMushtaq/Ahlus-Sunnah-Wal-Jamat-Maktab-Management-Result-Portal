@@ -11,7 +11,7 @@ import { Modal } from '@/components/ui/Modal';
 import { Badge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/StatCard';
 import { isActiveRosterStudent, isClassArchived, sortClassesNaturally } from '@/lib/maktabModel';
-import { formatDate, formatNumber } from '@/lib/utils';
+import { formatCompactMark, formatDate, formatNumber, round2 } from '@/lib/utils';
 
 export const AttendancePage: React.FC = () => {
   const {
@@ -41,6 +41,9 @@ export const AttendancePage: React.FC = () => {
   const [holidayName, setHolidayName] = useState('');
   const [modalError, setModalError] = useState('');
   const [cellErrors, setCellErrors] = useState<Record<string, string>>({});
+  const [cellDrafts, setCellDrafts] = useState<Record<string, string>>({});
+  const [manualDrafts, setManualDrafts] = useState<Record<string, string>>({});
+  const [manualErrors, setManualErrors] = useState<Record<string, string>>({});
 
   const sessionPeriods = useMemo(
     () =>
@@ -71,7 +74,9 @@ export const AttendancePage: React.FC = () => {
     [db.students, currentSession, selectedClassId]
   );
 
-  const totalWorkingDays = sessionPeriods.reduce((s, p) => s + getEffectiveWorkingDays(p), 0);
+  const totalWorkingDays = round2(
+    sessionPeriods.reduce((s, p) => s + getEffectiveWorkingDays(p), 0)
+  );
 
   const handleAddPeriod = (e: React.FormEvent) => {
     e.preventDefault();
@@ -104,6 +109,7 @@ export const AttendancePage: React.FC = () => {
 
   const handlePresentChange = (periodId: string, studentId: string, raw: string) => {
     const key = `${studentId}:${periodId}`;
+    setCellDrafts((prev) => ({ ...prev, [key]: raw }));
     if (raw.trim() === '') {
       upsertAttendanceRecord(periodId, studentId, null);
       setCellErrors((prev) => {
@@ -113,8 +119,14 @@ export const AttendancePage: React.FC = () => {
       });
       return;
     }
-    const num = Number(raw);
-    const res = upsertAttendanceRecord(periodId, studentId, num);
+    const num = Number.parseFloat(raw);
+    const validSyntax = /^-?\d+(\.\d*)?$/.test(raw.trim());
+    if (!validSyntax || !Number.isFinite(num)) {
+      const msg = 'Enter a valid decimal number.';
+      setCellErrors((prev) => ({ ...prev, [key]: msg }));
+      return;
+    }
+    const res = upsertAttendanceRecord(periodId, studentId, round2(num));
     if (!res.ok) {
       setCellErrors((prev) => ({ ...prev, [key]: res.error || 'Invalid value' }));
       notify('error', 'Invalid attendance entry', res.error);
@@ -125,6 +137,33 @@ export const AttendancePage: React.FC = () => {
         return next;
       });
     }
+  };
+
+  const handleManualWorkingChange = (periodId: string, calendarDays: number, raw: string) => {
+    setManualDrafts((prev) => ({ ...prev, [periodId]: raw }));
+    const trimmed = raw.trim();
+    if (trimmed === '') {
+      updateAttendancePeriod(periodId, { manualWorkingDays: null });
+      setManualErrors((prev) => {
+        const next = { ...prev };
+        delete next[periodId];
+        return next;
+      });
+      return;
+    }
+    const parsed = Number.parseFloat(trimmed);
+    const validSyntax = /^-?\d+(\.\d*)?$/.test(trimmed);
+    if (!validSyntax || !Number.isFinite(parsed) || parsed < 0 || parsed > calendarDays) {
+      const msg = `Enter 0 to ${calendarDays} days (e.g. 28.5).`;
+      setManualErrors((prev) => ({ ...prev, [periodId]: msg }));
+      return;
+    }
+    setManualErrors((prev) => {
+      const next = { ...prev };
+      delete next[periodId];
+      return next;
+    });
+    updateAttendancePeriod(periodId, { manualWorkingDays: round2(parsed) });
   };
 
   const toggleWeeklyOff = (periodId: string, currentOffs: number[], weekday: number) => {
@@ -189,7 +228,7 @@ export const AttendancePage: React.FC = () => {
                 </div>
                 <div>
                   <p className="text-[10px] font-semibold text-navy-400 uppercase">Working</p>
-                  <p className="font-extrabold text-emerald-700">{effWorking}</p>
+                  <p className="font-extrabold text-emerald-700">{formatCompactMark(effWorking)}</p>
                 </div>
               </div>
 
@@ -216,22 +255,41 @@ export const AttendancePage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-2 pt-1 border-t border-cream-200">
-                <span className="text-[11px] font-semibold text-navy-500">Manual override:</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={period.calendarDays}
-                  value={period.manualWorkingDays ?? ''}
-                  placeholder={String(period.calculatedWorkingDays)}
-                  onChange={(e) => {
-                    const val = e.target.value.trim();
-                    updateAttendancePeriod(period.id, {
-                      manualWorkingDays: val === '' ? null : Number(val),
-                    });
-                  }}
-                  className="w-20 rounded-lg border border-cream-300 px-2 py-1 text-xs font-bold text-right focus:border-gold-500 focus:outline-none"
-                />
+              <div className="pt-1 border-t border-cream-200 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-navy-500">Manual override:</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={period.calendarDays}
+                    step="any"
+                    inputMode="decimal"
+                    value={
+                      Object.prototype.hasOwnProperty.call(manualDrafts, period.id)
+                        ? manualDrafts[period.id]
+                        : period.manualWorkingDays ?? ''
+                    }
+                    placeholder={String(period.calculatedWorkingDays)}
+                    onChange={(e) => handleManualWorkingChange(period.id, period.calendarDays, e.target.value)}
+                    onBlur={() => {
+                      if (!manualErrors[period.id]) {
+                        setManualDrafts((prev) => {
+                          const next = { ...prev };
+                          delete next[period.id];
+                          return next;
+                        });
+                      }
+                    }}
+                    className={`w-20 rounded-lg border px-2 py-1 text-xs font-bold text-right focus:outline-none ${
+                      manualErrors[period.id]
+                        ? 'border-red-500 bg-red-50 text-red-900'
+                        : 'border-cream-300 focus:border-gold-500'
+                    }`}
+                  />
+                </div>
+                {manualErrors[period.id] && (
+                  <p className="text-[10px] font-semibold text-red-600 text-right">{manualErrors[period.id]}</p>
+                )}
               </div>
             </div>
           );
@@ -273,7 +331,7 @@ export const AttendancePage: React.FC = () => {
             </select>
           </div>
           <div className="flex items-center gap-3 text-xs">
-            <Badge variant="navy">Total Working Days: {totalWorkingDays}</Badge>
+            <Badge variant="navy">Total Working Days: {formatCompactMark(totalWorkingDays)}</Badge>
             <Badge variant="gold">Max Marks: {currentSession?.attendanceMaxMarks}</Badge>
           </div>
         </div>
@@ -297,7 +355,7 @@ export const AttendancePage: React.FC = () => {
                     <th key={p.id} className="px-3 py-3 text-center whitespace-nowrap">
                       <div>{p.label}</div>
                       <div className="text-[10px] font-normal text-gold-300">
-                        Max {getEffectiveWorkingDays(p)} days
+                        Max {formatCompactMark(getEffectiveWorkingDays(p))} days
                       </div>
                     </th>
                   ))}
@@ -338,21 +396,38 @@ export const AttendancePage: React.FC = () => {
                               type="number"
                               min={0}
                               max={getEffectiveWorkingDays(p)}
-                              step="0.5"
-                              value={rec?.presentDays ?? ''}
+                              step="any"
+                              inputMode="decimal"
+                              value={
+                                Object.prototype.hasOwnProperty.call(cellDrafts, errKey)
+                                  ? cellDrafts[errKey]
+                                  : rec?.presentDays ?? ''
+                              }
                               placeholder="—"
                               onChange={(e) => handlePresentChange(p.id, student.id, e.target.value)}
+                              onBlur={() => {
+                                if (!cellErrors[errKey]) {
+                                  setCellDrafts((prev) => {
+                                    const next = { ...prev };
+                                    delete next[errKey];
+                                    return next;
+                                  });
+                                }
+                              }}
                               className={`w-20 rounded-lg border px-2 py-1.5 text-center text-sm font-semibold focus:outline-none focus:ring-2 ${
                                 hasErr
                                   ? 'border-red-500 bg-red-50 text-red-900 focus:ring-red-200'
                                   : 'border-cream-300 bg-white focus:border-gold-500 focus:ring-gold-200'
                               }`}
                             />
+                            {hasErr && (
+                              <p className="text-[10px] font-semibold text-red-600 mt-0.5">{cellErrors[errKey]}</p>
+                            )}
                           </td>
                         );
                       })}
-                      <td className="px-3 py-3 text-center font-bold text-navy-900">{summary.totalPresentDays}</td>
-                      <td className="px-3 py-3 text-center font-semibold text-red-600">{summary.totalAbsentDays}</td>
+                      <td className="px-3 py-3 text-center font-bold text-navy-900">{formatCompactMark(summary.totalPresentDays)}</td>
+                      <td className="px-3 py-3 text-center font-semibold text-red-600">{formatCompactMark(summary.totalAbsentDays)}</td>
                       <td className="px-4 py-3 text-center">
                         <span className="inline-flex items-center rounded-lg bg-navy-800 px-2.5 py-1 text-xs font-extrabold text-gold-300">
                           {formatNumber(summary.attendanceMarks)}

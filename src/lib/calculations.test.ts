@@ -8,9 +8,12 @@ import {
   getCalendarDaysInMonth,
   isActiveRosterStudent,
   isArchivedStudent,
+  round2,
+  validateAttendanceCounts,
   validateObtainedMarks,
   validatePresentDays,
 } from './calculations';
+import { formatNumber } from './utils';
 import type {
   AcademicSession,
   ApplicationSettings,
@@ -524,5 +527,50 @@ describe('Eligibility-Based Automatic Merit Ranking', () => {
     expect(results.some((r) => r.student.id === 'bilal')).toBe(false);
     expect(results.find((r) => r.student.id === 'ahmad')!.officialRank).toBe(1);
     expect(results.find((r) => r.student.id === 'zaid')!.officialRank).toBe(2);
+  });
+
+  it('supports decimal attendance (e.g. 28.5 present + 1.5 absent = 30) with zero float drift and clean formatting', () => {
+    const manualDec = calculateMonthWorkingDays(2026, 11, [0], [], 28.5);
+    expect(manualDec.effectiveWorkingDays).toBe(28.5);
+
+    const periodsDec: AttendancePeriod[] = [
+      { id: 'pd-1', sessionId: 'sess-1', label: 'Nov', year: 2026, month: 11, calendarDays: 30, weeklyOffDays: [0], weeklyOffCount: 5, holidayCount: 0, calculatedWorkingDays: 25, manualWorkingDays: 30, displayOrder: 1, createdAt: now, updatedAt: now },
+      { id: 'pd-2', sessionId: 'sess-1', label: 'Dec', year: 2026, month: 12, calendarDays: 31, weeklyOffDays: [0], weeklyOffCount: 4, holidayCount: 0, calculatedWorkingDays: 27, manualWorkingDays: 0.2, displayOrder: 2, createdAt: now, updatedAt: now },
+    ];
+    const recordsDec: AttendanceRecord[] = [
+      { id: 'rd-1', sessionId: 'sess-1', attendancePeriodId: 'pd-1', studentId: 's-dec', presentDays: 28.5, updatedAt: now },
+      { id: 'rd-2', sessionId: 'sess-1', attendancePeriodId: 'pd-2', studentId: 's-dec', presentDays: 0.1, updatedAt: now },
+    ];
+    const summaryDec = calculateAttendanceSummary('s-dec', periodsDec, recordsDec, 100);
+    expect(summaryDec.totalWorkingDays).toBe(30.2);
+    expect(summaryDec.totalPresentDays).toBe(28.6);
+    expect(summaryDec.totalAbsentDays).toBe(1.6);
+
+    const singlePeriodSummary = calculateAttendanceSummary(
+      's-single',
+      [{ ...periodsDec[0], id: 'p-one', manualWorkingDays: 30 }],
+      [{ id: 'r-one', sessionId: 'sess-1', attendancePeriodId: 'p-one', studentId: 's-single', presentDays: 28.5, updatedAt: now }],
+      100
+    );
+    expect(singlePeriodSummary.totalWorkingDays).toBe(30);
+    expect(singlePeriodSummary.totalPresentDays).toBe(28.5);
+    expect(singlePeriodSummary.totalAbsentDays).toBe(1.5);
+    expect(singlePeriodSummary.attendanceMarks).toBe(95);
+    expect(round2(0.1 + 0.2)).toBe(0.3);
+
+    expect(formatNumber(28.5)).toBe('28.5');
+    expect(formatNumber(28)).toBe('28');
+    expect(formatNumber(122)).toBe('122');
+    expect(formatNumber(85.25)).toBe('85.25');
+    expect(formatNumber(0.1 + 0.2)).toBe('0.3');
+
+    // Validation rejects NaN, negative, Present > Total, Absent > Total, and Present + Absent > Total
+    expect(validatePresentDays(Number.NaN, 30)).toBeTruthy();
+    expect(validatePresentDays(-0.5, 30)).toBeTruthy();
+    expect(validatePresentDays(28.5, 28)).toBeTruthy();
+    expect(validatePresentDays(28.5, 30)).toBeNull();
+    expect(validateAttendanceCounts({ totalDays: 30, presentDays: 28.5, absentDays: 1.5 })).toBeNull();
+    expect(validateAttendanceCounts({ totalDays: 30, presentDays: 28.5, absentDays: 2 })).toBeTruthy();
+    expect(validateAttendanceCounts({ totalDays: 30, presentDays: null, absentDays: 31 })).toBeTruthy();
   });
 });

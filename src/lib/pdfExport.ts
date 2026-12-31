@@ -16,7 +16,7 @@ import {
   resolveScopedResultRowBadge,
 } from '@/lib/maktabModel';
 import { UMBRELLA_NAME } from '@/lib/seedData';
-import { formatCompactMark, formatDate, getFeeStatusLabel, ordinalSuffix } from '@/lib/utils';
+import { formatCompactMark, formatDate, formatNumber, getFeeStatusLabel, ordinalSuffix } from '@/lib/utils';
 
 export const A4_WIDTH_MM = 210;
 export const A4_HEIGHT_MM = 297;
@@ -614,7 +614,7 @@ export function renderFallbackStudentResultPdf(
           : 'Pending';
     const pctText =
       s.maxMarks > 0 && s.obtainedMarks !== null
-        ? `${((s.obtainedMarks / s.maxMarks) * 100).toFixed(2)}%`
+        ? `${formatNumber((s.obtainedMarks / s.maxMarks) * 100)}%`
         : '—';
 
     examRowsBody.push([
@@ -639,7 +639,7 @@ export function renderFallbackStudentResultPdf(
         displayTpl.firstAssessmentTotalLabel,
         formatCompactMark(quranSubObt),
         formatCompactMark(quranSubMax),
-        quranSubMax > 0 ? `${((quranSubObt / quranSubMax) * 100).toFixed(2)}%` : '—',
+        quranSubMax > 0 ? `${formatNumber((quranSubObt / quranSubMax) * 100)}%` : '—',
         subBadge.statusKey === 'passed' ? 'Passed' : 'Failed',
         result.savedExam?.subjectRemarks?.quran_subtotal || '—',
       ]);
@@ -647,18 +647,18 @@ export function renderFallbackStudentResultPdf(
   });
 
   examRowsBody.push([
-    `${displayTpl.attendanceLabel} (Total Days: ${formatCompactMark(result.attendance.totalWorkingDays)} · Present: ${formatCompactMark(result.attendance.totalPresentDays)} · Absent: ${formatCompactMark(result.attendance.totalAbsentDays)})`,
-    result.attendance.attendanceMarks.toFixed(2),
+    `${displayTpl.attendanceLabel} (Total: ${formatCompactMark(result.attendance.totalWorkingDays)} · P: ${formatCompactMark(result.attendance.totalPresentDays)} · A: ${formatCompactMark(result.attendance.totalAbsentDays)})`,
+    formatNumber(result.attendance.attendanceMarks),
     formatCompactMark(result.attendance.attendanceMaxMarks),
-    `${result.attendance.attendancePercentage.toFixed(2)}%`,
+    `${formatNumber(result.attendance.attendancePercentage)}%`,
     '—',
     result.savedExam?.subjectRemarks?.attendance || '—',
   ]);
   examRowsBody.push([
     'Grand Total',
-    result.grandTotal.toFixed(2),
+    formatNumber(result.grandTotal),
     formatCompactMark(result.grandMaxMarks),
-    `${result.percentage.toFixed(2)}%`,
+    `${formatNumber(result.percentage)}%`,
     `Grade ${result.grade}`,
     result.savedExam?.remarks || result.gradeRemarks || '—',
   ]);
@@ -818,8 +818,8 @@ export function downloadClassResultsPdf(
     const rawRow = exported.rows[rIdx];
     return rawRow
       .map((val, cIdx) => {
-        if (cIdx === examTotalIdx) return `${r.exam.examObtained}/${r.exam.examMaxMarks}`;
-        if (cIdx === grandTotalIdx) return `${r.grandTotal.toFixed(2)}/${r.grandMaxMarks}`;
+        if (cIdx === examTotalIdx) return `${formatCompactMark(r.exam.examObtained)}/${formatCompactMark(r.exam.examMaxMarks)}`;
+        if (cIdx === grandTotalIdx) return `${formatNumber(r.grandTotal)}/${formatCompactMark(r.grandMaxMarks)}`;
         return String(val ?? '—');
       })
       .filter((_, cIdx) => !skipIndices.has(cIdx));

@@ -294,6 +294,9 @@ describe('Redesigned A4 Official Academic Result Card', () => {
     expect(articleHtml).not.toContain('<tr class="bg-amber-50/75 border-s-4');
     expect(articleHtml).not.toContain('no-print');
     expect(articleHtml).not.toContain('Download PDF');
+    expect(html).not.toContain('Download PDF');
+    expect(html).not.toContain('Generating PDF...');
+    expect(html).toContain('Print');
 
     // Student Details must NEVER clip descenders with overflow-hidden or truncate, and keeps single-line CLASS + min-w-0 + 1.35 line-height
     expect(detailsHtml).toContain('data-testid="card-class-value"');

@@ -7,14 +7,12 @@ import {
   BookOpen,
   CheckCircle2,
   Clock,
-  Download,
   Printer,
   ShieldCheck,
 } from 'lucide-react';
 import { usePortal } from '@/context/PortalContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { Badge } from '@/components/ui/Badge';
-import { downloadStudentResultPdf } from '@/lib/pdfExport';
 import {
   applySavedExamResultsToClassResults,
   computeResultPreviewScale,
@@ -34,7 +32,6 @@ export const StudentResultPage: React.FC = () => {
   const { isRtl, t, tTerm } = useLanguage();
   const cardRef = useRef<HTMLElement | null>(null);
   const previewStageRef = useRef<HTMLDivElement | null>(null);
-  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const [previewScale, setPreviewScale] = useState(1);
   const [scaledBoxHeight, setScaledBoxHeight] = useState<number | null>(null);
 
@@ -337,18 +334,6 @@ export const StudentResultPage: React.FC = () => {
     );
   };
 
-  const handleDownloadPdf = async () => {
-    if (isDownloadingPdf) return;
-    setIsDownloadingPdf(true);
-    try {
-      await downloadStudentResultPdf(result, session, db.settings, db.examFieldTemplate, {
-        element: cardRef.current,
-      });
-    } finally {
-      setIsDownloadingPdf(false);
-    }
-  };
-
   return (
     <div className="flex flex-col gap-2 lg:gap-2.5 lg:h-[calc(100vh-var(--topbar-h,6.5rem))] lg:overflow-hidden max-w-[820px] mx-auto w-full bg-[#FAF8F3] print:p-0 print:h-auto print:overflow-visible print:bg-white print:max-w-none print:gap-0 overflow-x-hidden">
       {/* Slim Web Action Bar (Hidden in Print) */}
@@ -363,16 +348,7 @@ export const StudentResultPage: React.FC = () => {
         >
           <ArrowLeft className={cn('h-3.5 w-3.5', isRtl && 'rotate-180')} /> {t('common.back')}
         </Link>
-        <div className="hidden sm:flex flex-wrap gap-2">
-          <button
-            type="button"
-            disabled={isDownloadingPdf}
-            onClick={() => void handleDownloadPdf()}
-            className="btn-gold px-3 py-1 text-xs disabled:opacity-70"
-          >
-            <Download className="h-3.5 w-3.5" />{' '}
-            {isDownloadingPdf ? t('common.downloadingPdf') : t('common.downloadPdf')}
-          </button>
+        <div className="hidden sm:flex items-center gap-2">
           <button type="button" onClick={() => window.print()} className="btn-primary px-3 py-1 text-xs">
             <Printer className="h-3.5 w-3.5" /> {t('common.print')}
           </button>
@@ -1301,19 +1277,10 @@ export const StudentResultPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Mobile Bottom Action Buttons (Strictly outside the A4 Result Card) */}
-      <div className="sm:hidden grid grid-cols-2 gap-2.5 pt-1 shrink-0 no-print">
-        <button type="button" onClick={() => window.print()} className="btn-primary py-2 text-xs">
+      {/* Mobile Bottom Print Button (Strictly outside the A4 Result Card) */}
+      <div className="sm:hidden pt-1 shrink-0 no-print">
+        <button type="button" onClick={() => window.print()} className="btn-primary w-full py-2.5 text-xs">
           <Printer className="h-4 w-4" /> {t('common.print')}
-        </button>
-        <button
-          type="button"
-          disabled={isDownloadingPdf}
-          onClick={() => void handleDownloadPdf()}
-          className="btn-gold py-2 text-xs disabled:opacity-70"
-        >
-          <Download className="h-4 w-4" />{' '}
-          {isDownloadingPdf ? t('common.downloadingPdf') : t('common.downloadPdf')}
         </button>
       </div>
     </div>

@@ -63,6 +63,148 @@ export function buildStudentResultPdfFilename(result: ComputedStudentResult): st
   return `${formatRollNoPlain(result.student.rollNumber)}_${result.student.fullName.replace(/\s+/g, '_')}_Result.pdf`;
 }
 
+export const PDF_NORMALIZE_CSS = `
+.pdf-capture-a4,
+.pdf-capture-a4 * {
+  box-sizing: border-box !important;
+}
+.pdf-capture-a4 {
+  width: 794px !important;
+  max-width: 794px !important;
+  min-width: 794px !important;
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  overflow: visible !important;
+  transform: none !important;
+  margin: 0 !important;
+  line-height: 1.35 !important;
+  word-break: normal !important;
+  overflow-wrap: normal !important;
+  hyphens: none !important;
+}
+.pdf-capture-a4 .a4-pill {
+  display: inline-block !important;
+  vertical-align: middle !important;
+  line-height: 1.35 !important;
+  padding-top: 4px !important;
+  padding-bottom: 4px !important;
+  text-align: center !important;
+  box-sizing: border-box !important;
+}
+.pdf-capture-a4 .a4-cell {
+  overflow: visible !important;
+  line-height: 1.35 !important;
+  word-break: normal !important;
+  overflow-wrap: normal !important;
+  hyphens: none !important;
+}
+.pdf-capture-a4 table td,
+.pdf-capture-a4 table th {
+  box-sizing: border-box !important;
+  line-height: 1.35 !important;
+  vertical-align: middle !important;
+}
+.pdf-capture-a4 svg {
+  display: inline-block !important;
+  vertical-align: middle !important;
+}
+`;
+
+const STRIP_LAYOUT_CLASSES = [
+  'overflow-hidden',
+  'lg:overflow-hidden',
+  'min-h-[297mm]',
+  'sm:min-h-[297mm]',
+  'print:min-h-[297mm]',
+  'h-screen',
+  'h-dvh',
+  'mt-auto',
+];
+
+/**
+ * Normalizes a cloned DOM tree for pixel-accurate html2canvas capture: strips transforms,
+ * viewport locks, overflow clips, and stretch helpers; injects crisp pill/box-sizing rules.
+ */
+export function normalizeClonedA4Document(clonedDoc: Document | null | undefined, clonedEl: HTMLElement): void {
+  // 1. Walk ancestors up to <body> and remove viewport locks / transforms / overflow clipping
+  let ancestor = clonedEl.parentElement;
+  while (ancestor) {
+    STRIP_LAYOUT_CLASSES.forEach((cls) => ancestor?.classList?.remove(cls));
+    if (ancestor.style) {
+      ancestor.style.transform = 'none';
+      ancestor.style.height = 'auto';
+      ancestor.style.minHeight = '0';
+      ancestor.style.maxHeight = 'none';
+      ancestor.style.overflow = 'visible';
+      ancestor.style.margin = '0';
+    }
+    ancestor = ancestor.parentElement;
+  }
+
+  clonedDoc
+    ?.querySelectorAll?.('[data-a4-transform-layer], [data-a4-scale-wrapper]')
+    ?.forEach((wrapper) => {
+      STRIP_LAYOUT_CLASSES.forEach((cls) => wrapper.classList?.remove(cls));
+      if (
+        (typeof HTMLElement !== 'undefined' && wrapper instanceof HTMLElement) ||
+        (wrapper && typeof wrapper === 'object' && 'style' in wrapper)
+      ) {
+        const el = wrapper as HTMLElement;
+        el.style.transform = 'none';
+        el.style.width = `${A4_WIDTH_PX}px`;
+        el.style.maxWidth = `${A4_WIDTH_PX}px`;
+        el.style.height = 'auto';
+        el.style.minHeight = '0';
+        el.style.overflow = 'visible';
+      }
+    });
+
+  // 2. Normalize the A4 card root and descendants
+  STRIP_LAYOUT_CLASSES.forEach((cls) => clonedEl.classList?.remove(cls));
+  clonedEl.classList?.remove('justify-between');
+  clonedEl.classList?.add('pdf-capture-a4');
+
+  if (clonedEl.style) {
+    clonedEl.style.boxSizing = 'border-box';
+    clonedEl.style.width = `${A4_WIDTH_PX}px`;
+    clonedEl.style.maxWidth = `${A4_WIDTH_PX}px`;
+    clonedEl.style.minWidth = `${A4_WIDTH_PX}px`;
+    clonedEl.style.minHeight = '0';
+    clonedEl.style.height = 'auto';
+    clonedEl.style.maxHeight = 'none';
+    clonedEl.style.overflow = 'visible';
+    clonedEl.style.transform = 'none';
+    clonedEl.style.lineHeight = '1.35';
+    clonedEl.style.wordBreak = 'normal';
+    clonedEl.style.hyphens = 'none';
+    clonedEl.style.margin = '0';
+    clonedEl.style.boxShadow = 'none';
+  }
+
+  clonedEl.querySelectorAll?.('*')?.forEach((node) => {
+    STRIP_LAYOUT_CLASSES.forEach((cls) => node.classList?.remove(cls));
+    if (node.classList?.contains('flex-col')) {
+      node.classList.remove('justify-between');
+    }
+    if (
+      (typeof HTMLElement !== 'undefined' && node instanceof HTMLElement) ||
+      (node && typeof node === 'object' && 'style' in node)
+    ) {
+      const htmlNode = node as HTMLElement;
+      htmlNode.style.boxSizing = 'border-box';
+    }
+  });
+
+  // 3. Inject normalization stylesheet into cloned document head for html2canvas baseline consistency
+  if (clonedDoc && typeof clonedDoc.createElement === 'function' && clonedDoc.head?.appendChild) {
+    const styleEl = clonedDoc.createElement('style');
+    styleEl.setAttribute('data-pdf-normalize', 'true');
+    styleEl.textContent = PDF_NORMALIZE_CSS;
+    clonedDoc.head.appendChild(styleEl);
+  }
+}
+
 /** Captures the rendered A4 Result Card DOM element identically into a single A4 portrait PDF. */
 export async function captureA4ElementToPdf(
   element: HTMLElement,
@@ -78,7 +220,7 @@ export async function captureA4ElementToPdf(
   }
 
   const { default: html2canvas } = await import('html2canvas');
-  const captureScale = Math.max(2, options?.scale ?? 3);
+  const captureScale = Math.max(2, options?.scale ?? 2);
 
   const canvas = await html2canvas(element, {
     scale: captureScale,
@@ -87,7 +229,7 @@ export async function captureA4ElementToPdf(
     backgroundColor: '#FFFFFF',
     logging: false,
     windowWidth: 1024,
-    windowHeight: Math.max(element.scrollHeight || 0, A4_HEIGHT_PX),
+    windowHeight: Math.max(element.scrollHeight || 0, element.offsetHeight || 0, 800),
     scrollX: 0,
     scrollY: 0,
     ignoreElements: (node) => {
@@ -101,33 +243,7 @@ export async function captureA4ElementToPdf(
       return false;
     },
     onclone: (clonedDoc, clonedEl) => {
-      clonedDoc
-        ?.querySelectorAll?.('[data-a4-transform-layer], [data-a4-scale-wrapper]')
-        ?.forEach((wrapper) => {
-          if (
-            (typeof HTMLElement !== 'undefined' && wrapper instanceof HTMLElement) ||
-            (wrapper && typeof wrapper === 'object' && 'style' in wrapper)
-          ) {
-            const el = wrapper as HTMLElement;
-            el.style.transform = 'none';
-            el.style.width = `${A4_WIDTH_PX}px`;
-            el.style.maxWidth = `${A4_WIDTH_PX}px`;
-            el.style.height = 'auto';
-          }
-        });
-
-      clonedEl.classList?.add('pdf-capture-a4');
-      if (clonedEl.style) {
-        clonedEl.style.width = `${A4_WIDTH_PX}px`;
-        clonedEl.style.maxWidth = `${A4_WIDTH_PX}px`;
-        clonedEl.style.minWidth = `${A4_WIDTH_PX}px`;
-        clonedEl.style.minHeight = '0';
-        clonedEl.style.height = 'auto';
-        clonedEl.style.overflow = 'visible';
-        clonedEl.style.transform = 'none';
-        clonedEl.style.margin = '0';
-        clonedEl.style.boxShadow = 'none';
-      }
+      normalizeClonedA4Document(clonedDoc, clonedEl);
     },
   });
 

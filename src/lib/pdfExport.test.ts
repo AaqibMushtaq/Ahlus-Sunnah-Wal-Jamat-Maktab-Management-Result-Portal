@@ -71,8 +71,10 @@ import {
   A4_HEIGHT_PX,
   A4_WIDTH_MM,
   A4_WIDTH_PX,
+  PDF_NORMALIZE_CSS,
   computeA4FitDimensions,
   downloadStudentResultPdf,
+  normalizeClonedA4Document,
 } from './pdfExport';
 
 function buildFixture() {
@@ -198,11 +200,13 @@ describe('A4 Result Card PDF export', () => {
     expect(A4_HEIGHT_MM - padded.height - padded.y).toBeCloseTo(padded.y, 2);
   });
 
-  it('captures #official-result-card-a4 DOM unscaled at high DPI onto a single A4 page with balanced margins instead of legacy autoTable', async () => {
+  it('captures #official-result-card-a4 DOM unscaled at scale 2 onto a single A4 page with balanced margins instead of legacy autoTable', async () => {
     const { db, session, result } = buildFixture();
     const addedClasses: string[] = [];
-    const clonedStyle: Record<string, string> = {};
+    const removedClasses: string[] = [];
+    const clonedStyle: Record<string, string> = { transform: 'scale(0.8)' };
     const wrapperStyle: Record<string, string> = { transform: 'scale(0.75)' };
+    const appendedStyles: Array<{ attrs: Record<string, string>; textContent: string | null }> = [];
     const mockCardElement = {
       id: 'official-result-card-a4',
       scrollHeight: 900,
@@ -225,16 +229,33 @@ describe('A4 Result Card PDF export', () => {
     }) => {
       opts.onclone?.(
         {
-          querySelectorAll: () => [{ style: wrapperStyle }],
+          querySelectorAll: () => [{ style: wrapperStyle, classList: { remove: () => {} } }],
+          createElement: () => {
+            const node = {
+              attrs: {} as Record<string, string>,
+              textContent: '' as string | null,
+              setAttribute: (k: string, v: string) => {
+                node.attrs[k] = v;
+              },
+            };
+            return node;
+          },
+          head: {
+            appendChild: (node: { attrs: Record<string, string>; textContent: string | null }) =>
+              appendedStyles.push(node),
+          },
         },
         {
-          classList: { add: (cls: string) => addedClasses.push(cls) },
+          classList: {
+            add: (cls: string) => addedClasses.push(cls),
+            remove: (cls: string) => removedClasses.push(cls),
+          },
           style: clonedStyle,
         }
       );
       return {
-        width: A4_WIDTH_PX * 3,
-        height: 900 * 3,
+        width: A4_WIDTH_PX * 2,
+        height: 900 * 2,
         toDataURL: () => 'data:image/png;base64,MOCK_A4_CARD',
       };
     });
@@ -244,17 +265,28 @@ describe('A4 Result Card PDF export', () => {
     expect(html2canvasSpy).toHaveBeenCalledTimes(1);
     const [capturedNode, captureOpts] = html2canvasSpy.mock.calls[0];
     expect(capturedNode).toBe(mockCardElement);
-    expect(captureOpts.scale).toBe(3);
+    expect(captureOpts.scale).toBe(2);
     expect(captureOpts.useCORS).toBe(true);
     expect(captureOpts.backgroundColor).toBe('#FFFFFF');
     expect(captureOpts.windowWidth).toBe(1024);
     expect(addedClasses).toContain('pdf-capture-a4');
+    expect(removedClasses).toContain('overflow-hidden');
+    expect(removedClasses).toContain('min-h-[297mm]');
+    expect(removedClasses).toContain('mt-auto');
     expect(wrapperStyle.transform).toBe('none');
     expect(clonedStyle.transform).toBe('none');
     expect(clonedStyle.overflow).toBe('visible');
+    expect(clonedStyle.boxSizing).toBe('border-box');
+    expect(clonedStyle.lineHeight).toBe('1.35');
     expect(clonedStyle.width).toBe(`${A4_WIDTH_PX}px`);
     expect(clonedStyle.minHeight).toBe('0');
     expect(clonedStyle.height).toBe('auto');
+    expect(appendedStyles).toHaveLength(1);
+    expect(appendedStyles[0].attrs['data-pdf-normalize']).toBe('true');
+    expect(appendedStyles[0].textContent).toBe(PDF_NORMALIZE_CSS);
+    expect(PDF_NORMALIZE_CSS).toContain('.pdf-capture-a4 .a4-pill');
+    expect(PDF_NORMALIZE_CSS).toContain('display: inline-block !important');
+    expect(PDF_NORMALIZE_CSS).toContain('line-height: 1.35 !important');
 
     expect(jsPdfCtorSpy).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -273,6 +305,59 @@ describe('A4 Result Card PDF export', () => {
     expect(addImageSpy.mock.calls[0][5]).toBeLessThan(281);
     expect(saveSpy).toHaveBeenCalledWith('1_Ikhlas_Riyaz_Result.pdf');
     expect(autoTableSpy).not.toHaveBeenCalled();
+  });
+
+  it('normalizes ancestor viewport locks, flex-col stretch classes, and preserves horizontal justify-between rows inside onclone', () => {
+    const makeClassList = (initial: string[]) => {
+      const set = new Set(initial);
+      return {
+        add: (c: string) => set.add(c),
+        remove: (c: string) => set.delete(c),
+        contains: (c: string) => set.has(c),
+        toArray: () => Array.from(set),
+      };
+    };
+
+    const grandParent = {
+      parentElement: null,
+      classList: makeClassList(['h-dvh', 'overflow-hidden']),
+      style: { height: '100dvh', overflow: 'hidden' } as Record<string, string>,
+    };
+    const parentStage = {
+      parentElement: grandParent,
+      classList: makeClassList(['lg:overflow-hidden', 'min-h-[297mm]', 'h-screen']),
+      style: { transform: 'scale(0.74)', overflow: 'hidden' } as Record<string, string>,
+    };
+    const verticalColChild = {
+      classList: makeClassList(['flex-col', 'justify-between', 'mt-auto']),
+      style: {} as Record<string, string>,
+    };
+    const horizontalBarChild = {
+      classList: makeClassList(['flex', 'items-center', 'justify-between']),
+      style: {} as Record<string, string>,
+    };
+    const clonedRoot = {
+      parentElement: parentStage,
+      classList: makeClassList(['overflow-hidden', 'min-h-[297mm]']),
+      style: {} as Record<string, string>,
+      querySelectorAll: () => [verticalColChild, horizontalBarChild],
+    };
+
+    normalizeClonedA4Document(null, clonedRoot as unknown as HTMLElement);
+
+    expect(grandParent.classList.contains('h-dvh')).toBe(false);
+    expect(grandParent.classList.contains('overflow-hidden')).toBe(false);
+    expect(grandParent.style.overflow).toBe('visible');
+    expect(grandParent.style.height).toBe('auto');
+
+    expect(parentStage.classList.contains('h-screen')).toBe(false);
+    expect(parentStage.classList.contains('min-h-[297mm]')).toBe(false);
+    expect(parentStage.style.transform).toBe('none');
+
+    expect(verticalColChild.classList.contains('justify-between')).toBe(false);
+    expect(verticalColChild.classList.contains('mt-auto')).toBe(false);
+    expect(horizontalBarChild.classList.contains('justify-between')).toBe(true);
+    expect(clonedRoot.classList.contains('pdf-capture-a4')).toBe(true);
   });
 
   it('falls back cleanly to vector PDF generation when no DOM element is present', async () => {

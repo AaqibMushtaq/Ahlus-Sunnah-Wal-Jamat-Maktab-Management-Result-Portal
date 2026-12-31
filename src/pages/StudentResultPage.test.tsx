@@ -256,13 +256,22 @@ describe('Redesigned A4 Official Academic Result Card', () => {
     expect(articleHtml).toContain('Marks &amp; Grade Scale');
     expect(articleHtml).toContain('a4-desktop-table');
     expect(articleHtml).toContain('a4-mobile-only');
+    expect(articleHtml).toContain('a4-pill');
+    expect(articleHtml).toContain('flex items-center justify-between gap-2');
+    expect(articleHtml).not.toContain('flex-wrap items-center justify-between');
+    expect(articleHtml).not.toContain('<tr class="bg-amber-50/75 border-s-4');
     expect(articleHtml).not.toContain('no-print');
     expect(articleHtml).not.toContain('Download PDF');
 
-    // Student Details must NEVER clip descenders with overflow-hidden or truncate, and keeps single-line CLASS
+    // Student Details must NEVER clip descenders with overflow-hidden or truncate, and keeps single-line CLASS + 1.35 line-height
     expect(detailsHtml).toContain('data-testid="card-class-value"');
+    expect(detailsHtml).toContain('a4-cell');
+    expect(detailsHtml).toContain('a4-pill');
+    expect(detailsHtml).toContain('box-border');
     expect(detailsHtml).toContain('whitespace-nowrap');
-    expect(detailsHtml).toContain('leading-normal');
+    expect(detailsHtml).toContain('leading-[1.35]');
+    expect(detailsHtml).toContain('break-normal');
+    expect(detailsHtml).toContain('hyphens-none');
     expect(detailsHtml).toContain('a4-grid-row2');
     expect(detailsHtml).not.toContain('overflow-hidden');
     expect(detailsHtml).not.toContain('truncate');

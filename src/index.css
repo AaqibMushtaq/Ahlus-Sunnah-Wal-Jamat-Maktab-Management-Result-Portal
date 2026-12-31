@@ -93,18 +93,28 @@
 }
 
 /* Cloned offscreen A4 desktop layout used by html2canvas PDF capture (consistent across mobile & desktop) */
+.pdf-capture-a4,
+.pdf-capture-a4 * {
+  box-sizing: border-box !important;
+}
+
 .pdf-capture-a4 {
   width: 794px !important;
   max-width: 794px !important;
   min-width: 794px !important;
   height: auto !important;
   min-height: 0 !important;
+  max-height: none !important;
   overflow: visible !important;
   transform: none !important;
   margin: 0 !important;
   border-radius: 12px !important;
   box-shadow: none !important;
   background: #ffffff !important;
+  line-height: 1.35 !important;
+  word-break: normal !important;
+  overflow-wrap: normal !important;
+  hyphens: none !important;
 }
 
 .pdf-capture-a4 .no-print,
@@ -127,7 +137,37 @@
 }
 
 .pdf-capture-a4 .a4-grid-row2 {
-  grid-template-columns: 1.6fr 0.55fr 1.15fr 0.95fr !important;
+  grid-template-columns: 1.6fr 0.55fr 1.2fr 0.95fr !important;
+}
+
+.pdf-capture-a4 .a4-cell {
+  overflow: visible !important;
+  line-height: 1.35 !important;
+  word-break: normal !important;
+  overflow-wrap: normal !important;
+  hyphens: none !important;
+}
+
+.pdf-capture-a4 .a4-pill {
+  display: inline-block !important;
+  vertical-align: middle !important;
+  line-height: 1.35 !important;
+  padding-top: 4px !important;
+  padding-bottom: 4px !important;
+  text-align: center !important;
+  box-sizing: border-box !important;
+}
+
+.pdf-capture-a4 table td,
+.pdf-capture-a4 table th {
+  box-sizing: border-box !important;
+  line-height: 1.35 !important;
+  vertical-align: middle !important;
+}
+
+.pdf-capture-a4 svg {
+  display: inline-block !important;
+  vertical-align: middle !important;
 }
 
 /* Professional A4 Printing */
@@ -144,17 +184,35 @@
     max-width: none !important;
   }
 
+  .result-card-a4,
+  .result-card-a4 * {
+    box-sizing: border-box !important;
+  }
+
   .result-card-a4 {
     width: 100% !important;
     max-width: 210mm !important;
     height: auto !important;
     min-height: 0 !important;
+    overflow: visible !important;
+    transform: none !important;
     margin: 0 auto !important;
     border: 1px solid rgba(15, 30, 54, 0.2) !important;
     border-radius: 10px !important;
     box-shadow: none !important;
+    line-height: 1.35 !important;
+    word-break: normal !important;
+    hyphens: none !important;
     break-inside: avoid;
-    box-sizing: border-box;
+  }
+
+  .result-card-a4 .a4-pill {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    line-height: 1.35 !important;
+    padding-top: 0.25rem !important;
+    padding-bottom: 0.25rem !important;
   }
 
   .a4-mobile-only {

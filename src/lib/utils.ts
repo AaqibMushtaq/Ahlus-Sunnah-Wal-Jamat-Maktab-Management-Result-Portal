@@ -27,17 +27,35 @@ export function formatCurrency(amount: number): string {
   }).format(safe);
 }
 
+/**
+ * Rounds any finite number to 2 decimal places without IEEE-754 float drift.
+ */
+export function round2(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  const sign = value < 0 ? -1 : 1;
+  const rounded = sign * (Math.round((Math.abs(value) + Number.EPSILON) * 100) / 100);
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+/**
+ * Formats integer or decimal values cleanly without trailing zero noise
+ * (e.g. `28` -> `"28"`, `28.5` -> `"28.5"`, `85.25` -> `"85.25"`).
+ */
 export function formatNumber(value: number, decimals = 2): string {
   const safe = Number.isFinite(value) ? value : 0;
-  return safe.toFixed(decimals);
+  const places = Math.max(0, Math.min(6, Math.trunc(decimals)));
+  const factor = 10 ** places;
+  const sign = safe < 0 ? -1 : 1;
+  const rounded = sign * (Math.round((Math.abs(safe) + Number.EPSILON) * factor) / factor);
+  const normalized = Object.is(rounded, -0) ? 0 : rounded;
+  return String(normalized);
 }
 
 /**
  * Formats integer or decimal marks without trailing `.00` noise (e.g. `100` -> `"100"`, `25.5` -> `"25.5"`).
  */
 export function formatCompactMark(value: number): string {
-  const safe = Number.isFinite(value) ? Math.round((value + Number.EPSILON) * 100) / 100 : 0;
-  return String(safe);
+  return String(round2(value));
 }
 
 export function formatDate(dateStr?: string | null): string {

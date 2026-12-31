@@ -1033,4 +1033,130 @@ describe('Add Student Class Selection Fidelity & Guardrails', () => {
     expect(formatRollNoPlain('  # 12 ')).toBe('12');
     expect(formatRollNoPlain('')).toBe('—');
   });
+
+  it('calculates decimal multi-month attendance (28.5/30) and exam totals cleanly with zero floating-point drift', () => {
+    const decAtt = calculateMultiMonthAttendance([
+      { monthKey: '2026-10', workingDays: 0.1, presentDays: 0.1 },
+      { monthKey: '2026-11', workingDays: 30, presentDays: 28.5 },
+      { monthKey: '2026-12', workingDays: 0.2, presentDays: 0.2 },
+    ]);
+    expect(decAtt.errors).toHaveLength(0);
+    expect(decAtt.totalWorkingDays).toBe(30.3);
+    expect(decAtt.totalPresentDays).toBe(28.8);
+
+    const exactAtt = calculateMultiMonthAttendance([
+      { monthKey: '2026-11', workingDays: 30, presentDays: 28.5 },
+    ]);
+    expect(exactAtt.errors).toHaveLength(0);
+    expect(exactAtt.totalWorkingDays).toBe(30);
+    expect(exactAtt.totalPresentDays).toBe(28.5);
+    expect(exactAtt.attendanceMarks).toBe(95);
+
+    const nanRejected = calculateMultiMonthAttendance([
+      { monthKey: '2026-11', workingDays: 30, presentDays: Number.NaN },
+    ]);
+    expect(nanRejected.errors.length).toBeGreaterThan(0);
+
+    const db = createInitialDatabase();
+    const session = db.sessions[0];
+    const baseEmpty: ComputedStudentResult = {
+      student: {
+        id: 'st-dec-1',
+        studentCode: 'ASWJ-2026-0099',
+        rollNumber: '9',
+        fullName: 'Decimal Attendance Student',
+        fatherName: 'Test Parent',
+        classId: db.classes[0].id,
+        sessionId: session.id,
+        admissionDate: '2026-01-01',
+        quranProgress: '',
+        status: 'active',
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-01-01T00:00:00Z',
+      },
+      className: 'Class 2 - Nazra',
+      attendance: {
+        totalWorkingDays: 0,
+        totalPresentDays: 0,
+        totalAbsentDays: 0,
+        attendancePercentage: 0,
+        attendanceMarks: 0,
+        attendanceMaxMarks: 100,
+        enteredPeriodsCount: 0,
+        totalPeriodsCount: 1,
+        hasMissingEntries: true,
+        breakdown: [],
+      },
+      exam: {
+        examObtained: 0,
+        examMaxMarks: 200,
+        configuredExamMaxMarks: 200,
+        examPercentage: 0,
+        hasMaxMarksMismatch: false,
+        enteredSubjectsCount: 0,
+        totalSubjectsCount: 0,
+        hasMissingMarks: true,
+        breakdown: [],
+      },
+      fee: {
+        totalApplicableFee: 200,
+        totalPaid: 200,
+        totalWaived: 0,
+        outstandingFee: 0,
+        status: 'CLEARED',
+        paymentCount: 1,
+      },
+      grandTotal: 0,
+      grandMaxMarks: 300,
+      percentage: 0,
+      grade: 'F',
+      gradeRemarks: 'Fail',
+      isComplete: false,
+      isPass: false,
+      isRankingEligible: false,
+      ineligibilityReason: null,
+      officialRank: null,
+    };
+
+    const [overlaid] = applySavedExamResultsToClassResults({
+      baseResults: [baseEmpty],
+      examResults: [
+        {
+          id: 'er-dec-1',
+          sessionId: session.id,
+          classId: db.classes[0].id,
+          studentId: 'st-dec-1',
+          examType: 'monthly',
+          examDate: '2026-12-30',
+          examStatus: 'published',
+          quranAdayegi: 45,
+          quranRawanee: 27,
+          quranLehja: 18,
+          quranObtained: 90,
+          quranMax: 100,
+          deeniyaatObtained: 85,
+          deeniyaatMax: 100,
+          attendanceObtained: exactAtt.attendanceMarks,
+          attendanceMax: 100,
+          attendancePresentDays: exactAtt.totalPresentDays,
+          attendanceWorkingDays: exactAtt.totalWorkingDays,
+          attendanceSundaysCount: exactAtt.totalSundays,
+          attendanceMonths: [{ monthKey: '2026-11', workingDays: 30, presentDays: 28.5 }],
+          grandObtained: 270,
+          grandMax: 300,
+          percentage: 90,
+          updatedAt: '2026-12-30T10:00:00Z',
+        },
+      ],
+      session,
+      settings: db.settings,
+    });
+
+    expect(overlaid.attendance.totalWorkingDays).toBe(30);
+    expect(overlaid.attendance.totalPresentDays).toBe(28.5);
+    expect(overlaid.attendance.totalAbsentDays).toBe(1.5);
+    expect(overlaid.attendance.attendanceMarks).toBe(95);
+    expect(overlaid.grandTotal).toBe(270);
+    expect(overlaid.percentage).toBe(90);
+  });
 });

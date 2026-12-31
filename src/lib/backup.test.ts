@@ -200,4 +200,73 @@ describe('Backup & Restore Validation (V2)', () => {
     expect(validated.bundle?.counts.examResults).toBe(2);
     expect(validated.bundle?.data.examResults?.map((e) => e.examType)).toEqual(['semester', 'annual']);
   });
+
+  it('preserves decimal attendance values (28.5 present, 28.5 manual working days, 1.5 absent) across backup round-trips', () => {
+    const db = createInitialDatabase();
+    const session = db.sessions[0];
+    db.attendancePeriods.push({
+      id: 'ap-dec-1',
+      sessionId: session.id,
+      label: 'Nov 2026',
+      year: 2026,
+      month: 11,
+      calendarDays: 30,
+      weeklyOffDays: [0],
+      weeklyOffCount: 5,
+      holidayCount: 0,
+      calculatedWorkingDays: 25,
+      manualWorkingDays: 28.5,
+      displayOrder: 1,
+      createdAt: '2026-11-01T00:00:00Z',
+      updatedAt: '2026-11-01T00:00:00Z',
+    });
+    db.attendanceRecords.push({
+      id: 'ar-dec-1',
+      sessionId: session.id,
+      attendancePeriodId: 'ap-dec-1',
+      studentId: 'st-dec-1',
+      presentDays: 28.5,
+      updatedAt: '2026-11-30T00:00:00Z',
+    });
+    db.examResults = [
+      {
+        id: 'er-dec-backup',
+        sessionId: session.id,
+        classId: db.classes[0].id,
+        studentId: 'st-dec-1',
+        examType: 'monthly',
+        examDate: '2026-11-30',
+        examStatus: 'published',
+        quranAdayegi: 45,
+        quranRawanee: 27,
+        quranLehja: 18,
+        quranObtained: 90,
+        quranMax: 100,
+        deeniyaatObtained: 85,
+        deeniyaatMax: 100,
+        attendanceObtained: 95,
+        attendanceMax: 100,
+        attendancePresentDays: 28.5,
+        attendanceWorkingDays: 30,
+        attendanceSundaysCount: 5,
+        attendanceMonths: [{ monthKey: '2026-11', workingDays: 30, presentDays: 28.5 }],
+        grandObtained: 270,
+        grandMax: 300,
+        percentage: 90,
+        updatedAt: '2026-11-30T00:00:00Z',
+      },
+    ];
+
+    const bundle = buildBackupBundle(db, '2026-12-30T12:00:00Z');
+    const validated = validateBackupJson(JSON.stringify(bundle));
+    expect(validated.ok).toBe(true);
+    expect(validated.bundle?.checksumValid).toBe(true);
+    const restoredPeriod = validated.bundle?.data.attendancePeriods.find((p) => p.id === 'ap-dec-1');
+    const restoredRecord = validated.bundle?.data.attendanceRecords.find((r) => r.id === 'ar-dec-1');
+    const restoredExam = validated.bundle?.data.examResults?.find((e) => e.id === 'er-dec-backup');
+    expect(restoredPeriod?.manualWorkingDays).toBe(28.5);
+    expect(restoredRecord?.presentDays).toBe(28.5);
+    expect(restoredExam?.attendancePresentDays).toBe(28.5);
+    expect(restoredExam?.attendanceMonths?.[0].presentDays).toBe(28.5);
+  });
 });

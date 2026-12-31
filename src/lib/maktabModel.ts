@@ -353,23 +353,28 @@ export function calculateMultiMonthAttendance(rows: ExamAttendanceMonth[]): Atte
       : { fromDate: '', tillDate: '', daysInMonth: 0, sundaysCount: 0 };
 
     if (!rowError) {
-      if (!Number.isFinite(row.workingDays) || row.workingDays < 0) {
+      if (!Number.isFinite(row.workingDays)) {
+        rowError = 'Enter a valid number for working days.';
+      } else if (row.workingDays < 0) {
         rowError = 'Working days cannot be negative.';
-      } else if (!Number.isFinite(row.presentDays) || row.presentDays < 0) {
+      } else if (!Number.isFinite(row.presentDays)) {
+        rowError = 'Enter a valid number for present days.';
+      } else if (row.presentDays < 0) {
         rowError = 'Present days cannot be negative.';
-      } else if (row.presentDays > row.workingDays) {
-        rowError = `Present (${row.presentDays}) cannot exceed working (${row.workingDays}).`;
+      } else if (round2(row.presentDays) > round2(row.workingDays)) {
+        rowError = `Present (${round2(row.presentDays)}) cannot exceed working (${round2(row.workingDays)}).`;
       }
     }
 
     if (rowError) errors.push(`${row.monthKey}: ${rowError}`);
 
-    const safeWorking = Math.max(0, Number.isFinite(row.workingDays) ? row.workingDays : 0);
-    const safePresent = Math.max(0, Number.isFinite(row.presentDays) ? row.presentDays : 0);
-    const monthPercent = safeWorking > 0 ? Math.round((safePresent / safeWorking) * 1000) / 10 : 0;
+    const safeWorking = Math.max(0, Number.isFinite(row.workingDays) ? round2(row.workingDays) : 0);
+    const safePresent = Math.max(0, Number.isFinite(row.presentDays) ? round2(row.presentDays) : 0);
+    const monthPercent =
+      safeWorking > 0 ? Math.round(((safePresent / safeWorking) * 100 + Number.EPSILON) * 10) / 10 : 0;
 
-    totalWorkingDays += safeWorking;
-    totalPresentDays += safePresent;
+    totalWorkingDays = round2(totalWorkingDays + safeWorking);
+    totalPresentDays = round2(totalPresentDays + safePresent);
     totalSundays += bounds.sundaysCount;
 
     if (validKey) {
@@ -379,6 +384,8 @@ export function calculateMultiMonthAttendance(rows: ExamAttendanceMonth[]): Atte
 
     return {
       ...row,
+      workingDays: safeWorking,
+      presentDays: safePresent,
       fromDate: bounds.fromDate,
       tillDate: bounds.tillDate,
       daysInMonth: bounds.daysInMonth,
@@ -389,7 +396,7 @@ export function calculateMultiMonthAttendance(rows: ExamAttendanceMonth[]): Atte
   });
 
   const attendanceMarks =
-    totalWorkingDays > 0 ? Math.round((totalPresentDays / totalWorkingDays) * 10000) / 100 : 0;
+    totalWorkingDays > 0 ? round2((totalPresentDays / totalWorkingDays) * 100) : 0;
 
   return {
     rows: computedRows,
@@ -1167,12 +1174,11 @@ export function applySavedExamResultsToClassResults(params: {
     if (saved.attendanceMonths && saved.attendanceMonths.length > 0) {
       attBreakdown = saved.attendanceMonths.map((row) => {
         const [y, m] = row.monthKey.split('-').map(Number);
-        const working = Math.max(0, Number(row.workingDays) || 0);
-        const present = Math.max(0, Number(row.presentDays) || 0);
-        const absent = Math.max(0, working - present);
-        totalWorkingDays += working;
-        totalPresentDays += present;
-        totalAbsentDays += absent;
+        const working = round2(Math.max(0, Number(row.workingDays) || 0));
+        const present = round2(Math.max(0, Number(row.presentDays) || 0));
+        const absent = round2(Math.max(0, working - present));
+        totalWorkingDays = round2(totalWorkingDays + working);
+        totalPresentDays = round2(totalPresentDays + present);
         return {
           periodId: `saved-${row.monthKey}`,
           label: formatMonthShortLabel(row.monthKey),
@@ -1183,6 +1189,7 @@ export function applySavedExamResultsToClassResults(params: {
           absentDays: absent,
         };
       });
+      totalAbsentDays = round2(Math.max(0, totalWorkingDays - totalPresentDays));
       if (totalWorkingDays > 0) {
         attPercentage = round2((totalPresentDays / totalWorkingDays) * 100);
       }
@@ -1191,10 +1198,10 @@ export function applySavedExamResultsToClassResults(params: {
       saved.attendanceWorkingDays !== undefined &&
       saved.attendanceWorkingDays > 0
     ) {
-      totalWorkingDays = Math.max(0, saved.attendanceWorkingDays);
-      totalPresentDays = Math.max(0, saved.attendancePresentDays ?? 0);
-      totalAbsentDays = Math.max(0, totalWorkingDays - totalPresentDays);
-      attPercentage = round2((totalPresentDays / totalWorkingDays) * 100);
+      totalWorkingDays = round2(Math.max(0, saved.attendanceWorkingDays));
+      totalPresentDays = round2(Math.max(0, saved.attendancePresentDays ?? 0));
+      totalAbsentDays = round2(Math.max(0, totalWorkingDays - totalPresentDays));
+      attPercentage = totalWorkingDays > 0 ? round2((totalPresentDays / totalWorkingDays) * 100) : 0;
       attBreakdown = [
         {
           periodId: `saved-summary-${saved.id}`,

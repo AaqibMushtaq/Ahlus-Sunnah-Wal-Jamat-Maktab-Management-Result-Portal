@@ -73,7 +73,7 @@ import {
   type FeePaymentMode,
 } from '@/lib/feeMode';
 import { UMBRELLA_NAME } from '@/lib/seedData';
-import { cn, formatCompactMark, formatCurrency, formatDate, formatNumber, generateId, ordinalSuffix } from '@/lib/utils';
+import { cn, formatCompactMark, formatCurrency, formatDate, formatNumber, generateId, ordinalSuffix, round2 } from '@/lib/utils';
 import type { SavedExamResultRecord } from '@/types/database';
 
 type ProfileTab = 'overview' | 'exams' | 'history' | 'attendance' | 'fees';
@@ -159,6 +159,7 @@ export const StudentProfilePage: React.FC = () => {
     { monthKey: '2026-11', workingDays: getMonthDateBounds('2026-11').daysInMonth, presentDays: 0 },
     { monthKey: '2026-12', workingDays: getMonthDateBounds('2026-12').daysInMonth, presentDays: 0 },
   ]);
+  const [attInputDrafts, setAttInputDrafts] = useState<Record<string, string>>({});
 
   const studentFeeAccForHydrate = student
     ? db.feeAccounts.find((f) => f.studentId === student.id && f.sessionId === student.sessionId)
@@ -345,7 +346,7 @@ export const StudentProfilePage: React.FC = () => {
   const scaledAttendanceObtained =
     formTemplate.attendanceMaxMarks === 100
       ? attCalc.attendanceMarks
-      : Math.round(((attCalc.attendanceMarks / 100) * formTemplate.attendanceMaxMarks) * 100) / 100;
+      : round2((attCalc.attendanceMarks / 100) * formTemplate.attendanceMaxMarks);
 
   const dynTotals = calculateDynamicExamTotals({
     quranFields: formTemplate.quranFields,
@@ -369,6 +370,7 @@ export const StudentProfilePage: React.FC = () => {
     setSubjectRemarks({});
     setOverallRemark('');
     setFormErrors([]);
+    setAttInputDrafts({});
     setAttMonths([
       { monthKey: '2026-10', workingDays: getMonthDateBounds('2026-10').daysInMonth, presentDays: 0 },
       { monthKey: '2026-11', workingDays: getMonthDateBounds('2026-11').daysInMonth, presentDays: 0 },
@@ -413,6 +415,7 @@ export const StudentProfilePage: React.FC = () => {
     }
 
     if (ex.attendanceMonths && ex.attendanceMonths.length > 0) {
+      setAttInputDrafts({});
       setAttMonths(ex.attendanceMonths.map((m) => ({ ...m })));
     }
     switchTab('exams');
@@ -844,7 +847,7 @@ export const StudentProfilePage: React.FC = () => {
                   </p>
                   <p className="mt-1 text-xs text-navy-600">
                     {latestAttExam.attendanceWorkingDays
-                      ? `${latestAttExam.attendancePresentDays ?? 0} / ${latestAttExam.attendanceWorkingDays} days (incl. ${latestAttExam.attendanceSundaysCount ?? 0} Sun)`
+                      ? `${formatCompactMark(latestAttExam.attendancePresentDays ?? 0)} / ${formatCompactMark(latestAttExam.attendanceWorkingDays)} days (incl. ${latestAttExam.attendanceSundaysCount ?? 0} Sun)`
                       : 'Direct attendance score'}
                   </p>
                 </>
@@ -1507,7 +1510,7 @@ export const StudentProfilePage: React.FC = () => {
                     {tTerm(formTemplate.attendanceLabel)} Calculator (Out of {formatCompactMark(formTemplate.attendanceMaxMarks)} • Incl. Sundays)
                   </p>
                   <Badge variant="green">
-                    {tTerm(formTemplate.attendanceLabel)} Marks: {dynTotals.attendanceObtained.toFixed(2)} / {formatCompactMark(formTemplate.attendanceMaxMarks)}
+                    {tTerm(formTemplate.attendanceLabel)} Marks: {formatNumber(dynTotals.attendanceObtained)} / {formatCompactMark(formTemplate.attendanceMaxMarks)}
                   </Badge>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1516,6 +1519,7 @@ export const StudentProfilePage: React.FC = () => {
                     onClick={() => {
                       const keys = enumerateExamMonths(periodFrom, periodTill);
                       if (keys.length === 0) return;
+                      setAttInputDrafts({});
                       setAttMonths(keys.map((k) => ({ monthKey: k, workingDays: getMonthDateBounds(k).daysInMonth, presentDays: 0 })));
                     }}
                     className="text-[11px] font-bold text-navy-700 hover:text-emerald-800 underline"
@@ -1527,6 +1531,7 @@ export const StudentProfilePage: React.FC = () => {
                     onClick={() => {
                       const lastKey = attMonths[attMonths.length - 1]?.monthKey || '2026-12';
                       const nextKey = getNextMonthKey(lastKey);
+                      setAttInputDrafts({});
                       setAttMonths((prev) => [...prev, { monthKey: nextKey, workingDays: getMonthDateBounds(nextKey).daysInMonth, presentDays: 0 }]);
                     }}
                     className="inline-flex items-center gap-1 rounded-lg border border-emerald-600 bg-white px-2.5 py-1 text-xs font-bold text-emerald-700 hover:bg-emerald-50"
@@ -1549,7 +1554,17 @@ export const StudentProfilePage: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-emerald-100 bg-white">
-                    {attCalc.rows.map((row, idx) => (
+                    {attCalc.rows.map((row, idx) => {
+                      const workingKey = `${idx}:working`;
+                      const presentKey = `${idx}:present`;
+                      const parseDecimalEntry = (raw: string): number => {
+                        const trimmed = raw.trim();
+                        if (trimmed === '') return 0;
+                        if (!/^-?\d+(\.\d*)?$/.test(trimmed)) return Number.NaN;
+                        const num = Number.parseFloat(trimmed);
+                        return Number.isFinite(num) ? round2(num) : Number.NaN;
+                      };
+                      return (
                       <tr key={`${row.monthKey}-${idx}`}>
                         <td className="px-3 py-2">
                           <input
@@ -1558,6 +1573,7 @@ export const StudentProfilePage: React.FC = () => {
                             onChange={(e) => {
                               const nextKey = e.target.value;
                               if (!nextKey) return;
+                              setAttInputDrafts({});
                               setAttMonths((prev) =>
                                 prev.map((m, i) =>
                                   i === idx ? { ...m, monthKey: nextKey, workingDays: getMonthDateBounds(nextKey).daysInMonth } : m
@@ -1575,37 +1591,78 @@ export const StudentProfilePage: React.FC = () => {
                             type="number"
                             min="0"
                             max="31"
-                            value={row.workingDays}
+                            step="any"
+                            inputMode="decimal"
+                            value={
+                              Object.prototype.hasOwnProperty.call(attInputDrafts, workingKey)
+                                ? attInputDrafts[workingKey]
+                                : Number.isFinite(row.workingDays)
+                                  ? row.workingDays
+                                  : ''
+                            }
                             onChange={(e) => {
-                              const val = Number(e.target.value);
+                              const raw = e.target.value;
+                              setAttInputDrafts((prev) => ({ ...prev, [workingKey]: raw }));
+                              const parsed = parseDecimalEntry(raw);
                               setAttMonths((prev) =>
-                                prev.map((m, i) => (i === idx ? { ...m, workingDays: Number.isFinite(val) ? val : 0 } : m))
+                                prev.map((m, i) => (i === idx ? { ...m, workingDays: parsed } : m))
                               );
                             }}
-                            className="input py-1 px-2 text-xs text-center w-20 mx-auto"
+                            onBlur={() => {
+                              if (!row.error) {
+                                setAttInputDrafts((prev) => {
+                                  const next = { ...prev };
+                                  delete next[workingKey];
+                                  return next;
+                                });
+                              }
+                            }}
+                            className={`input py-1 px-2 text-xs text-center w-20 mx-auto ${row.error ? 'border-red-500 bg-red-50' : ''}`}
                           />
                         </td>
                         <td className="px-3 py-2 text-center">
                           <input
                             type="number"
                             min="0"
-                            max={row.workingDays}
-                            value={row.presentDays}
+                            max={Number.isFinite(row.workingDays) ? row.workingDays : 31}
+                            step="any"
+                            inputMode="decimal"
+                            value={
+                              Object.prototype.hasOwnProperty.call(attInputDrafts, presentKey)
+                                ? attInputDrafts[presentKey]
+                                : Number.isFinite(row.presentDays)
+                                  ? row.presentDays
+                                  : ''
+                            }
                             onChange={(e) => {
-                              const val = Number(e.target.value);
+                              const raw = e.target.value;
+                              setAttInputDrafts((prev) => ({ ...prev, [presentKey]: raw }));
+                              const parsed = parseDecimalEntry(raw);
                               setAttMonths((prev) =>
-                                prev.map((m, i) => (i === idx ? { ...m, presentDays: Number.isFinite(val) ? val : 0 } : m))
+                                prev.map((m, i) => (i === idx ? { ...m, presentDays: parsed } : m))
                               );
+                            }}
+                            onBlur={() => {
+                              if (!row.error) {
+                                setAttInputDrafts((prev) => {
+                                  const next = { ...prev };
+                                  delete next[presentKey];
+                                  return next;
+                                });
+                              }
                             }}
                             className={`input py-1 px-2 text-xs text-center w-20 mx-auto ${row.error ? 'border-red-500 bg-red-50' : ''}`}
                           />
                           {row.error && <p className="text-[10px] text-red-600 mt-0.5">{row.error}</p>}
                         </td>
-                        <td className="px-3 py-2 text-center font-bold text-navy-800">{row.monthPercent.toFixed(1)}%</td>
+                        <td className="px-3 py-2 text-center font-bold text-navy-800">{formatNumber(row.monthPercent, 1)}%</td>
                         <td className="px-3 py-2 text-center">
                           <button
                             type="button"
-                            onClick={() => setAttMonths((prev) => prev.filter((_, i) => i !== idx))}
+                            onClick={() => {
+                              setAttInputDrafts({});
+                              setAttMonths((prev) => prev.filter((_, i) => i !== idx));
+                            }}
                             className="text-navy-400 hover:text-red-600 p-1"
                             title="Remove month"
                           >
@@ -1613,18 +1670,19 @@ export const StudentProfilePage: React.FC = () => {
                           </button>
                         </td>
                       </tr>
-                    ))}
+                    );
+                    })}
                   </tbody>
                 </table>
               </div>
 
               <div className="px-4 py-3 border-t border-emerald-200 bg-emerald-50/70 text-xs font-bold text-navy-900 flex flex-wrap justify-between gap-2">
                 <span>
-                  {t('exam.presentDays')}: {attCalc.totalPresentDays} / {attCalc.totalWorkingDays} ({attCalc.totalSundays} Sun)
+                  {t('exam.presentDays')}: {formatCompactMark(attCalc.totalPresentDays)} / {formatCompactMark(attCalc.totalWorkingDays)} ({attCalc.totalSundays} Sun)
                 </span>
                 <span className="text-emerald-800 ltr-num">
-                  {attCalc.totalPresentDays} ÷ {attCalc.totalWorkingDays || 1} × {formTemplate.attendanceMaxMarks} ={' '}
-                  {dynTotals.attendanceObtained.toFixed(2)} / {formTemplate.attendanceMaxMarks}
+                  {formatCompactMark(attCalc.totalPresentDays)} ÷ {formatCompactMark(attCalc.totalWorkingDays || 1)} × {formatCompactMark(formTemplate.attendanceMaxMarks)} ={' '}
+                  {formatNumber(dynTotals.attendanceObtained)} / {formatCompactMark(formTemplate.attendanceMaxMarks)}
                 </span>
               </div>
               <div className="px-4 py-3 bg-white border-t border-emerald-100">
@@ -1659,10 +1717,10 @@ export const StudentProfilePage: React.FC = () => {
               <div>
                 <p className="text-[11px] uppercase tracking-wider text-[#C59B27] font-bold">{t('exam.grandTotal')}</p>
                 <p className="text-2xl font-extrabold ltr-num">
-                  {dynTotals.grandObtained.toFixed(2)} / {dynTotals.grandMax} ({dynTotals.percentage.toFixed(2)}%)
+                  {formatNumber(dynTotals.grandObtained)} / {formatCompactMark(dynTotals.grandMax)} ({formatNumber(dynTotals.percentage)}%)
                 </p>
                 <p className="text-xs text-cream-200/80 mt-0.5 ltr-num">
-                  {tTerm(formTemplate.firstAssessmentLabel)} {dynTotals.quranObtained} • {tTerm(formTemplate.secondAssessmentLabel)} {dynTotals.deeniyaatObtained} • {tTerm(formTemplate.attendanceLabel)} {dynTotals.attendanceObtained.toFixed(2)}
+                  {tTerm(formTemplate.firstAssessmentLabel)} {formatCompactMark(dynTotals.quranObtained)} • {tTerm(formTemplate.secondAssessmentLabel)} {formatCompactMark(dynTotals.deeniyaatObtained)} • {tTerm(formTemplate.attendanceLabel)} {formatNumber(dynTotals.attendanceObtained)}
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -1970,15 +2028,15 @@ export const StudentProfilePage: React.FC = () => {
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
             <div className="card p-3.5 text-center">
               <p className="text-[10px] font-bold uppercase text-navy-400">Working Days</p>
-              <p className="mt-1 text-xl font-extrabold text-navy-900">{result?.attendance.totalWorkingDays ?? 0}</p>
+              <p className="mt-1 text-xl font-extrabold text-navy-900">{formatCompactMark(result?.attendance.totalWorkingDays ?? 0)}</p>
             </div>
             <div className="card p-3.5 text-center">
               <p className="text-[10px] font-bold uppercase text-emerald-700">Present Days</p>
-              <p className="mt-1 text-xl font-extrabold text-emerald-700">{result?.attendance.totalPresentDays ?? 0}</p>
+              <p className="mt-1 text-xl font-extrabold text-emerald-700">{formatCompactMark(result?.attendance.totalPresentDays ?? 0)}</p>
             </div>
             <div className="card p-3.5 text-center">
               <p className="text-[10px] font-bold uppercase text-red-700">Absent Days</p>
-              <p className="mt-1 text-xl font-extrabold text-red-600">{result?.attendance.totalAbsentDays ?? 0}</p>
+              <p className="mt-1 text-xl font-extrabold text-red-600">{formatCompactMark(result?.attendance.totalAbsentDays ?? 0)}</p>
             </div>
             <div className="card p-3.5 text-center">
               <p className="text-[10px] font-bold uppercase text-navy-400">Overall %</p>
@@ -2026,16 +2084,16 @@ export const StudentProfilePage: React.FC = () => {
                       <tbody className="divide-y divide-cream-200">
                         {ex.attendanceMonths!.map((m) => {
                           const bounds = getMonthDateBounds(m.monthKey);
-                          const absent = Math.max(0, m.workingDays - m.presentDays);
+                          const absent = round2(Math.max(0, m.workingDays - m.presentDays));
                           const pctNum = m.workingDays > 0 ? Math.min(100, (m.presentDays / m.workingDays) * 100) : 0;
-                          const pct = pctNum.toFixed(1);
+                          const pct = formatNumber(pctNum, 1);
                           return (
                             <tr key={m.monthKey}>
                               <td className="px-4 py-2.5 font-bold text-navy-900">{formatMonthShortLabel(m.monthKey)}</td>
                               <td className="px-3 py-2.5 text-center text-navy-600 ltr-num">{formatDate(bounds.fromDate)} → {formatDate(bounds.tillDate)}</td>
-                              <td className="px-3 py-2.5 text-center ltr-num">{m.workingDays}</td>
-                              <td className="px-3 py-2.5 text-center font-bold text-emerald-700 ltr-num">{m.presentDays}</td>
-                              <td className="px-3 py-2.5 text-center text-red-600 ltr-num">{absent}</td>
+                              <td className="px-3 py-2.5 text-center ltr-num">{formatCompactMark(m.workingDays)}</td>
+                              <td className="px-3 py-2.5 text-center font-bold text-emerald-700 ltr-num">{formatCompactMark(m.presentDays)}</td>
+                              <td className="px-3 py-2.5 text-center text-red-600 ltr-num">{formatCompactMark(absent)}</td>
                               <td className="px-4 py-2.5 text-center font-bold min-w-[110px]">
                                 <div className="flex items-center gap-2 justify-center">
                                   <div className="w-16 h-1.5 rounded-full bg-cream-200 overflow-hidden">

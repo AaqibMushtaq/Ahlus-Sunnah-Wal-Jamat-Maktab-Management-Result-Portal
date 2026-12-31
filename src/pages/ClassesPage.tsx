@@ -164,7 +164,7 @@ export const ClassesPage: React.FC = () => {
   }, [db.classes, deletingClass]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0 max-w-full overflow-x-clip">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-2xl font-extrabold text-navy-900">Class Management</h2>

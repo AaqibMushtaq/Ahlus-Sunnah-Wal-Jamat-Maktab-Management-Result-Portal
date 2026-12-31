@@ -438,9 +438,14 @@ describe('Redesigned A4 Official Academic Result Card', () => {
 
     const attPageSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/AttendancePage.tsx'), 'utf8');
     const profilePageSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/StudentProfilePage.tsx'), 'utf8');
-    expect(attPageSrc).toContain('step="any"');
+    expect(attPageSrc).toContain('step="0.5"');
     expect(attPageSrc).toContain('inputMode="decimal"');
-    expect(profilePageSrc).toContain('step="any"');
+    expect(attPageSrc).toContain('dir="ltr"');
+    expect(attPageSrc).toContain('handleDecimalFocus');
+    expect(profilePageSrc).toContain('step="0.5"');
     expect(profilePageSrc).toContain('inputMode="decimal"');
+    expect(profilePageSrc).toContain('dir="ltr"');
+    expect(profilePageSrc).toContain('handleDecimalFocus');
+    expect(profilePageSrc).toContain('mobile-attendance-cards');
   });
 });

@@ -58,6 +58,37 @@ export function formatCompactMark(value: number): string {
   return String(round2(value));
 }
 
+/**
+ * Strips leading zeros before another integer digit (e.g. `"020.5"` -> `"20.5"`),
+ * preserving empty `""` and `"0.5"` cleanly so default `0` never sticks.
+ */
+export function normalizeDecimalInput(raw: string): string {
+  if (raw === '') return '';
+  if (/^0+\d/.test(raw)) return raw.replace(/^0+(?=\d)/, '');
+  if (/^-0+\d/.test(raw)) return `-${raw.slice(1).replace(/^0+(?=\d)/, '')}`;
+  return raw;
+}
+
+/**
+ * Clears default `"0"` on focus (when clearZero is provided) or selects existing
+ * content so typing immediately replaces instead of producing `"020.5"`.
+ */
+export function handleDecimalFocus(
+  e: { currentTarget: HTMLInputElement },
+  onClearZero?: (nextValue: string) => void
+): void {
+  const raw = (e.currentTarget?.value ?? '').trim();
+  if ((raw === '0' || raw === '0.0' || raw === '0.00') && onClearZero) {
+    onClearZero('');
+    return;
+  }
+  try {
+    e.currentTarget?.select?.();
+  } catch {
+    // Non-DOM or mock inputs safely ignore select()
+  }
+}
+
 export function formatDate(dateStr?: string | null): string {
   if (!dateStr) return '—';
   const d = new Date(dateStr);

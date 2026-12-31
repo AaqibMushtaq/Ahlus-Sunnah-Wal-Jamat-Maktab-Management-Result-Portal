@@ -24,7 +24,7 @@ import {
   resolveEffectiveExamTemplate,
   sortClassesNaturally,
 } from '@/lib/maktabModel';
-import { formatCompactMark, formatNumber } from '@/lib/utils';
+import { formatCompactMark, formatNumber, handleDecimalFocus, normalizeDecimalInput } from '@/lib/utils';
 import type { Subject } from '@/types/database';
 
 export const SubjectsExamsPage: React.FC = () => {
@@ -197,7 +197,7 @@ export const SubjectsExamsPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0 max-w-full overflow-x-clip">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-2xl font-extrabold text-navy-900">Subjects &amp; Examinations</h2>
@@ -307,7 +307,7 @@ export const SubjectsExamsPage: React.FC = () => {
                   <th className="px-4 py-3">Scope</th>
                   <th className="px-4 py-3 text-center">Max Marks</th>
                   <th className="px-4 py-3 text-center">Pass Marks</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
+                  <th className="px-4 py-3 text-end">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-cream-200">
@@ -337,7 +337,7 @@ export const SubjectsExamsPage: React.FC = () => {
                       <td className="px-4 py-2.5"><Badge variant="navy">{scopeCls}</Badge></td>
                       <td className="px-4 py-2.5 text-center font-extrabold text-navy-800">{sub.maxMarks}</td>
                       <td className="px-4 py-2.5 text-center text-navy-500">{sub.passMarks ?? '—'}</td>
-                      <td className="px-4 py-2.5 text-right">
+                      <td className="px-4 py-2.5 text-end">
                         <button onClick={() => openEditSubject(sub)} className="rounded-lg p-1.5 text-navy-600 hover:bg-cream-200">
                           <Edit3 className="h-4 w-4" />
                         </button>
@@ -347,7 +347,7 @@ export const SubjectsExamsPage: React.FC = () => {
                               deleteSubject(sub.id);
                             }
                           }}
-                          className="rounded-lg p-1.5 text-navy-600 hover:bg-red-50 hover:text-red-700 ml-1"
+                          className="rounded-lg p-1.5 text-navy-600 hover:bg-red-50 hover:text-red-700 ms-1"
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
@@ -437,10 +437,15 @@ export const SubjectsExamsPage: React.FC = () => {
                                   min={0}
                                   max={sub.maxMarks}
                                   step="0.5"
+                                  inputMode="decimal"
+                                  dir="ltr"
                                   disabled={Boolean(mark?.isAbsent)}
                                   value={mark?.isAbsent ? '' : mark?.obtainedMarks ?? ''}
-                                  placeholder={mark?.isAbsent ? 'AB' : '—'}
-                                  onChange={(e) => handleMarkChange(student.id, sub.id, e.target.value)}
+                                  placeholder={mark?.isAbsent ? 'AB' : '0'}
+                                  onFocus={(e) => handleDecimalFocus(e)}
+                                  onChange={(e) =>
+                                    handleMarkChange(student.id, sub.id, normalizeDecimalInput(e.target.value))
+                                  }
                                   className="w-20 rounded-lg border border-cream-300 bg-white px-2 py-1 text-center text-sm font-semibold focus:border-gold-500 focus:outline-none disabled:bg-cream-100"
                                 />
                                 <label className="inline-flex items-center gap-1 text-[10px] text-navy-500 cursor-pointer">
@@ -492,11 +497,11 @@ export const SubjectsExamsPage: React.FC = () => {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="label">Maximum Marks *</label>
-              <input type="number" min="1" step="0.5" value={subMax} onChange={(e) => setSubMax(e.target.value)} className="input" required />
+              <input type="number" min="0" step="0.5" inputMode="decimal" dir="ltr" onFocus={(e) => handleDecimalFocus(e)} value={subMax} onChange={(e) => setSubMax(normalizeDecimalInput(e.target.value))} className="input" required />
             </div>
             <div>
               <label className="label">Pass Marks (Optional)</label>
-              <input type="number" min="0" step="0.5" value={subPass} onChange={(e) => setSubPass(e.target.value)} className="input" />
+              <input type="number" min="0" step="0.5" inputMode="decimal" dir="ltr" onFocus={(e) => handleDecimalFocus(e)} value={subPass} onChange={(e) => setSubPass(normalizeDecimalInput(e.target.value))} className="input" />
             </div>
           </div>
           <div>

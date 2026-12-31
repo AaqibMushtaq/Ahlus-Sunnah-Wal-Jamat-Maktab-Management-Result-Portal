@@ -136,7 +136,7 @@ export const DashboardPage: React.FC = () => {
   ].filter((d) => d.value > 0);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0 max-w-full overflow-x-clip">
       {/* Welcome Banner */}
       <div className="rounded-2xl bg-gradient-to-r from-navy-900 via-navy-800 to-navy-700 p-6 sm:p-7 text-white shadow-card border border-navy-700/80 relative overflow-hidden">
         <div className="absolute -right-12 -top-12 h-44 w-44 rounded-full bg-gold-500/10 blur-2xl pointer-events-none" />
@@ -367,7 +367,7 @@ export const DashboardPage: React.FC = () => {
                 <th className="px-4 py-3 text-center">Avg Exam</th>
                 <th className="px-4 py-3 text-center">Eligible</th>
                 <th className="px-4 py-3 text-center">With Dues</th>
-                <th className="px-5 py-3 text-right">Actions</th>
+                <th className="px-5 py-3 text-end">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-cream-200">
@@ -383,7 +383,7 @@ export const DashboardPage: React.FC = () => {
                   <td className="px-4 py-3.5 text-center">
                     {row.dues > 0 ? <Badge variant="red">{row.dues}</Badge> : <Badge variant="green">0</Badge>}
                   </td>
-                  <td className="px-5 py-3.5 text-right">
+                  <td className="px-5 py-3.5 text-end">
                     <Link to={`/results?classId=${row.id}`} className="text-xs font-bold text-navy-700 hover:text-gold-600">
                       Results & Merit →
                     </Link>

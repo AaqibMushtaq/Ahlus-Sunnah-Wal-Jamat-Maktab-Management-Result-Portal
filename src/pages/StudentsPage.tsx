@@ -492,7 +492,7 @@ export const StudentsPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-3 sm:space-y-4 bg-[#FAF8F3] overflow-x-hidden">
+    <div className="space-y-3 sm:space-y-4 bg-[#FAF8F3] min-w-0 max-w-full overflow-x-clip">
       {/* Compact Tight Header Row (zero subtitle) */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 min-w-0">

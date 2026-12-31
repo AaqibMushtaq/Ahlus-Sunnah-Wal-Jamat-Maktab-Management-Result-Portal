@@ -14,7 +14,7 @@ import {
   type CanonicalDbExamType,
   type ExamType,
 } from '@/lib/maktabModel';
-import { formatCompactMark, formatNumber, generateId } from '@/lib/utils';
+import { formatCompactMark, formatNumber, generateId, handleDecimalFocus, normalizeDecimalInput } from '@/lib/utils';
 import type {
   SavedExamFieldTemplate,
   SavedExamResultRecord,
@@ -229,7 +229,7 @@ export const SingleStudentExamModal: React.FC<SingleStudentExamModalProps> = ({
       subtitle={`${student.fullName} • ${className} • #${student.rollNumber}`}
       size="md"
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handleSubmit} noValidate className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cream-200 bg-[#FAF8F3] px-3.5 py-2.5">
           <div className="min-w-0">
             <p className="text-xs font-extrabold text-[#0F1E36] truncate">{student.fullName}</p>
@@ -287,15 +287,21 @@ export const SingleStudentExamModal: React.FC<SingleStudentExamModalProps> = ({
                   type="number"
                   min={0}
                   max={f.maxMarks}
-                  step="any"
+                  step="0.5"
                   inputMode="decimal"
+                  dir="ltr"
                   value={scoresByFieldId[f.id] ?? ''}
+                  onFocus={(e) =>
+                    handleDecimalFocus(e, (nextVal) =>
+                      setScoresByFieldId((prev) => ({ ...prev, [f.id]: nextVal }))
+                    )
+                  }
                   onChange={(e) => {
-                    const val = e.target.value;
+                    const val = normalizeDecimalInput(e.target.value);
                     setScoresByFieldId((prev) => ({ ...prev, [f.id]: val }));
                     if (errors.length > 0) setErrors([]);
                   }}
-                  placeholder={`0–${formatCompactMark(f.maxMarks)}`}
+                  placeholder="0"
                   className="input py-1.5 text-center font-bold ltr-num"
                   required
                 />
@@ -320,15 +326,21 @@ export const SingleStudentExamModal: React.FC<SingleStudentExamModalProps> = ({
                   type="number"
                   min={0}
                   max={f.maxMarks}
-                  step="any"
+                  step="0.5"
                   inputMode="decimal"
+                  dir="ltr"
                   value={scoresByFieldId[f.id] ?? ''}
+                  onFocus={(e) =>
+                    handleDecimalFocus(e, (nextVal) =>
+                      setScoresByFieldId((prev) => ({ ...prev, [f.id]: nextVal }))
+                    )
+                  }
                   onChange={(e) => {
-                    const val = e.target.value;
+                    const val = normalizeDecimalInput(e.target.value);
                     setScoresByFieldId((prev) => ({ ...prev, [f.id]: val }));
                     if (errors.length > 0) setErrors([]);
                   }}
-                  placeholder={`0–${formatCompactMark(f.maxMarks)}`}
+                  placeholder="0"
                   className="input py-1.5 text-center font-bold ltr-num"
                   required
                 />
@@ -348,14 +360,16 @@ export const SingleStudentExamModal: React.FC<SingleStudentExamModalProps> = ({
                 type="number"
                 min={0}
                 max={activeTemplate.attendanceMaxMarks}
-                step="any"
+                step="0.5"
                 inputMode="decimal"
+                dir="ltr"
                 value={attendanceInput}
+                onFocus={(e) => handleDecimalFocus(e, (nextVal) => setAttendanceInput(nextVal))}
                 onChange={(e) => {
-                  setAttendanceInput(e.target.value);
+                  setAttendanceInput(normalizeDecimalInput(e.target.value));
                   if (errors.length > 0) setErrors([]);
                 }}
-                placeholder={`0–${formatCompactMark(activeTemplate.attendanceMaxMarks)}`}
+                placeholder="0.5"
                 className="input py-1.5 text-center font-bold ltr-num"
                 required
               />

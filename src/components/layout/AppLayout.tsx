@@ -99,7 +99,7 @@ export const AppLayout: React.FC = () => {
   };
 
   return (
-    <div className="h-dvh overflow-hidden overflow-x-hidden flex bg-[#FAF8F3] text-[#0F1E36] print:h-auto print:overflow-visible">
+    <div className="h-dvh overflow-hidden overflow-x-clip max-w-full flex bg-[#FAF8F3] text-[#0F1E36] print:h-auto print:overflow-visible">
       {/* Mobile Overlay */}
       {sidebarOpen && (
         <div
@@ -111,7 +111,7 @@ export const AppLayout: React.FC = () => {
       {/* Compact Deep Navy Sidebar */}
       <aside
         className={cn(
-          'fixed inset-y-0 start-0 z-50 w-64 bg-[#0F1E36] text-cream-100 flex flex-col shadow-sidebar transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 no-print',
+          'fixed inset-y-0 start-0 z-50 w-64 max-w-full bg-[#0F1E36] text-cream-100 flex flex-col shadow-sidebar transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 no-print',
           sidebarOpen ? 'translate-x-0' : isRtl ? 'translate-x-full' : '-translate-x-full'
         )}
       >
@@ -259,12 +259,12 @@ export const AppLayout: React.FC = () => {
       {/* Main Content Area */}
       <div
         className={cn(
-          'flex-1 flex flex-col min-w-0 min-h-0 overflow-x-hidden print:h-auto print:overflow-visible',
+          'flex-1 flex flex-col min-w-0 min-h-0 max-w-full overflow-x-clip print:h-auto print:overflow-visible',
           isSuperAdmin && activeMaktab ? '[--topbar-h:8.5rem]' : '[--topbar-h:6.5rem]'
         )}
       >
         {/* Slim 56px Top Header */}
-        <header className="sticky top-0 z-30 h-14 shrink-0 flex items-center justify-between gap-2 sm:gap-3 border-b border-navy-800 bg-[#0F1E36] text-white sm:border-slate-200/80 sm:bg-white sm:text-[#0F1E36] px-3 sm:px-5 no-print">
+        <header className="sticky top-0 z-30 h-14 w-full max-w-full overflow-x-clip shrink-0 flex items-center justify-between gap-2 sm:gap-3 border-b border-navy-800 bg-[#0F1E36] text-white sm:border-slate-200/80 sm:bg-white sm:text-[#0F1E36] px-3 sm:px-5 no-print">
           {/* Left: Menu trigger + clean Context Breadcrumb Pill */}
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             <button
@@ -475,7 +475,7 @@ export const AppLayout: React.FC = () => {
         )}
 
         {/* Page Body */}
-        <main className="flex-1 flex flex-col min-w-0 min-h-0 overflow-y-auto overflow-x-hidden bg-[#FAF8F3] p-3 sm:p-5 lg:p-6 max-w-[1440px] w-full mx-auto print:bg-white print:overflow-visible">
+        <main className="flex-1 flex flex-col min-w-0 min-h-0 overflow-y-auto overflow-x-clip bg-[#FAF8F3] p-3 sm:p-5 lg:p-6 pb-16 sm:pb-6 max-w-full xl:max-w-[1440px] w-full mx-auto print:bg-white print:overflow-visible print:pb-0">
           <Outlet />
         </main>
       </div>

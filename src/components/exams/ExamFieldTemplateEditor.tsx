@@ -17,7 +17,7 @@ import {
   validateExamFieldTemplate,
   type ExamFieldDefinition,
 } from '@/lib/maktabModel';
-import { formatCompactMark, generateIdSafe } from '@/lib/utils';
+import { formatCompactMark, generateIdSafe, handleDecimalFocus, normalizeDecimalInput } from '@/lib/utils';
 import type { SavedExamFieldTemplate } from '@/types/database';
 
 interface ExamFieldTemplateModalProps {
@@ -210,16 +210,29 @@ export const ExamFieldTemplateModal: React.FC<ExamFieldTemplateModalProps> = ({
           <span className="text-[11px] font-bold text-navy-400">/</span>
           <input
             type="number"
-            min="0.01"
-            step="any"
+            min="0"
+            step="0.5"
+            inputMode="decimal"
+            dir="ltr"
             value={Number.isNaN(field.maxMarks) ? '' : field.maxMarks}
+            onFocus={(e) =>
+              handleDecimalFocus(e, () =>
+                setList((prev) =>
+                  prev.map((item, i) => (i === idx ? { ...item, maxMarks: 0 } : item))
+                )
+              )
+            }
             onChange={(e) => {
               setResetLoadedNotice(false);
-              const val = e.target.value === '' ? 0 : Number(e.target.value);
+              const cleaned = normalizeDecimalInput(e.target.value);
+              const val = cleaned === '' ? 0 : Number.parseFloat(cleaned);
               setList((prev) =>
-                prev.map((item, i) => (i === idx ? { ...item, maxMarks: val } : item))
+                prev.map((item, i) =>
+                  i === idx ? { ...item, maxMarks: Number.isFinite(val) ? val : 0 } : item
+                )
               );
             }}
+            placeholder="0"
             className="input py-1.5 w-20 text-center text-xs sm:text-sm font-bold ltr-num"
             aria-label={`${field.label} ${t('template.maxMarks')}`}
           />
@@ -421,13 +434,22 @@ export const ExamFieldTemplateModal: React.FC<ExamFieldTemplateModalProps> = ({
               <input
                 id="tpl-att-max"
                 type="number"
-                min="0.01"
-                step="any"
+                min="0"
+                step="0.5"
+                inputMode="decimal"
+                dir="ltr"
                 value={attendanceMax}
+                onFocus={(e) =>
+                  handleDecimalFocus(e, (nextVal) => {
+                    setResetLoadedNotice(false);
+                    setAttendanceMax(nextVal);
+                  })
+                }
                 onChange={(e) => {
                   setResetLoadedNotice(false);
-                  setAttendanceMax(e.target.value);
+                  setAttendanceMax(normalizeDecimalInput(e.target.value));
                 }}
+                placeholder="100"
                 className="w-full sm:w-28 rounded-lg bg-navy-800 border border-navy-600 px-2.5 py-1.5 text-center text-xs sm:text-sm font-bold text-white ltr-num"
               />
             </div>

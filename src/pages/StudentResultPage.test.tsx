@@ -3,7 +3,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { StaticRouter } from 'react-router-dom/server';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { LanguageProvider, LOCALE_STORAGE_KEY } from '@/context/LanguageContext';
-import { applySavedExamResultsToClassResults, createDefaultExamFieldTemplate } from '@/lib/maktabModel';
+import {
+  applySavedExamResultsToClassResults,
+  computeResultPreviewScale,
+  createDefaultExamFieldTemplate,
+} from '@/lib/maktabModel';
 import { createInitialDatabase } from '@/lib/seedData';
 import type { ComputedStudentResult, PortalDatabase, SavedExamResultRecord, Student } from '@/types/database';
 
@@ -247,7 +251,12 @@ describe('Redesigned A4 Official Academic Result Card', () => {
     expect(articleMatch).toBeTruthy();
     const articleHtml = articleMatch![0];
     expect(articleHtml).toContain('data-testid="a4-result-card"');
-    expect(articleHtml).toContain('max-w-[794px]');
+    // Card MUST keep fixed full 794px A4 width (`shrink-0`, never collapsed by flexbox or `aspect-[210/297]`)
+    expect(articleHtml).toContain('lg:w-[794px]');
+    expect(articleHtml).toContain('lg:min-w-[794px]');
+    expect(articleHtml).toContain('max-w-[820px]');
+    expect(articleHtml).toContain('shrink-0');
+    expect(articleHtml).not.toContain('aspect-[210/297]');
     expect(articleHtml).toContain('print:max-w-none');
     expect(articleHtml).not.toContain('min-h-[297mm]');
     expect(articleHtml).not.toContain('flex-col justify-between');
@@ -260,7 +269,7 @@ describe('Redesigned A4 Official Academic Result Card', () => {
     expect(articleHtml).toContain('a4-header-bar');
     expect(articleHtml).toContain('a4-outcome-card');
     expect(articleHtml).toContain('data-testid="a4-marks-table"');
-    expect(articleHtml).toContain('table-fixed w-full text-xs print:text-xs border-collapse tabular-nums box-border');
+    expect(articleHtml).toContain('table-fixed w-full min-w-[640px] lg:min-w-0 text-xs print:text-xs border-collapse tabular-nums box-border');
     expect(articleHtml).toContain('<colgroup><col style="width:32%"/><col style="width:11%"/><col style="width:10%"/><col style="width:11%"/><col style="width:14%"/><col style="width:22%"/></colgroup>');
     expect(articleHtml).toContain('flex items-center justify-between gap-2');
     expect(articleHtml).not.toContain('flex-wrap items-center justify-between');
@@ -350,5 +359,18 @@ describe('Redesigned A4 Official Academic Result Card', () => {
         value: origWindow,
       });
     }
+  });
+
+  it('computes proportional outer preview scale cleanly without collapsing fixed desktop card width', () => {
+    // Plenty of room on 1080p monitor -> full 1.0 unscaled preview
+    expect(computeResultPreviewScale(900, 900, 780)).toBe(1);
+    // 1366x768 laptop (~610px available height, ~820px card scrollHeight) -> scaled ~0.74x cleanly
+    const laptopScale = computeResultPreviewScale(820, 610, 820);
+    expect(laptopScale).toBeCloseTo(0.7439, 3);
+    // Narrow lg: container (e.g. 700px wide with ample height) -> scaled cleanly to fit 820px card
+    expect(computeResultPreviewScale(700, 900, 780)).toBeCloseTo(700 / 820, 3);
+    // Guard against zero / invalid bounds
+    expect(computeResultPreviewScale(0, 600, 800)).toBe(1);
+    expect(computeResultPreviewScale(820, 0, 800)).toBe(1);
   });
 });

@@ -17,6 +17,7 @@ import { Badge } from '@/components/ui/Badge';
 import { downloadStudentResultPdf } from '@/lib/pdfExport';
 import {
   applySavedExamResultsToClassResults,
+  computeResultPreviewScale,
   formatExamCardTitle,
   formatRollNoPlain,
   normalizeExamBasis,
@@ -35,7 +36,7 @@ export const StudentResultPage: React.FC = () => {
   const previewStageRef = useRef<HTMLDivElement | null>(null);
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const [previewScale, setPreviewScale] = useState(1);
-  const [scaledBoxSize, setScaledBoxSize] = useState<{ width: number; height: number } | null>(null);
+  const [scaledBoxHeight, setScaledBoxHeight] = useState<number | null>(null);
 
   const student = db.students.find((s) => s.id === studentId);
   const requestedExamId = searchParams.get('examId') || '';
@@ -178,7 +179,7 @@ export const StudentResultPage: React.FC = () => {
     requestedExam,
   ]);
 
-  // Proportionally scale the full A4 card preview on desktop (lg:) so all 5 sections fit without clipping
+  // Proportionally scale the fixed-width (794px) desktop A4 card preview without flex-shrinking its inner width
   useEffect(() => {
     if (typeof window === 'undefined') return;
     let cancelled = false;
@@ -191,27 +192,18 @@ export const StudentResultPage: React.FC = () => {
 
       if (window.innerWidth < 1024) {
         setPreviewScale(1);
-        setScaledBoxSize(null);
+        setScaledBoxHeight(null);
         return;
       }
 
       const availW = stageEl.clientWidth;
       const availH = stageEl.clientHeight;
-      const naturalW = cardEl.offsetWidth;
       const naturalH = cardEl.scrollHeight;
-      if (availW <= 0 || availH <= 0 || naturalW <= 0 || naturalH <= 0) return;
+      if (availW <= 0 || availH <= 0 || naturalH <= 0) return;
 
-      const rawScale = Math.min(1, availW / naturalW, availH / naturalH);
-      const nextScale = Math.max(0.55, Number(rawScale.toFixed(4)));
+      const nextScale = computeResultPreviewScale(availW, availH, naturalH, 820);
       setPreviewScale(nextScale);
-      if (nextScale < 0.999) {
-        setScaledBoxSize({
-          width: Math.ceil(naturalW * nextScale),
-          height: Math.ceil(naturalH * nextScale),
-        });
-      } else {
-        setScaledBoxSize(null);
-      }
+      setScaledBoxHeight(nextScale < 0.999 ? Math.ceil(naturalH * nextScale) : null);
     };
 
     measureAndScale();
@@ -358,7 +350,7 @@ export const StudentResultPage: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col gap-2 lg:gap-2.5 lg:h-[calc(100vh-var(--topbar-h,6.5rem))] lg:overflow-hidden max-w-[794px] mx-auto w-full bg-[#FAF8F3] print:h-auto print:overflow-visible print:bg-white print:max-w-none print:gap-0 overflow-x-hidden">
+    <div className="flex flex-col gap-2 lg:gap-2.5 lg:h-[calc(100vh-var(--topbar-h,6.5rem))] lg:overflow-hidden max-w-[820px] mx-auto w-full bg-[#FAF8F3] print:h-auto print:overflow-visible print:bg-white print:max-w-none print:gap-0 overflow-x-hidden">
       {/* Slim Web Action Bar (Hidden in Print) */}
       <div className="flex flex-wrap items-center justify-between gap-2 shrink-0 no-print">
         <Link
@@ -418,40 +410,35 @@ export const StudentResultPage: React.FC = () => {
         </div>
       )}
 
-      {/* Viewport Preview Stage (scales proportionally on lg: so zero sections clip; unscaled on print & PDF capture) */}
+      {/* Viewport Preview Stage (scales proportionally on lg: while keeping inner card locked at full 794px width; unscaled on print & PDF) */}
       <div
         ref={previewStageRef}
-        className="w-full lg:flex-1 lg:min-h-0 flex justify-center items-start lg:overflow-hidden print:block print:overflow-visible"
+        className="w-full lg:flex-1 lg:min-h-0 flex justify-center items-start overflow-x-auto lg:overflow-hidden print:block print:overflow-visible"
       >
         <div
           data-a4-scale-wrapper="true"
           data-testid="a4-scale-wrapper"
-          className="w-full max-w-[794px] print:w-full print:max-w-none print:h-auto print-reset-transform flex justify-center"
-          style={
-            scaledBoxSize
-              ? { width: `${scaledBoxSize.width}px`, height: `${scaledBoxSize.height}px` }
-              : undefined
-          }
+          className="w-full print:w-full print:h-auto print-reset-transform flex justify-center"
+          style={scaledBoxHeight ? { height: `${scaledBoxHeight}px` } : undefined}
         >
           <div
             data-a4-transform-layer="true"
-            className="w-full max-w-[794px] origin-top print-reset-transform"
+            className="w-full lg:w-[794px] lg:min-w-[794px] max-w-[820px] shrink-0 origin-top print-reset-transform"
             style={
               previewScale < 0.999
                 ? {
-                    width: '794px',
                     transform: `scale(${previewScale})`,
                     transformOrigin: 'top center',
                   }
                 : undefined
             }
           >
-      {/* Printable A4 Official Result Card — Natural Balanced Spacing (No stretch/void gap) */}
+      {/* Printable A4 Official Result Card — Fixed A4 Width & Balanced Vertical Spacing */}
       <article
         ref={cardRef}
         id="official-result-card-a4"
         data-testid="a4-result-card"
-        className="result-card-a4 mx-auto w-full max-w-[794px] print:w-full print:max-w-none rounded-2xl border border-[#0F1E36]/15 bg-white shadow-card print:rounded-xl print:border print:border-[#0F1E36]/20 print:shadow-none"
+        className="result-card-a4 mx-auto w-full lg:w-[794px] lg:min-w-[794px] max-w-[820px] shrink-0 print:w-full print:max-w-none print:min-w-0 rounded-2xl border border-[#0F1E36]/15 bg-white shadow-card print:rounded-xl print:border print:border-[#0F1E36]/20 print:shadow-none"
       >
         {/* 1. Clean Navy Masthead (Zero Pills, Zero Date Chips, Subtle Geometric Lattice, NO overflow-hidden text clipping) */}
         <header
@@ -798,10 +785,10 @@ export const StudentResultPage: React.FC = () => {
             </div>
 
             {/* Desktop & Print Editorial 6-Column Table */}
-            <div className="hidden sm:block print:block a4-desktop-table overflow-x-auto rounded-b-xl border border-cream-300 bg-white box-border">
+            <div className="hidden sm:block print:block a4-desktop-table overflow-x-auto lg:overflow-visible rounded-b-xl border border-cream-300 bg-white box-border">
               <table
                 data-testid="a4-marks-table"
-                className="table-fixed w-full text-xs print:text-xs border-collapse tabular-nums box-border"
+                className="table-fixed w-full min-w-[640px] lg:min-w-0 text-xs print:text-xs border-collapse tabular-nums box-border"
               >
                 <colgroup>
                   <col style={{ width: '32%' }} />
@@ -817,25 +804,25 @@ export const StudentResultPage: React.FC = () => {
                     <th
                       dir="ltr"
                       data-a4-num="true"
-                      className="px-3 py-2 text-center font-bold align-middle leading-[1.35] tracking-normal tabular-nums box-border"
+                      className="px-2 py-2 text-center font-bold align-middle leading-[1.35] tracking-normal tabular-nums box-border"
                     >
                       {t('result.colObtained')}
                     </th>
                     <th
                       dir="ltr"
                       data-a4-num="true"
-                      className="px-3 py-2 text-center font-bold align-middle leading-[1.35] tracking-normal tabular-nums box-border"
+                      className="px-2 py-2 text-center font-bold align-middle leading-[1.35] tracking-normal tabular-nums box-border"
                     >
                       {t('result.colOutOf')}
                     </th>
                     <th
                       dir="ltr"
                       data-a4-num="true"
-                      className="px-3 py-2 text-center font-bold align-middle leading-[1.35] tracking-normal tabular-nums box-border"
+                      className="px-2 py-2 text-center font-bold align-middle leading-[1.35] tracking-normal tabular-nums box-border"
                     >
                       {t('result.colPct')}
                     </th>
-                    <th className="px-3 py-2 text-center font-bold align-middle leading-[1.35] box-border">{t('result.colStatus')}</th>
+                    <th className="px-2 py-2 text-center font-bold align-middle leading-[1.35] box-border">{t('result.colStatus')}</th>
                     <th className="px-3 py-2 text-start font-bold align-middle leading-[1.35] box-border">{t('result.colRemarks')}</th>
                   </tr>
                 </thead>

@@ -765,6 +765,30 @@ export function buildResultsTableLayout(
 }
 
 /**
+ * Computes proportional screen-preview scale for the fixed-width desktop Result Card
+ * so all sections fit within 100vh without shrinking inner columns or collapsing card width.
+ */
+export function computeResultPreviewScale(
+  availableWidth: number,
+  availableHeight: number,
+  cardScrollHeight: number,
+  desktopCardWidth = 820
+): number {
+  if (
+    !Number.isFinite(availableWidth) ||
+    !Number.isFinite(availableHeight) ||
+    !Number.isFinite(cardScrollHeight) ||
+    availableWidth <= 0 ||
+    availableHeight <= 0 ||
+    cardScrollHeight <= 0
+  ) {
+    return 1;
+  }
+  const raw = Math.min(1, availableHeight / cardScrollHeight, availableWidth / desktopCardWidth);
+  return Math.max(0.45, Number(raw.toFixed(4)));
+}
+
+/**
  * Swaps adjacent items in an assessment group array and normalizes `order` indices.
  */
 export function moveExamField(

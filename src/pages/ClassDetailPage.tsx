@@ -65,7 +65,7 @@ export const ClassDetailPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0 max-w-full overflow-x-clip">
       <div className="flex flex-wrap items-center justify-between gap-3 no-print">
         <div className="flex items-center gap-3">
           <Link to="/classes" className="btn-secondary py-2 px-3">

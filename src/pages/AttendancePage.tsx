@@ -11,7 +11,7 @@ import { Modal } from '@/components/ui/Modal';
 import { Badge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/StatCard';
 import { isActiveRosterStudent, isClassArchived, sortClassesNaturally } from '@/lib/maktabModel';
-import { formatCompactMark, formatDate, formatNumber, round2 } from '@/lib/utils';
+import { formatCompactMark, formatDate, formatNumber, handleDecimalFocus, normalizeDecimalInput, round2 } from '@/lib/utils';
 
 export const AttendancePage: React.FC = () => {
   const {
@@ -109,8 +109,9 @@ export const AttendancePage: React.FC = () => {
 
   const handlePresentChange = (periodId: string, studentId: string, raw: string) => {
     const key = `${studentId}:${periodId}`;
-    setCellDrafts((prev) => ({ ...prev, [key]: raw }));
-    if (raw.trim() === '') {
+    const cleaned = normalizeDecimalInput(raw);
+    setCellDrafts((prev) => ({ ...prev, [key]: cleaned }));
+    if (cleaned.trim() === '') {
       upsertAttendanceRecord(periodId, studentId, null);
       setCellErrors((prev) => {
         const next = { ...prev };
@@ -119,8 +120,8 @@ export const AttendancePage: React.FC = () => {
       });
       return;
     }
-    const num = Number.parseFloat(raw);
-    const validSyntax = /^-?\d+(\.\d*)?$/.test(raw.trim());
+    const num = Number.parseFloat(cleaned);
+    const validSyntax = /^-?\d+(\.\d*)?$/.test(cleaned.trim());
     if (!validSyntax || !Number.isFinite(num)) {
       const msg = 'Enter a valid decimal number.';
       setCellErrors((prev) => ({ ...prev, [key]: msg }));
@@ -140,8 +141,9 @@ export const AttendancePage: React.FC = () => {
   };
 
   const handleManualWorkingChange = (periodId: string, calendarDays: number, raw: string) => {
-    setManualDrafts((prev) => ({ ...prev, [periodId]: raw }));
-    const trimmed = raw.trim();
+    const cleaned = normalizeDecimalInput(raw);
+    setManualDrafts((prev) => ({ ...prev, [periodId]: cleaned }));
+    const trimmed = cleaned.trim();
     if (trimmed === '') {
       updateAttendancePeriod(periodId, { manualWorkingDays: null });
       setManualErrors((prev) => {
@@ -173,7 +175,7 @@ export const AttendancePage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0 max-w-full overflow-x-clip pb-6 sm:pb-0">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-2xl font-extrabold text-navy-900">Attendance Management</h2>
@@ -262,14 +264,20 @@ export const AttendancePage: React.FC = () => {
                     type="number"
                     min={0}
                     max={period.calendarDays}
-                    step="any"
+                    step="0.5"
                     inputMode="decimal"
+                    dir="ltr"
                     value={
                       Object.prototype.hasOwnProperty.call(manualDrafts, period.id)
                         ? manualDrafts[period.id]
                         : period.manualWorkingDays ?? ''
                     }
-                    placeholder={String(period.calculatedWorkingDays)}
+                    placeholder={formatCompactMark(period.calculatedWorkingDays)}
+                    onFocus={(e) =>
+                      handleDecimalFocus(e, (nextVal) =>
+                        handleManualWorkingChange(period.id, period.calendarDays, nextVal)
+                      )
+                    }
                     onChange={(e) => handleManualWorkingChange(period.id, period.calendarDays, e.target.value)}
                     onBlur={() => {
                       if (!manualErrors[period.id]) {
@@ -280,7 +288,7 @@ export const AttendancePage: React.FC = () => {
                         });
                       }
                     }}
-                    className={`w-20 rounded-lg border px-2 py-1 text-xs font-bold text-right focus:outline-none ${
+                    className={`w-20 rounded-lg border px-2 py-1 text-xs font-bold text-end focus:outline-none ${
                       manualErrors[period.id]
                         ? 'border-red-500 bg-red-50 text-red-900'
                         : 'border-cream-300 focus:border-gold-500'
@@ -288,7 +296,7 @@ export const AttendancePage: React.FC = () => {
                   />
                 </div>
                 {manualErrors[period.id] && (
-                  <p className="text-[10px] font-semibold text-red-600 text-right">{manualErrors[period.id]}</p>
+                  <p className="text-[10px] font-semibold text-red-600 text-end">{manualErrors[period.id]}</p>
                 )}
               </div>
             </div>
@@ -396,14 +404,20 @@ export const AttendancePage: React.FC = () => {
                               type="number"
                               min={0}
                               max={getEffectiveWorkingDays(p)}
-                              step="any"
+                              step="0.5"
                               inputMode="decimal"
+                              dir="ltr"
                               value={
                                 Object.prototype.hasOwnProperty.call(cellDrafts, errKey)
                                   ? cellDrafts[errKey]
                                   : rec?.presentDays ?? ''
                               }
-                              placeholder="—"
+                              placeholder="0.5"
+                              onFocus={(e) =>
+                                handleDecimalFocus(e, (nextVal) =>
+                                  handlePresentChange(p.id, student.id, nextVal)
+                                )
+                              }
                               onChange={(e) => handlePresentChange(p.id, student.id, e.target.value)}
                               onBlur={() => {
                                 if (!cellErrors[errKey]) {

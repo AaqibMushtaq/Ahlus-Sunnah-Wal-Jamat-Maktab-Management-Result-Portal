@@ -476,7 +476,7 @@ export const SuperAdminPage: React.FC = () => {
   }
 
   return (
-    <div dir={isRtl ? 'rtl' : 'ltr'} className="space-y-4">
+    <div dir={isRtl ? 'rtl' : 'ltr'} className="space-y-4 min-w-0 max-w-full overflow-x-clip">
       {/* Compact Header Banner */}
       <div className="rounded-xl bg-[#0F1E36] py-3.5 px-5 text-white border border-[#C59B27]/35 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="min-w-0">
@@ -1086,7 +1086,7 @@ export const SuperAdminPage: React.FC = () => {
                     minLength={8}
                     value={accTempPassword}
                     onChange={(e) => setAccTempPassword(e.target.value)}
-                    className="input pr-10"
+                    className="input pe-10"
                     placeholder="••••••••"
                     required
                   />
@@ -1095,7 +1095,7 @@ export const SuperAdminPage: React.FC = () => {
                     onClick={() => setShowCreatePassword((v) => !v)}
                     aria-pressed={showCreatePassword}
                     aria-label={showCreatePassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-navy-400 hover:text-navy-700 p-1"
+                    className="absolute end-2.5 top-1/2 -translate-y-1/2 text-navy-400 hover:text-navy-700 p-1"
                   >
                     {showCreatePassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
@@ -1159,7 +1159,7 @@ export const SuperAdminPage: React.FC = () => {
                   minLength={8}
                   value={resetTempPassword}
                   onChange={(e) => setResetTempPassword(e.target.value)}
-                  className="input pr-10"
+                  className="input pe-10"
                   placeholder="••••••••"
                   required
                 />
@@ -1168,7 +1168,7 @@ export const SuperAdminPage: React.FC = () => {
                   onClick={() => setShowResetPassword((v) => !v)}
                   aria-pressed={showResetPassword}
                   aria-label={showResetPassword ? 'Hide password' : 'Show password'}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-navy-400 hover:text-navy-700 p-1"
+                  className="absolute end-2.5 top-1/2 -translate-y-1/2 text-navy-400 hover:text-navy-700 p-1"
                 >
                   {showResetPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>

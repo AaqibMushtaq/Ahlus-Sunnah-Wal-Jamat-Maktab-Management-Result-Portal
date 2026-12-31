@@ -23,7 +23,7 @@ import {
   resolveEffectiveMaktabFilter,
   resolveStudentMaktab,
 } from '@/lib/studentDirectory';
-import { cn, formatCompactMark, formatNumber } from '@/lib/utils';
+import { cn, formatCompactMark, formatNumber, handleDecimalFocus, normalizeDecimalInput } from '@/lib/utils';
 
 interface BatchExamMarksModalProps {
   open: boolean;
@@ -195,6 +195,7 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
     field: 'quran' | 'deeniyaat' | 'attendance',
     value: string
   ) => {
+    const cleanValue = normalizeDecimalInput(value);
     setDrafts((prev) => {
       const curr = prev[studentId] ?? {
         studentId,
@@ -204,16 +205,15 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
       };
       return {
         ...prev,
-        [studentId]: { ...curr, [field]: value },
+        [studentId]: { ...curr, [field]: cleanValue },
       };
     });
-    if (rowErrors[studentId]) {
-      setRowErrors((prev) => {
-        const next = { ...prev };
-        delete next[studentId];
-        return next;
-      });
-    }
+    setRowErrors((prev) => {
+      if (!prev[studentId]) return prev;
+      const next = { ...prev };
+      delete next[studentId];
+      return next;
+    });
     if (submitErrors.length > 0) setSubmitErrors([]);
   };
 
@@ -262,7 +262,7 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
       subtitle={`Enter section marks (${tTerm(activeTemplate.firstAssessmentLabel)} 0–${formatCompactMark(qMax)}, ${tTerm(activeTemplate.secondAssessmentLabel)} 0–${formatCompactMark(dMax)}, ${tTerm(activeTemplate.attendanceLabel)} 0–${formatCompactMark(aMax)}). Total /${formatCompactMark(grandMax)} recalculates live and syncs across Results & Merit List.`}
       size="xl"
     >
-      <form onSubmit={handleSaveAll} className="space-y-4">
+      <form onSubmit={handleSaveAll} noValidate className="space-y-4">
         {/* Selectors */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-xl border border-cream-200 bg-[#FAF8F3] p-3.5">
           <div>
@@ -414,10 +414,13 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
                           type="number"
                           min={0}
                           max={qMax}
-                          step="any"
+                          step="0.5"
+                          inputMode="decimal"
+                          dir="ltr"
                           value={draft.quran}
+                          onFocus={(e) => handleDecimalFocus(e, (v) => updateCell(s.id, 'quran', v))}
                           onChange={(e) => updateCell(s.id, 'quran', e.target.value)}
-                          placeholder={`0–${formatCompactMark(qMax)}`}
+                          placeholder="0"
                           className="input px-2 py-1.5 text-center text-xs font-bold ltr-num"
                         />
                       </div>
@@ -429,10 +432,13 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
                           type="number"
                           min={0}
                           max={dMax}
-                          step="any"
+                          step="0.5"
+                          inputMode="decimal"
+                          dir="ltr"
                           value={draft.deeniyaat}
+                          onFocus={(e) => handleDecimalFocus(e, (v) => updateCell(s.id, 'deeniyaat', v))}
                           onChange={(e) => updateCell(s.id, 'deeniyaat', e.target.value)}
-                          placeholder={`0–${formatCompactMark(dMax)}`}
+                          placeholder="0"
                           className="input px-2 py-1.5 text-center text-xs font-bold ltr-num"
                         />
                       </div>
@@ -444,11 +450,13 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
                           type="number"
                           min={0}
                           max={aMax}
-                          step="any"
+                          step="0.5"
                           inputMode="decimal"
+                          dir="ltr"
                           value={draft.attendance}
+                          onFocus={(e) => handleDecimalFocus(e, (v) => updateCell(s.id, 'attendance', v))}
                           onChange={(e) => updateCell(s.id, 'attendance', e.target.value)}
-                          placeholder={`0–${formatCompactMark(aMax)}`}
+                          placeholder="0.5"
                           className="input px-2 py-1.5 text-center text-xs font-bold ltr-num"
                         />
                       </div>
@@ -465,7 +473,7 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
                 <table className="w-full text-xs">
                   <thead className="sticky top-0 z-10 bg-[#0F1E36] text-cream-100 uppercase">
                     <tr>
-                      <th className="px-3 py-2.5 text-left">Student</th>
+                      <th className="px-3 py-2.5 text-start">Student</th>
                       <th className="px-3 py-2.5 text-center w-36">
                         {tTerm(activeTemplate.firstAssessmentLabel)} /{formatCompactMark(qMax)}
                       </th>
@@ -528,11 +536,14 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
                               type="number"
                               min={0}
                               max={qMax}
-                              step="any"
+                              step="0.5"
+                              inputMode="decimal"
+                              dir="ltr"
                               aria-label={`${s.fullName} ${activeTemplate.firstAssessmentLabel} marks`}
                               value={draft.quran}
+                              onFocus={(e) => handleDecimalFocus(e, (v) => updateCell(s.id, 'quran', v))}
                               onChange={(e) => updateCell(s.id, 'quran', e.target.value)}
-                              placeholder={`0–${formatCompactMark(qMax)}`}
+                              placeholder="0"
                               className={cn(
                                 'input px-2 py-1.5 text-center font-bold ltr-num',
                                 rowErr ? 'border-red-400 focus:border-red-500' : ''
@@ -544,11 +555,14 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
                               type="number"
                               min={0}
                               max={dMax}
-                              step="any"
+                              step="0.5"
+                              inputMode="decimal"
+                              dir="ltr"
                               aria-label={`${s.fullName} ${activeTemplate.secondAssessmentLabel} marks`}
                               value={draft.deeniyaat}
+                              onFocus={(e) => handleDecimalFocus(e, (v) => updateCell(s.id, 'deeniyaat', v))}
                               onChange={(e) => updateCell(s.id, 'deeniyaat', e.target.value)}
-                              placeholder={`0–${formatCompactMark(dMax)}`}
+                              placeholder="0"
                               className={cn(
                                 'input px-2 py-1.5 text-center font-bold ltr-num',
                                 rowErr ? 'border-red-400 focus:border-red-500' : ''
@@ -560,12 +574,14 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
                               type="number"
                               min={0}
                               max={aMax}
-                              step="any"
+                              step="0.5"
                               inputMode="decimal"
+                              dir="ltr"
                               aria-label={`${s.fullName} ${activeTemplate.attendanceLabel} marks`}
                               value={draft.attendance}
+                              onFocus={(e) => handleDecimalFocus(e, (v) => updateCell(s.id, 'attendance', v))}
                               onChange={(e) => updateCell(s.id, 'attendance', e.target.value)}
-                              placeholder={`0–${formatCompactMark(aMax)}`}
+                              placeholder="0.5"
                               className={cn(
                                 'input px-2 py-1.5 text-center font-bold ltr-num',
                                 rowErr ? 'border-red-400 focus:border-red-500' : ''
@@ -601,7 +617,7 @@ export const BatchExamMarksModal: React.FC<BatchExamMarksModalProps> = ({
             <strong>{eligibleStudents.length}</strong> active student(s) •{' '}
             <strong>{filledRowsCount}</strong> row(s) with marks
           </p>
-          <div className="flex items-center gap-2 ml-auto">
+          <div className="flex items-center gap-2 ms-auto">
             <button type="button" onClick={onClose} className="btn-secondary" disabled={saving}>
               Cancel
             </button>

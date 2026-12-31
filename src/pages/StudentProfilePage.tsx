@@ -73,15 +73,28 @@ import {
   type FeePaymentMode,
 } from '@/lib/feeMode';
 import { UMBRELLA_NAME } from '@/lib/seedData';
-import { cn, formatCompactMark, formatCurrency, formatDate, formatNumber, generateId, ordinalSuffix, round2 } from '@/lib/utils';
+import {
+  cn,
+  formatCompactMark,
+  formatCurrency,
+  formatDate,
+  formatNumber,
+  generateId,
+  handleDecimalFocus,
+  normalizeDecimalInput,
+  ordinalSuffix,
+  round2,
+} from '@/lib/utils';
 import type { SavedExamResultRecord } from '@/types/database';
 
 type ProfileTab = 'overview' | 'exams' | 'history' | 'attendance' | 'fees';
 
-function normalizeNumInput(raw: string): string {
-  if (raw === '') return '';
-  if (/^0+\d/.test(raw)) return raw.replace(/^0+/, '');
-  return raw;
+function parseAttendanceDecimalEntry(raw: string): number {
+  const trimmed = raw.trim();
+  if (trimmed === '') return 0;
+  if (!/^-?\d+(\.\d*)?$/.test(trimmed)) return Number.NaN;
+  const num = Number.parseFloat(trimmed);
+  return Number.isFinite(num) ? round2(num) : Number.NaN;
 }
 
 export const StudentProfilePage: React.FC = () => {
@@ -159,7 +172,11 @@ export const StudentProfilePage: React.FC = () => {
     { monthKey: '2026-11', workingDays: getMonthDateBounds('2026-11').daysInMonth, presentDays: 0 },
     { monthKey: '2026-12', workingDays: getMonthDateBounds('2026-12').daysInMonth, presentDays: 0 },
   ]);
-  const [attInputDrafts, setAttInputDrafts] = useState<Record<string, string>>({});
+  const [attInputDrafts, setAttInputDrafts] = useState<Record<string, string>>(() => ({
+    '0:present': '',
+    '1:present': '',
+    '2:present': '',
+  }));
 
   const studentFeeAccForHydrate = student
     ? db.feeAccounts.find((f) => f.studentId === student.id && f.sessionId === student.sessionId)
@@ -370,7 +387,11 @@ export const StudentProfilePage: React.FC = () => {
     setSubjectRemarks({});
     setOverallRemark('');
     setFormErrors([]);
-    setAttInputDrafts({});
+    setAttInputDrafts({
+      '0:present': '',
+      '1:present': '',
+      '2:present': '',
+    });
     setAttMonths([
       { monthKey: '2026-10', workingDays: getMonthDateBounds('2026-10').daysInMonth, presentDays: 0 },
       { monthKey: '2026-11', workingDays: getMonthDateBounds('2026-11').daysInMonth, presentDays: 0 },
@@ -635,7 +656,7 @@ export const StudentProfilePage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-4 sm:space-y-5 max-w-6xl mx-auto bg-[#FAF8F3] overflow-x-hidden">
+    <div className="space-y-4 sm:space-y-5 w-full min-w-0 max-w-6xl mx-auto bg-[#FAF8F3] overflow-x-clip pb-8 sm:pb-0">
       {/* Compact Top Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 no-print">
         <Link
@@ -1062,14 +1083,14 @@ export const StudentProfilePage: React.FC = () => {
                   <table className="w-full text-xs">
                     <thead className="bg-navy-800 text-cream-100 uppercase">
                       <tr>
-                        <th className="px-3 py-2.5 text-left">Exam</th>
+                        <th className="px-3 py-2.5 text-start">Exam</th>
                         <th className="px-3 py-2.5 text-center">Date</th>
                         <th className="px-3 py-2.5 text-center">{tTerm(activeTemplate.firstAssessmentLabel)}</th>
                         <th className="px-3 py-2.5 text-center">{tTerm(activeTemplate.secondAssessmentLabel)}</th>
                         <th className="px-3 py-2.5 text-center">{tTerm(activeTemplate.attendanceLabel)}</th>
                         <th className="px-3 py-2.5 text-center">Total</th>
                         <th className="px-3 py-2.5 text-center">Status</th>
-                        <th className="px-3 py-2.5 text-right no-print">Action</th>
+                        <th className="px-3 py-2.5 text-end no-print">Action</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-cream-200">
@@ -1102,7 +1123,7 @@ export const StudentProfilePage: React.FC = () => {
                                 <Badge variant="slate">Pending</Badge>
                               )}
                             </td>
-                            <td className="px-3 py-2.5 text-right no-print whitespace-nowrap space-x-2">
+                            <td className="px-3 py-2.5 text-end no-print whitespace-nowrap space-x-2">
                               {ex ? (
                                 <>
                                   <button
@@ -1149,7 +1170,7 @@ export const StudentProfilePage: React.FC = () => {
                               {ex.examStatus.charAt(0).toUpperCase() + ex.examStatus.slice(1)}
                             </Badge>
                           </td>
-                          <td className="px-3 py-2.5 text-right no-print whitespace-nowrap space-x-2">
+                          <td className="px-3 py-2.5 text-end no-print whitespace-nowrap space-x-2">
                             <button type="button" onClick={() => loadExamIntoForm(ex)} className="text-navy-600 hover:text-gold-700 inline-flex" title="Edit exam">
                               <Edit3 className="h-3.5 w-3.5" />
                             </button>
@@ -1263,14 +1284,14 @@ export const StudentProfilePage: React.FC = () => {
                 <table className="w-full text-xs">
                   <thead className="bg-navy-800 text-cream-100 uppercase">
                     <tr>
-                      <th className="px-4 py-2.5 text-left">Basis</th>
+                      <th className="px-4 py-2.5 text-start">Basis</th>
                       <th className="px-3 py-2.5 text-center">Date</th>
                       <th className="px-3 py-2.5 text-center">{tTerm(activeTemplate.firstAssessmentLabel)}</th>
                       <th className="px-3 py-2.5 text-center">{tTerm(activeTemplate.secondAssessmentLabel)}</th>
                       <th className="px-3 py-2.5 text-center">{tTerm(activeTemplate.attendanceLabel)}</th>
                       <th className="px-3 py-2.5 text-center">Total</th>
                       <th className="px-3 py-2.5 text-center">Status</th>
-                      <th className="px-4 py-2.5 text-right">Actions</th>
+                      <th className="px-4 py-2.5 text-end">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-cream-200">
@@ -1289,7 +1310,7 @@ export const StudentProfilePage: React.FC = () => {
                         <td className="px-3 py-2.5 text-center whitespace-nowrap">
                           <Badge variant={statusPillVariant(ex.examStatus)}>{ex.examStatus}</Badge>
                         </td>
-                        <td className="px-4 py-2.5 text-right whitespace-nowrap space-x-2">
+                        <td className="px-4 py-2.5 text-end whitespace-nowrap space-x-2">
                           <button type="button" onClick={() => loadExamIntoForm(ex)} className="text-navy-700 font-bold hover:text-gold-700">
                             Edit
                           </button>
@@ -1331,7 +1352,7 @@ export const StudentProfilePage: React.FC = () => {
           )}
 
           {/* Enter / Edit Standardized Exam Marks Form */}
-          <form onSubmit={handleSaveExam} className="card p-6 space-y-5">
+          <form onSubmit={handleSaveExam} noValidate className="card p-4 sm:p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-base font-extrabold text-navy-900">
@@ -1407,12 +1428,19 @@ export const StudentProfilePage: React.FC = () => {
                       type="number"
                       min="0"
                       max={f.maxMarks}
-                      step="any"
+                      step="0.5"
+                      inputMode="decimal"
+                      dir="ltr"
                       value={scoresByFieldId[f.id] ?? ''}
+                      onFocus={(e) =>
+                        handleDecimalFocus(e, (nextVal) =>
+                          setScoresByFieldId((prev) => ({ ...prev, [f.id]: nextVal }))
+                        )
+                      }
                       onChange={(e) =>
                         setScoresByFieldId((prev) => ({
                           ...prev,
-                          [f.id]: normalizeNumInput(e.target.value),
+                          [f.id]: normalizeDecimalInput(e.target.value),
                         }))
                       }
                       placeholder="0"
@@ -1472,12 +1500,19 @@ export const StudentProfilePage: React.FC = () => {
                       type="number"
                       min="0"
                       max={f.maxMarks}
-                      step="any"
+                      step="0.5"
+                      inputMode="decimal"
+                      dir="ltr"
                       value={scoresByFieldId[f.id] ?? ''}
+                      onFocus={(e) =>
+                        handleDecimalFocus(e, (nextVal) =>
+                          setScoresByFieldId((prev) => ({ ...prev, [f.id]: nextVal }))
+                        )
+                      }
                       onChange={(e) =>
                         setScoresByFieldId((prev) => ({
                           ...prev,
-                          [f.id]: normalizeNumInput(e.target.value),
+                          [f.id]: normalizeDecimalInput(e.target.value),
                         }))
                       }
                       placeholder="0"
@@ -1504,12 +1539,12 @@ export const StudentProfilePage: React.FC = () => {
 
             {/* Multi-Month Attendance Calculator */}
             <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 overflow-hidden">
-              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-emerald-200 bg-emerald-50">
-                <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-3 border-b border-emerald-200 bg-emerald-50">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <p className="text-xs font-extrabold uppercase tracking-wide text-navy-900">
                     {tTerm(formTemplate.attendanceLabel)} Calculator (Out of {formatCompactMark(formTemplate.attendanceMaxMarks)} • Incl. Sundays)
                   </p>
-                  <Badge variant="green">
+                  <Badge variant="green" className="max-w-full whitespace-normal text-start ltr-num">
                     {tTerm(formTemplate.attendanceLabel)} Marks: {formatNumber(dynTotals.attendanceObtained)} / {formatCompactMark(formTemplate.attendanceMaxMarks)}
                   </Badge>
                 </div>
@@ -1519,7 +1554,7 @@ export const StudentProfilePage: React.FC = () => {
                     onClick={() => {
                       const keys = enumerateExamMonths(periodFrom, periodTill);
                       if (keys.length === 0) return;
-                      setAttInputDrafts({});
+                      setAttInputDrafts(Object.fromEntries(keys.map((_, i) => [`${i}:present`, ''])));
                       setAttMonths(keys.map((k) => ({ monthKey: k, workingDays: getMonthDateBounds(k).daysInMonth, presentDays: 0 })));
                     }}
                     className="text-[11px] font-bold text-navy-700 hover:text-emerald-800 underline"
@@ -1531,7 +1566,8 @@ export const StudentProfilePage: React.FC = () => {
                     onClick={() => {
                       const lastKey = attMonths[attMonths.length - 1]?.monthKey || '2026-12';
                       const nextKey = getNextMonthKey(lastKey);
-                      setAttInputDrafts({});
+                      const nextIdx = attMonths.length;
+                      setAttInputDrafts((prev) => ({ ...prev, [`${nextIdx}:present`]: '' }));
                       setAttMonths((prev) => [...prev, { monthKey: nextKey, workingDays: getMonthDateBounds(nextKey).daysInMonth, presentDays: 0 }]);
                     }}
                     className="inline-flex items-center gap-1 rounded-lg border border-emerald-600 bg-white px-2.5 py-1 text-xs font-bold text-emerald-700 hover:bg-emerald-50"
@@ -1541,140 +1577,227 @@ export const StudentProfilePage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs">
-                  <thead className="bg-white border-b border-emerald-200 text-navy-600 font-bold uppercase">
-                    <tr>
-                      <th className="px-3 py-2 text-left">Month</th>
-                      <th className="px-3 py-2 text-left">Date Range</th>
-                      <th className="px-3 py-2 text-center">Working Days (Incl. Sun)</th>
-                      <th className="px-3 py-2 text-center">Present Days</th>
-                      <th className="px-3 py-2 text-center">Month %</th>
-                      <th className="px-3 py-2 text-center">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-emerald-100 bg-white">
-                    {attCalc.rows.map((row, idx) => {
-                      const workingKey = `${idx}:working`;
-                      const presentKey = `${idx}:present`;
-                      const parseDecimalEntry = (raw: string): number => {
-                        const trimmed = raw.trim();
-                        if (trimmed === '') return 0;
-                        if (!/^-?\d+(\.\d*)?$/.test(trimmed)) return Number.NaN;
-                        const num = Number.parseFloat(trimmed);
-                        return Number.isFinite(num) ? round2(num) : Number.NaN;
-                      };
-                      return (
-                      <tr key={`${row.monthKey}-${idx}`}>
-                        <td className="px-3 py-2">
-                          <input
-                            type="month"
-                            value={row.monthKey}
-                            onChange={(e) => {
-                              const nextKey = e.target.value;
-                              if (!nextKey) return;
-                              setAttInputDrafts({});
-                              setAttMonths((prev) =>
-                                prev.map((m, i) =>
-                                  i === idx ? { ...m, monthKey: nextKey, workingDays: getMonthDateBounds(nextKey).daysInMonth } : m
-                                )
-                              );
-                            }}
-                            className="input py-1 px-2 text-xs w-36"
-                          />
-                        </td>
-                        <td className="px-3 py-2 text-navy-500 whitespace-nowrap">
-                          {formatDate(row.fromDate)} → {formatDate(row.tillDate)}
-                        </td>
-                        <td className="px-3 py-2 text-center">
-                          <input
-                            type="number"
-                            min="0"
-                            max="31"
-                            step="any"
-                            inputMode="decimal"
-                            value={
-                              Object.prototype.hasOwnProperty.call(attInputDrafts, workingKey)
-                                ? attInputDrafts[workingKey]
-                                : Number.isFinite(row.workingDays)
-                                  ? row.workingDays
-                                  : ''
-                            }
-                            onChange={(e) => {
-                              const raw = e.target.value;
-                              setAttInputDrafts((prev) => ({ ...prev, [workingKey]: raw }));
-                              const parsed = parseDecimalEntry(raw);
-                              setAttMonths((prev) =>
-                                prev.map((m, i) => (i === idx ? { ...m, workingDays: parsed } : m))
-                              );
-                            }}
-                            onBlur={() => {
-                              if (!row.error) {
-                                setAttInputDrafts((prev) => {
-                                  const next = { ...prev };
-                                  delete next[workingKey];
-                                  return next;
-                                });
-                              }
-                            }}
-                            className={`input py-1 px-2 text-xs text-center w-20 mx-auto ${row.error ? 'border-red-500 bg-red-50' : ''}`}
-                          />
-                        </td>
-                        <td className="px-3 py-2 text-center">
-                          <input
-                            type="number"
-                            min="0"
-                            max={Number.isFinite(row.workingDays) ? row.workingDays : 31}
-                            step="any"
-                            inputMode="decimal"
-                            value={
-                              Object.prototype.hasOwnProperty.call(attInputDrafts, presentKey)
-                                ? attInputDrafts[presentKey]
-                                : Number.isFinite(row.presentDays)
-                                  ? row.presentDays
-                                  : ''
-                            }
-                            onChange={(e) => {
-                              const raw = e.target.value;
-                              setAttInputDrafts((prev) => ({ ...prev, [presentKey]: raw }));
-                              const parsed = parseDecimalEntry(raw);
-                              setAttMonths((prev) =>
-                                prev.map((m, i) => (i === idx ? { ...m, presentDays: parsed } : m))
-                              );
-                            }}
-                            onBlur={() => {
-                              if (!row.error) {
-                                setAttInputDrafts((prev) => {
-                                  const next = { ...prev };
-                                  delete next[presentKey];
-                                  return next;
-                                });
-                              }
-                            }}
-                            className={`input py-1 px-2 text-xs text-center w-20 mx-auto ${row.error ? 'border-red-500 bg-red-50' : ''}`}
-                          />
-                          {row.error && <p className="text-[10px] text-red-600 mt-0.5">{row.error}</p>}
-                        </td>
-                        <td className="px-3 py-2 text-center font-bold text-navy-800">{formatNumber(row.monthPercent, 1)}%</td>
-                        <td className="px-3 py-2 text-center">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setAttInputDrafts({});
-                              setAttMonths((prev) => prev.filter((_, i) => i !== idx));
-                            }}
-                            className="text-navy-400 hover:text-red-600 p-1"
-                            title="Remove month"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </td>
-                      </tr>
+              {(() => {
+                const buildMonthHandlers = (idx: number) => {
+                  const workingKey = `${idx}:working`;
+                  const presentKey = `${idx}:present`;
+                  const updateField = (key: string, field: 'workingDays' | 'presentDays', rawInput: string) => {
+                    const normalized = normalizeDecimalInput(rawInput);
+                    setAttInputDrafts((prev) => ({ ...prev, [key]: normalized }));
+                    const parsed = parseAttendanceDecimalEntry(normalized);
+                    setAttMonths((prev) => prev.map((m, i) => (i === idx ? { ...m, [field]: parsed } : m)));
+                  };
+                  const blurField = (key: string, hasError: boolean) => {
+                    if (hasError) return;
+                    setAttInputDrafts((prev) => {
+                      if (prev[key] === '') return prev;
+                      const next = { ...prev };
+                      delete next[key];
+                      return next;
+                    });
+                  };
+                  const changeMonthKey = (nextKey: string) => {
+                    if (!nextKey) return;
+                    setAttInputDrafts((prev) => {
+                      const next = { ...prev };
+                      delete next[workingKey];
+                      return next;
+                    });
+                    setAttMonths((prev) =>
+                      prev.map((m, i) =>
+                        i === idx ? { ...m, monthKey: nextKey, workingDays: getMonthDateBounds(nextKey).daysInMonth } : m
+                      )
                     );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                  };
+                  const removeMonth = () => {
+                    setAttInputDrafts({});
+                    setAttMonths((prev) => prev.filter((_, i) => i !== idx));
+                  };
+                  return { workingKey, presentKey, updateField, blurField, changeMonthKey, removeMonth };
+                };
+
+                return (
+                  <>
+                    {/* Mobile stacked attendance cards (< 640px) */}
+                    <div className="sm:hidden space-y-2.5 p-3" data-testid="mobile-attendance-cards">
+                      {attCalc.rows.map((row, idx) => {
+                        const { workingKey, presentKey, updateField, blurField, changeMonthKey, removeMonth } = buildMonthHandlers(idx);
+                        const workingVal = Object.prototype.hasOwnProperty.call(attInputDrafts, workingKey)
+                          ? attInputDrafts[workingKey]
+                          : Number.isFinite(row.workingDays)
+                            ? String(row.workingDays)
+                            : '';
+                        const presentVal = Object.prototype.hasOwnProperty.call(attInputDrafts, presentKey)
+                          ? attInputDrafts[presentKey]
+                          : Number.isFinite(row.presentDays)
+                            ? String(row.presentDays)
+                            : '';
+                        return (
+                          <div key={`m-${row.monthKey}-${idx}`} className="rounded-xl border border-emerald-200 bg-white p-3 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <input
+                                type="month"
+                                value={row.monthKey}
+                                onChange={(e) => changeMonthKey(e.target.value)}
+                                className="input py-1 px-2 text-xs flex-1 min-w-0"
+                              />
+                              <Badge variant="slate" className="ltr-num shrink-0">
+                                {formatNumber(row.monthPercent, 1)}%
+                              </Badge>
+                              <button
+                                type="button"
+                                onClick={removeMonth}
+                                className="text-navy-400 hover:text-red-600 p-1 shrink-0"
+                                title="Remove month"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                            <p className="text-[11px] text-navy-500">
+                              {formatDate(row.fromDate)} → {formatDate(row.tillDate)}
+                            </p>
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <label className="label text-[10px] mb-1">Working Days (Incl. Sun)</label>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="31"
+                                  step="0.5"
+                                  inputMode="decimal"
+                                  dir="ltr"
+                                  placeholder="30"
+                                  value={workingVal}
+                                  onFocus={(e) =>
+                                    handleDecimalFocus(e, (v) => setAttInputDrafts((prev) => ({ ...prev, [workingKey]: v })))
+                                  }
+                                  onChange={(e) => updateField(workingKey, 'workingDays', e.target.value)}
+                                  onBlur={() => blurField(workingKey, Boolean(row.error))}
+                                  className={`input py-1.5 px-2 text-xs text-center w-full ltr-num ${row.error ? 'border-red-500 bg-red-50' : ''}`}
+                                />
+                              </div>
+                              <div>
+                                <label className="label text-[10px] mb-1">Present Days</label>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max={Number.isFinite(row.workingDays) ? row.workingDays : 31}
+                                  step="0.5"
+                                  inputMode="decimal"
+                                  dir="ltr"
+                                  placeholder="0.5"
+                                  value={presentVal}
+                                  onFocus={(e) =>
+                                    handleDecimalFocus(e, (v) => setAttInputDrafts((prev) => ({ ...prev, [presentKey]: v })))
+                                  }
+                                  onChange={(e) => updateField(presentKey, 'presentDays', e.target.value)}
+                                  onBlur={() => blurField(presentKey, Boolean(row.error))}
+                                  className={`input py-1.5 px-2 text-xs text-center w-full ltr-num ${row.error ? 'border-red-500 bg-red-50' : ''}`}
+                                />
+                              </div>
+                            </div>
+                            {row.error && <p className="text-[11px] font-semibold text-red-600">{row.error}</p>}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Desktop attendance table (>= 640px) */}
+                    <div className="hidden sm:block overflow-x-auto">
+                      <table className="w-full text-xs">
+                        <thead className="bg-white border-b border-emerald-200 text-navy-600 font-bold uppercase">
+                          <tr>
+                            <th className="px-3 py-2 text-start">Month</th>
+                            <th className="px-3 py-2 text-start">Date Range</th>
+                            <th className="px-3 py-2 text-center">Working Days (Incl. Sun)</th>
+                            <th className="px-3 py-2 text-center">Present Days</th>
+                            <th className="px-3 py-2 text-center">Month %</th>
+                            <th className="px-3 py-2 text-center">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-emerald-100 bg-white">
+                          {attCalc.rows.map((row, idx) => {
+                            const { workingKey, presentKey, updateField, blurField, changeMonthKey, removeMonth } = buildMonthHandlers(idx);
+                            const workingVal = Object.prototype.hasOwnProperty.call(attInputDrafts, workingKey)
+                              ? attInputDrafts[workingKey]
+                              : Number.isFinite(row.workingDays)
+                                ? String(row.workingDays)
+                                : '';
+                            const presentVal = Object.prototype.hasOwnProperty.call(attInputDrafts, presentKey)
+                              ? attInputDrafts[presentKey]
+                              : Number.isFinite(row.presentDays)
+                                ? String(row.presentDays)
+                                : '';
+                            return (
+                              <tr key={`${row.monthKey}-${idx}`}>
+                                <td className="px-3 py-2">
+                                  <input
+                                    type="month"
+                                    value={row.monthKey}
+                                    onChange={(e) => changeMonthKey(e.target.value)}
+                                    className="input py-1 px-2 text-xs w-36"
+                                  />
+                                </td>
+                                <td className="px-3 py-2 text-navy-500 whitespace-nowrap">
+                                  {formatDate(row.fromDate)} → {formatDate(row.tillDate)}
+                                </td>
+                                <td className="px-3 py-2 text-center">
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    max="31"
+                                    step="0.5"
+                                    inputMode="decimal"
+                                    dir="ltr"
+                                    placeholder="30"
+                                    value={workingVal}
+                                    onFocus={(e) =>
+                                      handleDecimalFocus(e, (v) => setAttInputDrafts((prev) => ({ ...prev, [workingKey]: v })))
+                                    }
+                                    onChange={(e) => updateField(workingKey, 'workingDays', e.target.value)}
+                                    onBlur={() => blurField(workingKey, Boolean(row.error))}
+                                    className={`input py-1 px-2 text-xs text-center w-20 mx-auto ltr-num ${row.error ? 'border-red-500 bg-red-50' : ''}`}
+                                  />
+                                </td>
+                                <td className="px-3 py-2 text-center">
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    max={Number.isFinite(row.workingDays) ? row.workingDays : 31}
+                                    step="0.5"
+                                    inputMode="decimal"
+                                    dir="ltr"
+                                    placeholder="0.5"
+                                    value={presentVal}
+                                    onFocus={(e) =>
+                                      handleDecimalFocus(e, (v) => setAttInputDrafts((prev) => ({ ...prev, [presentKey]: v })))
+                                    }
+                                    onChange={(e) => updateField(presentKey, 'presentDays', e.target.value)}
+                                    onBlur={() => blurField(presentKey, Boolean(row.error))}
+                                    className={`input py-1 px-2 text-xs text-center w-20 mx-auto ltr-num ${row.error ? 'border-red-500 bg-red-50' : ''}`}
+                                  />
+                                  {row.error && <p className="text-[10px] text-red-600 mt-0.5">{row.error}</p>}
+                                </td>
+                                <td className="px-3 py-2 text-center font-bold text-navy-800 ltr-num">{formatNumber(row.monthPercent, 1)}%</td>
+                                <td className="px-3 py-2 text-center">
+                                  <button
+                                    type="button"
+                                    onClick={removeMonth}
+                                    className="text-navy-400 hover:text-red-600 p-1"
+                                    title="Remove month"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                );
+              })()}
 
               <div className="px-4 py-3 border-t border-emerald-200 bg-emerald-50/70 text-xs font-bold text-navy-900 flex flex-wrap justify-between gap-2">
                 <span>
@@ -2073,7 +2196,7 @@ export const StudentProfilePage: React.FC = () => {
                     <table className="w-full text-xs">
                       <thead className="bg-cream-100 text-navy-700 uppercase font-bold">
                         <tr>
-                          <th className="px-4 py-2.5 text-left">Month</th>
+                          <th className="px-4 py-2.5 text-start">Month</th>
                           <th className="px-3 py-2.5 text-center">Date Range</th>
                           <th className="px-3 py-2.5 text-center">Working Days (Incl. Sun)</th>
                           <th className="px-3 py-2.5 text-center">Present Days</th>

@@ -32,14 +32,14 @@ export const Modal: React.FC<{
       <div className="fixed inset-0 bg-navy-950/60 backdrop-blur-sm" onClick={onClose} />
       <div
         className={cn(
-          'relative z-10 w-full max-h-[90vh] flex flex-col rounded-2xl bg-white shadow-2xl border border-cream-300 overflow-hidden',
+          'relative z-10 w-full max-w-full max-h-[90vh] flex flex-col rounded-2xl bg-white shadow-2xl border border-cream-300 overflow-hidden',
           sizeClass
         )}
       >
-        <div className="flex items-start justify-between border-b border-cream-200 bg-navy-800 px-6 py-4 text-white">
-          <div>
-            <h3 className="text-lg font-bold tracking-tight">{title}</h3>
-            {subtitle && <p className="mt-0.5 text-xs text-cream-200/80">{subtitle}</p>}
+        <div className="flex items-start justify-between gap-2 border-b border-cream-200 bg-navy-800 px-6 py-4 text-white">
+          <div className="min-w-0 flex-1">
+            <h3 className="text-lg font-bold tracking-tight break-words">{title}</h3>
+            {subtitle && <p className="mt-0.5 text-xs text-cream-200/80 break-words">{subtitle}</p>}
           </div>
           <button
             type="button"

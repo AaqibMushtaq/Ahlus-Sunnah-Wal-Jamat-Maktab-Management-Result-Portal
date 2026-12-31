@@ -214,7 +214,7 @@ export const FeesPage: React.FC = () => {
     : [];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0 max-w-full overflow-x-clip">
       <div>
         <h2 className="text-2xl font-extrabold text-navy-900">Fee Management</h2>
         <p className="text-sm text-navy-500">
@@ -247,13 +247,13 @@ export const FeesPage: React.FC = () => {
 
       {/* Filters */}
       <div className="card p-4 flex flex-col sm:flex-row gap-3">
-        <div className="relative flex-1">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-navy-400" />
+        <div className="relative flex-1 min-w-0">
+          <Search className="absolute start-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-navy-400" />
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search student name, ID, or class..."
-            className="input pl-10"
+            className="input ps-10"
           />
         </div>
         <select value={modeFilter} onChange={(e) => setModeFilter(e.target.value as 'all' | FeePaymentMode)} className="input sm:w-44">
@@ -290,12 +290,12 @@ export const FeesPage: React.FC = () => {
                   <th className="px-4 py-3">Class</th>
                   <th className="px-3 py-3 text-center">Mode</th>
                   <th className="px-3 py-3">Period (From → Till)</th>
-                  <th className="px-4 py-3 text-right">Applicable</th>
-                  <th className="px-4 py-3 text-right">Paid</th>
-                  <th className="px-4 py-3 text-right">Waived</th>
-                  <th className="px-4 py-3 text-right">Outstanding</th>
+                  <th className="px-4 py-3 text-end">Applicable</th>
+                  <th className="px-4 py-3 text-end">Paid</th>
+                  <th className="px-4 py-3 text-end">Waived</th>
+                  <th className="px-4 py-3 text-end">Outstanding</th>
                   <th className="px-4 py-3 text-center">Status</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
+                  <th className="px-4 py-3 text-end">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-cream-200">
@@ -337,7 +337,7 @@ export const FeesPage: React.FC = () => {
                         <span className="text-navy-400">—</span>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-right font-semibold">
+                    <td className="px-4 py-3 text-end font-semibold">
                       <button
                         onClick={() => {
                           setEditFeeTarget(r);
@@ -351,13 +351,13 @@ export const FeesPage: React.FC = () => {
                         {formatCurrency(r.fee.totalApplicableFee)}
                       </button>
                     </td>
-                    <td className="px-4 py-3 text-right font-semibold text-emerald-700">{formatCurrency(r.fee.totalPaid)}</td>
-                    <td className="px-4 py-3 text-right font-semibold text-gold-700">{formatCurrency(r.fee.totalWaived)}</td>
-                    <td className={`px-4 py-3 text-right font-extrabold ${r.fee.outstandingFee > 0 ? 'text-red-600' : 'text-emerald-700'}`}>
+                    <td className="px-4 py-3 text-end font-semibold text-emerald-700">{formatCurrency(r.fee.totalPaid)}</td>
+                    <td className="px-4 py-3 text-end font-semibold text-gold-700">{formatCurrency(r.fee.totalWaived)}</td>
+                    <td className={`px-4 py-3 text-end font-extrabold ${r.fee.outstandingFee > 0 ? 'text-red-600' : 'text-emerald-700'}`}>
                       {formatCurrency(r.fee.outstandingFee)}
                     </td>
                     <td className="px-4 py-3 text-center"><FeeStatusBadge status={r.fee.status} /></td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                    <td className="px-4 py-3 text-end whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5">
                         {r.fee.outstandingFee > 0 && (
                           <button
@@ -629,11 +629,11 @@ export const FeesPage: React.FC = () => {
                   <table className="w-full text-xs">
                     <thead className="bg-cream-100 text-navy-700 font-bold">
                       <tr>
-                        <th className="px-3 py-2 text-left">Receipt</th>
-                        <th className="px-3 py-2 text-left">Date</th>
-                        <th className="px-3 py-2 text-left">Method</th>
-                        <th className="px-3 py-2 text-right">Amount</th>
-                        <th className="px-3 py-2 text-right">Actions</th>
+                        <th className="px-3 py-2 text-start">Receipt</th>
+                        <th className="px-3 py-2 text-start">Date</th>
+                        <th className="px-3 py-2 text-start">Method</th>
+                        <th className="px-3 py-2 text-end">Amount</th>
+                        <th className="px-3 py-2 text-end">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-cream-200">
@@ -642,10 +642,10 @@ export const FeesPage: React.FC = () => {
                           <td className="px-3 py-2 font-mono font-semibold">{p.receiptNumber}</td>
                           <td className="px-3 py-2">{formatDate(p.paymentDate)}</td>
                           <td className="px-3 py-2 uppercase">{p.paymentMethod.replace('_', ' ')}</td>
-                          <td className={`px-3 py-2 text-right font-bold ${p.amount < 0 ? 'text-red-600' : 'text-emerald-700'}`}>
+                          <td className={`px-3 py-2 text-end font-bold ${p.amount < 0 ? 'text-red-600' : 'text-emerald-700'}`}>
                             {formatCurrency(p.amount)}
                           </td>
-                          <td className="px-3 py-2 text-right space-x-2 whitespace-nowrap">
+                          <td className="px-3 py-2 text-end space-x-2 whitespace-nowrap">
                             <button
                               onClick={() =>
                                 downloadFeeReceiptPdf(

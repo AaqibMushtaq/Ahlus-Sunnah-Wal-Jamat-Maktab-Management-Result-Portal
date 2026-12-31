@@ -448,7 +448,7 @@ export const SettingsPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6 max-w-5xl">
+    <div className="space-y-6 max-w-5xl w-full min-w-0 overflow-x-clip">
       <div>
         <h2 className="text-2xl font-extrabold text-navy-900">Settings, Sessions & Backup</h2>
         <p className="text-sm text-navy-500">
@@ -1246,7 +1246,7 @@ export const SettingsPage: React.FC = () => {
                 <div key={log.id} className="px-5 py-3 flex items-center justify-between gap-4 text-xs">
                   <div>
                     <Badge variant="navy">{log.action}</Badge>
-                    <span className="ml-2 text-navy-600 font-medium">{log.entityType}</span>
+                    <span className="ms-2 text-navy-600 font-medium">{log.entityType}</span>
                   </div>
                   <span className="text-navy-400 whitespace-nowrap">{new Date(log.createdAt).toLocaleString('en-IN')}</span>
                 </div>

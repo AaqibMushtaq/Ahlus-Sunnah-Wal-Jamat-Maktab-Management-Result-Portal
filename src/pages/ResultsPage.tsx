@@ -157,7 +157,7 @@ export const ResultsPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 min-w-0 max-w-full overflow-x-clip">
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 no-print">
         <div className="min-w-0">
           <h2 className="text-xl sm:text-2xl font-extrabold text-navy-900">Class-wise Results</h2>

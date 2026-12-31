@@ -13,7 +13,7 @@ import {
   validateObtainedMarks,
   validatePresentDays,
 } from './calculations';
-import { formatNumber } from './utils';
+import { formatNumber, handleDecimalFocus, normalizeDecimalInput } from './utils';
 import type {
   AcademicSession,
   ApplicationSettings,
@@ -572,5 +572,45 @@ describe('Eligibility-Based Automatic Merit Ranking', () => {
     expect(validateAttendanceCounts({ totalDays: 30, presentDays: 28.5, absentDays: 1.5 })).toBeNull();
     expect(validateAttendanceCounts({ totalDays: 30, presentDays: 28.5, absentDays: 2 })).toBeTruthy();
     expect(validateAttendanceCounts({ totalDays: 30, presentDays: null, absentDays: 31 })).toBeTruthy();
+
+    // Decimal entry 20.5 & 26.5 exact sums (58 / 60 * 100 = 96.67) + clear-on-focus input helpers
+    const twoMonthSummary = calculateAttendanceSummary(
+      's-two-dec',
+      [
+        { ...periodsDec[0], id: 'p-oct', manualWorkingDays: 30 },
+        { ...periodsDec[1], id: 'p-nov', manualWorkingDays: 30 },
+      ],
+      [
+        { id: 'r-oct', sessionId: 'sess-1', attendancePeriodId: 'p-oct', studentId: 's-two-dec', presentDays: 20.5, updatedAt: now },
+        { id: 'r-nov', sessionId: 'sess-1', attendancePeriodId: 'p-nov', studentId: 's-two-dec', presentDays: 26.5, updatedAt: now },
+      ],
+      100
+    );
+    expect(twoMonthSummary.totalWorkingDays).toBe(60);
+    expect(twoMonthSummary.totalPresentDays).toBe(47);
+    expect(twoMonthSummary.totalAbsentDays).toBe(13);
+    expect(twoMonthSummary.attendanceMarks).toBe(78.33);
+
+    expect(normalizeDecimalInput('020.5')).toBe('20.5');
+    expect(normalizeDecimalInput('0.5')).toBe('0.5');
+    expect(normalizeDecimalInput('00')).toBe('0');
+    expect(normalizeDecimalInput('')).toBe('');
+
+    let clearedVal = 'kept';
+    handleDecimalFocus({ currentTarget: { value: '0', select: () => {} } as unknown as HTMLInputElement }, (next) => {
+      clearedVal = next;
+    });
+    expect(clearedVal).toBe('');
+
+    let selectedVal = false;
+    handleDecimalFocus({
+      currentTarget: {
+        value: '26.5',
+        select: () => {
+          selectedVal = true;
+        },
+      } as unknown as HTMLInputElement,
+    });
+    expect(selectedVal).toBe(true);
   });
 });

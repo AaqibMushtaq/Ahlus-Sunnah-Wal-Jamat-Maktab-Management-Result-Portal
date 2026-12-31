@@ -104,7 +104,7 @@ export const ExpensesPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0 max-w-full overflow-x-clip">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 no-print">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-wider text-gold-700">{UMBRELLA_NAME}</p>
@@ -166,9 +166,9 @@ export const ExpensesPage: React.FC = () => {
                 <th className="px-4 py-3">Category</th>
                 <th className="px-4 py-3">Title</th>
                 <th className="px-4 py-3">Paid To</th>
-                <th className="px-4 py-3 text-right">Amount</th>
+                <th className="px-4 py-3 text-end">Amount</th>
                 <th className="px-4 py-3 text-center">Status</th>
-                <th className="px-4 py-3 text-right no-print">Action</th>
+                <th className="px-4 py-3 text-end no-print">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-cream-200">
@@ -188,9 +188,9 @@ export const ExpensesPage: React.FC = () => {
                       {e.voidReason && <p className="text-[11px] font-normal text-red-600">Voided: {e.voidReason}</p>}
                     </td>
                     <td className="px-4 py-3 text-navy-600">{e.paidTo || '—'}</td>
-                    <td className="px-4 py-3 text-right font-extrabold text-red-600">{formatCurrency(e.amount)}</td>
+                    <td className="px-4 py-3 text-end font-extrabold text-red-600">{formatCurrency(e.amount)}</td>
                     <td className="px-4 py-3 text-center"><Badge variant={e.status === 'active' ? 'green' : 'red'}>{e.status}</Badge></td>
-                    <td className="px-4 py-3 text-right no-print">
+                    <td className="px-4 py-3 text-end no-print">
                       {e.status === 'active' && (
                         <button onClick={() => handleVoidExpense(e.id)} className="inline-flex items-center gap-1 text-xs font-bold text-red-600 hover:underline">
                           <Trash2 className="h-3.5 w-3.5" /> Void
